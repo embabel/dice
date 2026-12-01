@@ -14,11 +14,13 @@ and the consumer PRs that deliver it).
   `ConsecutiveFailureBreaker` has tripped, it lets one call through after skipping 1, 2, 4, 8…
   calls, and a call that succeeds resets it. Before, a tripped breaker made no more calls, and
   propositions load in a stable order, so every rerun stopped at the same place and nothing after it
-  was re-embedded. The new `attemptEach` runs a list through the breaker and goes back for what it
-  skipped once a probe gets through. `reembedAll` on every store, and the JSON store's embed on load,
-  use it. Java code calls `attemptEachCall`, which takes an `ItemCall` that may throw checked
-  exceptions and returns one `Outcome` per item. A dead embedding service now costs about log2(n) more calls over n propositions, 8 instead
-  of 5 over 20. **Compatibility: behavioral.** Upgrade: code that calls `attempt` or `attemptCall`
+  was re-embedded. The new `attemptEach` runs a list through the breaker, then goes back over what
+  it skipped, probing as it goes, until a pass makes no call. So a proposition skipped at the end of
+  the list, right after the trip, is still attempted. `reembedAll` on every store, and the JSON
+  store's embed on load, use it, and name their failures in the order they were attempted. Java
+  code calls `attemptEachCall`, which takes an `ItemCall` that may throw checked exceptions and
+  returns one `Outcome` per item. A dead embedding service now costs about log2(n) more calls over
+  n propositions, 10 instead of 5 over 20. **Compatibility: behavioral.** Upgrade: code that calls `attempt` or `attemptCall`
   after the breaker trips sees an occasional call run where it was always skipped before.
 
 - A `VectorSearchRequest` must name a context. `forText` and the Kotlin block throw

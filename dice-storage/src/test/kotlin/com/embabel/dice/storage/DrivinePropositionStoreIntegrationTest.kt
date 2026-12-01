@@ -2354,9 +2354,10 @@ class DrivinePropositionStoreIntegrationTest {
                     .reembedAll()
             }
 
-            // Five calls before the breaker trips, then probes at the 7th and 10th of the 12.
-            assertEquals(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES + 2, calls.get())
-            assertEquals(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES + 2, thrown.failedPropositionIds.size)
+            // Five calls before the breaker trips, probes at the 7th and 10th of the 12, then the 9th
+            // on the pass back over the skipped ones.
+            assertEquals(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES + 3, calls.get())
+            assertEquals(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES + 3, thrown.failedPropositionIds.size)
             assertTrue(thrown.notAttemptedPropositionIds.isNotEmpty())
             assertTrue(
                 (thrown.failedPropositionIds + thrown.notAttemptedPropositionIds).containsAll(saved.map { it.id }),
@@ -2401,6 +2402,38 @@ class DrivinePropositionStoreIntegrationTest {
             saved.filter { it.id !in thrown.failedPropositionIds }.forEach {
                 assertEquals(newWidth, storedEmbeddingWidth(it.id), "'${it.text}' is re-embedded")
             }
+        } finally {
+            persistenceManager.indexes.recreate(DrivinePropositionRepository.vectorIndexSpec(startingWidth))
+        }
+    }
+
+    /** The breaker trips on the last refused proposition, and the one after it still gets a vector. */
+    @Test
+    fun `reembedAll reaches the proposition right after the block that trips it`() {
+        val blockSize = ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES
+        val saved = (1..blockSize + 1).map { repository.save(prop("fact number $it")) }
+        val startingWidth = embeddingService.dimensions
+        val newWidth = startingWidth * 2
+        val refused = mutableListOf<String>()
+        val blocking = object : EmbeddingService by FakeEmbeddingService(newWidth) {
+            override fun embed(text: String): FloatArray {
+                if (text in refused || refused.size < blockSize) {
+                    refused += text
+                    throw EmbedRefused(text)
+                }
+                return FakeEmbeddingService(newWidth).embed(text)
+            }
+        }
+        try {
+            val thrown = assertThrows<PropositionReembedIncompleteException> {
+                DrivinePropositionRepository(graphObjectManager, persistenceManager, blocking, transactionManager)
+                    .reembedAll()
+            }
+
+            val healthy = saved.single { it.text !in refused }
+            assertEquals(saved.filter { it.text in refused }.map { it.id }.toSet(), thrown.failedPropositionIds.toSet())
+            assertTrue(thrown.notAttemptedPropositionIds.isEmpty(), "the proposition after the block is attempted")
+            assertEquals(newWidth, storedEmbeddingWidth(healthy.id), "'${healthy.text}' is re-embedded")
         } finally {
             persistenceManager.indexes.recreate(DrivinePropositionRepository.vectorIndexSpec(startingWidth))
         }

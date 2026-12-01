@@ -109,11 +109,14 @@ interface PropositionRepository :
      */
     fun reembedAll(): PropositionReembedReport {
         val all = findAll()
-        val results = ConsecutiveFailureBreaker()
-            .attemptEach(all) { proposition -> save(proposition) }
-            .map { (proposition, result) -> proposition.id to result }
-        val failures = results.mapNotNull { (id, result) -> result?.exceptionOrNull()?.let { id to it } }.toMap()
-        val notAttempted = results.filter { (_, result) -> result == null }.map { (id, _) -> id }
+        val failures = linkedMapOf<String, Throwable>()
+        val results = ConsecutiveFailureBreaker().attemptEach(
+            all,
+            onChunk = { chunk ->
+                chunk.forEach { (proposition, result) -> result?.exceptionOrNull()?.let { failures[proposition.id] = it } }
+            },
+        ) { proposition -> save(proposition) }
+        val notAttempted = results.filter { (_, result) -> result == null }.map { (proposition, _) -> proposition.id }
         val report = PropositionReembedReport(
             propositions = all.size - failures.size - notAttempted.size,
             indexRecreated = false,

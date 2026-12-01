@@ -163,6 +163,40 @@ class PropositionReembedFailureTest {
     }
 
     @Test
+    fun `default reembedAll reaches the proposition right after the block that trips it`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..6).forEach { repo.save(proposition("text $it")) }
+        val (block, healthy) = repo.findAll().let { it.dropLast(1) to it.last() }
+        embedded.clear()
+        failing += block.map { it.text }
+
+        val thrown = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+
+        assertEquals(block.map { it.id }, thrown.failedPropositionIds)
+        assertTrue(thrown.notAttemptedPropositionIds.isEmpty(), "the trip came on the last rejected one")
+        assertEquals(listOf(healthy.text), embedded)
+    }
+
+    @Test
+    fun `default reembedAll names failures in the order they were attempted`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..10).forEach { repo.save(proposition("text $it")) }
+        val all = repo.findAll()
+        failing += all.take(7).map { it.text }
+
+        val thrown = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+
+        // Five fail and trip it, the 6th is skipped, the 7th fails as a probe, and the 10th gets
+        // through, so the 6th fails on the next pass, after the 7th.
+        val attemptOrder = listOf(0, 1, 2, 3, 4, 6, 5).map { all[it] }
+        assertEquals(attemptOrder.map { it.id }, thrown.failedPropositionIds)
+        assertEquals(
+            attemptOrder.map { "embedder refused '${it.text}'" },
+            listOf(thrown.cause!!.message) + thrown.suppressed.map { it.message },
+        )
+    }
+
+    @Test
     fun `json repository with a dead embedder starts after a few calls, not one per proposition`(@TempDir tempDir: Path) {
         val file = tempDir.resolve("propositions.json")
         JsonFilePropositionRepository(file).apply { (1..20).forEach { save(proposition("text $it")) } }
@@ -179,7 +213,7 @@ class PropositionReembedFailureTest {
     }
 
     private companion object {
-        /** Five calls before the breaker trips, then probes at the 7th, 10th and 15th. */
-        const val DEAD_SERVICE_CALLS_OVER_20 = 8
+        /** Five calls before the breaker trips, probes at the 7th, 10th and 15th, then the 11th and 18th on the passes back. */
+        const val DEAD_SERVICE_CALLS_OVER_20 = 10
     }
 }

@@ -33,7 +33,7 @@ import java.util.function.Consumer
  * in a stable order, so every rerun would trip in the same place. So once tripped, the breaker still
  * lets one call through as a probe after skipping 1, then 2, 4, 8… calls. A probe that succeeds
  * resets it. Against a dead service that costs about log2(n) extra calls over n. [attemptEach] also
- * goes back for what was skipped once a probe gets through.
+ * goes back over what was skipped, probing as it goes, so the items after a trip get their turn.
  *
  * Not thread-safe; use one per run.
  */
@@ -86,14 +86,16 @@ class ConsecutiveFailureBreaker @JvmOverloads constructor(
      * Runs [call] on each of [items] in order through [attempt], and returns each item with its
      * result, or with null if it was never run.
      *
-     * When a call succeeds after earlier items in the same pass were skipped, the service is up, so
-     * the skipped items get another pass. That is what keeps a block of always-rejected items from
-     * hiding the items behind it on every run. No item runs twice, so the whole thing costs at most
-     * one call per item.
+     * The items a pass skips get another pass, as long as that pass made at least one call. The
+     * probes carry on through them, so a block of always-rejected items can't hide the items behind
+     * it on every run, even when the block runs to the end of the list before a probe is due. A
+     * success resets the breaker and the rest run as usual. Against a dead service the gap keeps
+     * doubling until a pass makes no call, which costs about log2(n) calls over n. No item runs
+     * twice, so the whole thing costs at most one call per item.
      *
-     * [onChunk] is given each pass's results [chunkSize] items at a time, as soon as they are in, with
-     * null for the items skipped. An item skipped in one pass can come back with a result in a later
-     * one.
+     * [onChunk] is given each pass's results [chunkSize] items at a time, in the order they are
+     * attempted, as soon as they are in, with null for the items skipped. An item skipped in one pass
+     * can come back with a result in a later one.
      *
      * @param items what to run [call] on
      * @param chunkSize how many results [onChunk] gets at once; must be positive
@@ -115,7 +117,7 @@ class ConsecutiveFailureBreaker @JvmOverloads constructor(
         var pending = items.indices.toList()
         while (pending.isNotEmpty()) {
             val skipped = mutableListOf<Int>()
-            var upAfterSkip = false
+            var called = false
             pending.chunked(chunkSize).forEach { chunk ->
                 onChunk(
                     chunk.map { i ->
@@ -124,13 +126,13 @@ class ConsecutiveFailureBreaker @JvmOverloads constructor(
                             skipped += i
                         } else {
                             results[i] = result
-                            if (result.isSuccess && skipped.isNotEmpty()) upAfterSkip = true
+                            called = true
                         }
                         items[i] to result
                     },
                 )
             }
-            pending = if (upAfterSkip) skipped else emptyList()
+            pending = if (called) skipped else emptyList()
         }
         return items.indices.map { items[it] to results[it] }
     }

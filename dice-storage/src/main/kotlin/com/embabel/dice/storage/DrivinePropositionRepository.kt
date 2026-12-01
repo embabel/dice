@@ -1617,6 +1617,7 @@ class DrivinePropositionRepository(
         // would wait out its own timeout, and vector search is down until the index is back. A skipped
         // proposition has its stale vector cleared, and gets it back if a later pass embeds it.
         val breaker = ConsecutiveFailureBreaker()
+        val failures = linkedMapOf<String, Throwable>()
         val batchResults = breaker.attemptEach(
             views,
             chunkSize = REEMBED_WRITE_BATCH,
@@ -1624,10 +1625,10 @@ class DrivinePropositionRepository(
                 persistenceManager.executeBatch(
                     batch.map { (view, result) -> rewriteOf(view.proposition.id, result, dimensions) },
                 )
+                batch.forEach { (view, result) -> result?.exceptionOrNull()?.let { failures[view.proposition.id] = it } }
             },
         ) { view -> embeddingService.embed(view.proposition.text) }
             .map { (view, result) -> view.proposition.id to result }
-        val failures = batchResults.mapNotNull { (id, result) -> result?.exceptionOrNull()?.let { id to it } }.toMap()
         val notAttempted = batchResults.filter { (_, result) -> result == null }.map { (id, _) -> id }
         if (notAttempted.isNotEmpty()) {
             logger.warn(

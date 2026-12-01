@@ -96,8 +96,21 @@ class ConsecutiveFailureBreakerTest {
             fail()
         }
 
-        assertEquals(listOf(0, 1, 2, 3, 4, 6, 9, 14), calls)
-        assertEquals(12, results.count { it.second == null })
+        // The passes back over the skipped items probe 10 and then 17, and the one after makes no call.
+        assertEquals(listOf(0, 1, 2, 3, 4, 6, 9, 14, 10, 17), calls)
+        assertEquals(10, results.count { it.second == null })
+    }
+
+    @Test
+    fun `attemptEach runs the item that was skipped at the end of the list`() {
+        val calls = mutableListOf<Int>()
+        val results = ConsecutiveFailureBreaker(5).attemptEach((0 until 6).toList()) { i ->
+            calls += i
+            if (i < 5) fail() else i
+        }
+
+        assertEquals((0 until 6).toList(), calls)
+        assertEquals(true, results.last().second?.isSuccess)
     }
 
     @Test
