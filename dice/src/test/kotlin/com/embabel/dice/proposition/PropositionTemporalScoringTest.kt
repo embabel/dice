@@ -35,9 +35,13 @@ class PropositionTemporalScoringTest {
     private fun prop(confidence: Double = 0.8, decay: Double = 0.5) =
         Proposition(contextId = ctx, text = "x", mentions = emptyList(), confidence = confidence, decay = decay)
 
+    // copy() keeps the lastAccessed the constructor took from the real clock, and decay is anchored
+    // on the later of the two, so it has to move with contentRevised.
+    private fun Proposition.revisedAt(at: Instant) = copy(contentRevised = at, lastAccessed = at)
+
     @Test
     fun `no temporal block decays from revised`() {
-        val p = prop().copy(contentRevised = t("2026-01-01T00:00:00Z"))
+        val p = prop().revisedAt(t("2026-01-01T00:00:00Z"))
         assertEquals(0.8, p.effectiveConfidenceAt(t("2026-01-01T00:00:00Z")), 1e-9)
         assertTrue(p.effectiveConfidenceAt(t("2026-12-01T00:00:00Z")) < 0.8)
     }
@@ -45,7 +49,7 @@ class PropositionTemporalScoringTest {
     @Test
     fun `source-date-only fact (observedAt, no validFrom) is NOT dated and still decays`() {
         // The embabel/dice#26 case: we know when it was said, not a valid window.
-        val p = prop().copy(contentRevised = t("2026-06-03T00:00:00Z"))
+        val p = prop().revisedAt(t("2026-06-03T00:00:00Z"))
             .withTemporal(TemporalMetadata(observedAt = t("2026-04-20T00:00:00Z")))
         // validFrom is null → decaying, anchored on revised, exactly like no temporal block.
         assertEquals(0.8, p.effectiveConfidenceAt(t("2026-06-03T00:00:00Z")), 1e-9)
