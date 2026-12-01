@@ -222,7 +222,13 @@ class DrivinePropositionStoreIntegrationTest {
                 .withStatement("MATCH (p:Proposition {id: \$id}) DETACH DELETE p")
                 .bind(mapOf("id" to saved.id)),
         )
-        assertNull(repository.findById(saved.id))
+        val remaining = persistenceManager.getOne(
+            QuerySpecification
+                .withStatement("MATCH (p:Proposition {id: \$id}) RETURN count(p) AS c")
+                .bind(mapOf("id" to saved.id))
+                .transform(Long::class.java),
+        )
+        assertEquals(0L, remaining)
 
         repository.save(saved)
 
