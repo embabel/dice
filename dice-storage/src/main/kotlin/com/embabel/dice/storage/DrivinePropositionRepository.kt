@@ -1592,6 +1592,9 @@ class DrivinePropositionRepository(
         val notAttempted: List<String>,
     )
 
+    /** First id the last [reembedAll] skipped. The next call starts there. Not kept across a restart. */
+    private var reembedResumeFromId: String? = null
+
     /**
      * Recompute and write every proposition's vector, isolating each embed so one failure costs
      * only its own proposition.
@@ -1611,7 +1614,11 @@ class DrivinePropositionRepository(
     private fun rewriteEveryEmbedding(): RewriteOutcome {
         val views = graphObjectManager.loadAll<PropositionView> {
             where { proposition.contextId.isNotNull() } // skip malformed/foreign :Proposition nodes (see findAll)
-        }.filter { it.proposition.text.isNotBlank() }
+        }.filter { it.proposition.text.isNotBlank() }.let { loaded ->
+            val resumeFrom = reembedResumeFromId ?: return@let loaded
+            val index = loaded.indexOfFirst { it.proposition.id == resumeFrom }
+            if (index <= 0) loaded else loaded.drop(index) + loaded.take(index)
+        }
         val dimensions = embeddingService.dimensions
         // Once the service has failed too many times in a row, most of the rest are not attempted: each
         // would wait out its own timeout, and vector search is down until the index is back. A skipped
@@ -1630,6 +1637,7 @@ class DrivinePropositionRepository(
         ) { view -> embeddingService.embed(view.proposition.text) }
             .map { (view, result) -> view.proposition.id to result }
         val notAttempted = batchResults.filter { (_, result) -> result == null }.map { (id, _) -> id }
+        notAttempted.firstOrNull()?.let { reembedResumeFromId = it }
         if (notAttempted.isNotEmpty()) {
             logger.warn(
                 "reembedAll: skipped embedding {} proposition(s) after {} consecutive failures",

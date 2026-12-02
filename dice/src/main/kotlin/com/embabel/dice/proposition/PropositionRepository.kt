@@ -97,35 +97,25 @@ interface PropositionRepository :
      * it put the one workable order — drop, re-embed, remake — in every host's hands to rediscover
      * and get wrong.
      *
-     * ONE FAILURE DOES NOT STOP THE RUN. Every proposition is attempted; a failure (an embedding
-     * service that rejects one text, a rate limit) is recorded and the loop continues, so the store
-     * is not left split between two models at whatever point the first failure happened. When any
-     * failed, [PropositionReembedIncompleteException] is thrown AFTER the run, naming them; calling
-     * this again is the retry.
+     * ONE FAILURE DOES NOT STOP THE RUN. Every proposition is attempted until the failure breaker
+     * trips; a failure (an embedding service that rejects one text, a rate limit) is recorded and
+     * the loop continues, so the store is not left split between two models at whatever point the
+     * first failure happened. When any failed or were not attempted,
+     * [PropositionReembedIncompleteException] is thrown AFTER the run, naming them.
+     *
+     * THE NEXT CALL CAN START WHERE THIS ONE STOPPED. A block of rejected propositions longer than
+     * the breaker's probes skips the same ids on every run, because each run uses a fresh breaker
+     * and the same order. The in-memory, JSON and Drivine stores remember the first id a run did not
+     * attempt and start the next call there, wrapping around so the earlier ones are retried too.
+     * The position is a field on the repository instance and is not kept across a restart. A run
+     * that attempts every proposition leaves it where it was, so a later call does not start over at
+     * the front of the block. This default has no state to keep, so it always starts at the front.
      *
      * @return what was re-embedded, and whether the index had to be recreated to match
      * @throws PropositionReembedIncompleteException when one or more propositions could not be
      * re-embedded; everything else was
      */
-    fun reembedAll(): PropositionReembedReport {
-        val all = findAll()
-        val failures = linkedMapOf<String, Throwable>()
-        val results = ConsecutiveFailureBreaker().attemptEach(
-            all,
-            onChunk = { chunk ->
-                chunk.forEach { (proposition, result) -> result?.exceptionOrNull()?.let { failures[proposition.id] = it } }
-            },
-        ) { proposition -> save(proposition) }
-        val notAttempted = results.filter { (_, result) -> result == null }.map { (proposition, _) -> proposition.id }
-        val report = PropositionReembedReport(
-            propositions = all.size - failures.size - notAttempted.size,
-            indexRecreated = false,
-        )
-        if (failures.isNotEmpty() || notAttempted.isNotEmpty()) {
-            throw PropositionReembedIncompleteException.of(report, failures, notAttempted)
-        }
-        return report
-    }
+    fun reembedAll(): PropositionReembedReport = reembed(findAll(), ::save).finish()
 
     /**
      * Delete every proposition.
@@ -229,4 +219,54 @@ interface PropositionRepository :
         // Metadata filtering is not supported here.
         return findSimilarWithScores(request) as List<SimilarityResult<T>>
     }
+}
+
+/**
+ * One [PropositionRepository.reembedAll] pass over [propositions], in the order given.
+ *
+ * [ReembedAttempt.resumeFromId] is the first proposition this pass did not attempt, or null when it
+ * attempted every one.
+ */
+internal fun reembed(propositions: List<Proposition>, save: (Proposition) -> Unit): ReembedAttempt {
+    val failures = linkedMapOf<String, Throwable>()
+    val results = ConsecutiveFailureBreaker().attemptEach(
+        propositions,
+        onChunk = { chunk ->
+            chunk.forEach { (proposition, result) -> result?.exceptionOrNull()?.let { failures[proposition.id] = it } }
+        },
+    ) { proposition -> save(proposition) }
+    val notAttempted = results.filter { (_, result) -> result == null }.map { (proposition, _) -> proposition.id }
+    return ReembedAttempt(
+        report = PropositionReembedReport(
+            propositions = propositions.size - failures.size - notAttempted.size,
+            indexRecreated = false,
+        ),
+        failures = failures,
+        notAttempted = notAttempted,
+    )
+}
+
+/** Where [reembed] stopped, and the report or the exception for that pass. */
+internal class ReembedAttempt(
+    private val report: PropositionReembedReport,
+    private val failures: Map<String, Throwable>,
+    private val notAttempted: List<String>,
+) {
+    /** The first id this pass did not attempt, or null when every proposition was attempted. */
+    val resumeFromId: String? = notAttempted.firstOrNull()
+
+    fun finish(): PropositionReembedReport {
+        if (failures.isNotEmpty() || notAttempted.isNotEmpty()) {
+            throw PropositionReembedIncompleteException.of(report, failures, notAttempted)
+        }
+        return report
+    }
+}
+
+/** The same propositions, starting at [id] and wrapping around. Unknown or leading [id] leaves the list as it is. */
+internal fun <T> List<T>.startingAt(id: String?, idOf: (T) -> String): List<T> {
+    if (id == null) return this
+    val index = indexOfFirst { idOf(it) == id }
+    if (index <= 0) return this
+    return drop(index) + take(index)
 }

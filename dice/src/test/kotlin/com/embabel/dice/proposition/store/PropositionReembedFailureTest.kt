@@ -145,6 +145,12 @@ class PropositionReembedFailureTest {
         assertEquals(20 - DEAD_SERVICE_CALLS_OVER_20, thrown.notAttemptedPropositionIds.size)
         assertEquals(0, thrown.reembedded)
         assertEquals(all.map { it.id }.toSet(), (thrown.failedPropositionIds + thrown.notAttemptedPropositionIds).toSet())
+
+        calls.set(0)
+        val again = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+        assertEquals(DEAD_SERVICE_CALLS_OVER_20, calls.get(), "the next run stays inside the same bound")
+        assertEquals(DEAD_SERVICE_CALLS_OVER_20, again.failedPropositionIds.size)
+        assertEquals(all.map { it.id }.toSet(), (again.failedPropositionIds + again.notAttemptedPropositionIds).toSet())
     }
 
     @Test
@@ -175,6 +181,40 @@ class PropositionReembedFailureTest {
         assertEquals(block.map { it.id }, thrown.failedPropositionIds)
         assertTrue(thrown.notAttemptedPropositionIds.isEmpty(), "the trip came on the last rejected one")
         assertEquals(listOf(healthy.text), embedded)
+    }
+
+    @Test
+    fun `reruns reach the healthy proposition after eight rejected ones`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..9).forEach { repo.save(proposition("text $it")) }
+        val ordered = repo.findAll()
+        val healthy = ordered.last()
+        failing += ordered.dropLast(1).map { it.text }
+
+        val attempts = List(4) {
+            embedded.clear()
+            val failure = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+            healthy.id !in failure.notAttemptedPropositionIds && healthy.text in embedded
+        }
+        assertFalse(attempts[0], "the first run still skips the ninth item")
+        assertTrue(attempts.drop(1).all { it }, "later runs keep embedding it instead of starting over")
+    }
+
+    @Test
+    fun `reruns reach a healthy proposition that has a rejected one after it`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..9).forEach { repo.save(proposition("text $it")) }
+        val ordered = repo.findAll()
+        val healthy = ordered[ordered.lastIndex - 1]
+        failing += (ordered.dropLast(2) + ordered.last()).map { it.text }
+
+        val attempts = List(4) {
+            embedded.clear()
+            val failure = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+            healthy.id !in failure.notAttemptedPropositionIds && healthy.text in embedded
+        }
+        assertFalse(attempts[0], "the first run still skips the healthy item")
+        assertTrue(attempts.drop(1).all { it }, "later runs keep embedding it instead of starting over")
     }
 
     @Test

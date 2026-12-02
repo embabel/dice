@@ -2439,6 +2439,34 @@ class DrivinePropositionStoreIntegrationTest {
         }
     }
 
+    /** Eight refused propositions used to hide the ninth on every rerun after a width change. */
+    @Test
+    fun `reembedAll reaches the healthy proposition after eight rejected ones`() {
+        val saved = (1..9).map { repository.save(prop("fact number $it")) }
+        val ordered = repository.findAll().filter { it.id in saved.map { saved -> saved.id }.toSet() }
+        val healthy = ordered.last()
+        val startingWidth = embeddingService.dimensions
+        val newWidth = startingWidth * 2
+        val rewriting = DrivinePropositionRepository(
+            graphObjectManager,
+            persistenceManager,
+            RefusingEmbeddingService(FakeEmbeddingService(newWidth), ordered.dropLast(1).map { it.text }.toSet()),
+            transactionManager,
+        )
+        try {
+            val first = assertThrows<PropositionReembedIncompleteException> { rewriting.reembedAll() }
+            assertTrue(healthy.id in first.notAttemptedPropositionIds, "the first run still skips the ninth item")
+            assertNull(storedEmbeddingWidth(healthy.id))
+
+            repeat(3) {
+                assertThrows<PropositionReembedIncompleteException> { rewriting.reembedAll() }
+                assertEquals(newWidth, storedEmbeddingWidth(healthy.id), "later runs keep the vector")
+            }
+        } finally {
+            persistenceManager.indexes.recreate(DrivinePropositionRepository.vectorIndexSpec(startingWidth))
+        }
+    }
+
     private class EmbedRefused(text: String) : RuntimeException("embedder refused '$text'")
 
     /** An Error, not an Exception: per-proposition isolation does not catch it, so it aborts the run. */

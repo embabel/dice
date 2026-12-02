@@ -26,9 +26,12 @@ import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.ProvenanceScanningSourceRevisionQueries
 import com.embabel.dice.proposition.ProvenanceSubtractionCapable
 import com.embabel.dice.proposition.PropositionQuery
+import com.embabel.dice.proposition.PropositionReembedReport
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.matchesFilters
+import com.embabel.dice.proposition.reembed
+import com.embabel.dice.proposition.startingAt
 import com.embabel.dice.provenance.ProvenanceEntry
 import com.embabel.dice.store.ScopedReads
 import org.jetbrains.annotations.ApiStatus
@@ -56,6 +59,17 @@ class InMemoryPropositionRepository(
 
     private val propositions = ConcurrentHashMap<String, Proposition>()
     private val embeddings = ConcurrentHashMap<String, FloatArray>()
+
+    /** First id the last [reembedAll] did not attempt; the next call starts there. */
+    @Volatile
+    private var reembedResumeFromId: String? = null
+
+    /** Starts where the last call stopped; see [PropositionRepository.reembedAll]. */
+    override fun reembedAll(): PropositionReembedReport {
+        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }, ::save)
+        attempt.resumeFromId?.let { reembedResumeFromId = it }
+        return attempt.finish()
+    }
 
     /**
      * Opens an opt-in read-only view. Each call through it requires a host-supplied spec and budget.

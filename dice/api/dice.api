@@ -5302,6 +5302,7 @@ public final class com/embabel/dice/proposition/store/InMemoryPropositionReposit
 	public fun findSimilarWithScores (Lcom/embabel/common/core/types/TextSimilaritySearchRequest;Lcom/embabel/dice/proposition/PropositionQuery;)Ljava/util/List;
 	public fun getLuceneSyntaxNotes ()Ljava/lang/String;
 	public fun getSupportsVector ()Z
+	public fun reembedAll ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun save (Lcom/embabel/dice/proposition/Proposition;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun scopedReads ()Lcom/embabel/dice/store/ScopedReads;
 	public fun subtractFoldedEvidence (Ljava/lang/String;Ljava/util/List;Ljava/util/Collection;Ljava/util/Collection;)Lcom/embabel/dice/proposition/Proposition;
@@ -5324,6 +5325,7 @@ public final class com/embabel/dice/proposition/store/JsonFilePropositionReposit
 	public fun getLuceneSyntaxNotes ()Ljava/lang/String;
 	public fun getStoreType ()Lcom/embabel/dice/proposition/PropositionStoreType;
 	public fun getSupportsVector ()Z
+	public fun reembedAll ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun save (Lcom/embabel/dice/proposition/Proposition;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun scopedReads ()Lcom/embabel/dice/store/ScopedReads;
 }

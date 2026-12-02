@@ -34,6 +34,8 @@ import java.util.function.Consumer
  * lets one call through as a probe after skipping 1, then 2, 4, 8… calls. A probe that succeeds
  * resets it. Against a dead service that costs about log2(n) extra calls over n. [attemptEach] also
  * goes back over what was skipped, probing as it goes, so the items after a trip get their turn.
+ * A block longer than the probes still skips the same items on every run of a fresh breaker; the
+ * stores' [PropositionRepository.reembedAll] start the next run at the first of those.
  *
  * Not thread-safe; use one per run.
  */
