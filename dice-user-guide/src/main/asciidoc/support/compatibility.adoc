@@ -22,6 +22,11 @@ commitment. They get pinned at the 1.0 release.
 | `embabel-agent-api` and `embabel-agent-rag-core` are `provided` in `dice` — your application brings
   the runtime version. DICE fixes only the minimum it compiles against.
 
+| Jackson
+| Jackson 3 for DICE's internal mappers, with Jackson 2 retained for the transition
+| `dice` declares `tools.jackson.module:jackson-module-kotlin` as `provided`. The Embabel Agent
+  runtime supplies it. Applications that assemble their own runtime must include it.
+
 | JDK
 | 21
 | The baseline inherited from `embabel-build-parent`, and what CI builds and tests on. Newer JDKs are
@@ -49,6 +54,28 @@ commitment. They get pinned at the 1.0 release.
 | Releases 1.1.0 to 1.1.5 depend on a `kotlin-stdlib-common` 2.2 jar that Kotlin does not publish,
   and releases from 1.2.0 are built with Kotlin 2.4, which DICE's compiler cannot read.
 |===
+
+[[support-json-storage-upgrade]]
+==== Upgrading stored JSON
+
+The JSON proposition file reader and the Drivine audit payload mapper use Jackson 3. Until 1.0,
+the file store writes each complete snapshot with the existing Jackson 2 writer.
+`PropositionPipelineController` retains its Jackson 2 constructor for the multipart `knownEntities` and
+`sourceLocator` parts until 1.0.
+
+Standard Jackson timestamps in existing snapshots and audit records reopen directly. JSON
+integers are epoch milliseconds. JSON decimals are epoch seconds with nanosecond precision.
+ISO-8601 timestamps also work.
+
+Convert existing data to the standard layout before upgrading if a custom Jackson 2 codec
+renamed stored fields or used a nonstandard timestamp format. For the file store, also remove
+or reconfigure that codec before saving again. The Jackson 2 snapshot writer would otherwise
+write the custom format again. Convert integer epoch seconds from external rewrites to decimal
+seconds before reopening.
+
+The file reader has a fixed nesting limit of 1000 levels and uses the Jackson 3 process limits
+for other constraints. If you raised one of those other limits in Jackson 2 to open an existing
+file, set its Jackson 3 equivalent before opening the file.
 
 ==== Feature availability by module
 

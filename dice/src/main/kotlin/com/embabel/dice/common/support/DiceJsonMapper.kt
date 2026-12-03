@@ -86,8 +86,8 @@ private fun JsonMapper.Builder.withDiceSettings(): JsonMapper.Builder = this
     .disable(EnumFeature.READ_ENUMS_USING_TO_STRING)
 
 /**
- * Keeps writing the derived `isCurrent` flag, as Jackson 2 did, and skips it on read so strict
- * reading still opens those files.
+ * Ignores the derived `isCurrent` flag that the Jackson 2 snapshot writer includes, so the
+ * strict reader can open those files.
  */
 @JsonIgnoreProperties(value = ["isCurrent"], allowGetters = true)
 private abstract class TemporalMetadataFileMixin
