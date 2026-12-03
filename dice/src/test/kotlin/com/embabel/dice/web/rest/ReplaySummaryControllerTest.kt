@@ -27,19 +27,18 @@ import com.embabel.dice.proposition.SuggestedPropositions
 import com.embabel.dice.proposition.revision.RevisionResult
 import com.embabel.dice.proposition.revision.TestPropositionRepository
 import com.fasterxml.jackson.annotation.JsonClassDescription
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.http.converter.StringHttpMessageConverter
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.kotlinModule
 
 /**
  * The extract endpoint's revision summary counts only merges and reinforcements that changed a
@@ -67,9 +66,9 @@ class ReplaySummaryControllerTest {
             entityResolver = AlwaysCreateEntityResolver,
             schemaRegistry = InMemorySchemaRegistry(DataDictionary.fromClasses("test", Composer::class.java)),
         )
-        val objectMapper = ObjectMapper().registerModule(KotlinModule.Builder().build()).registerModule(JavaTimeModule())
+        val mapper = JsonMapper.builder().addModule(kotlinModule()).build()
         val mockMvc = MockMvcBuilders.standaloneSetup(controller)
-            .setMessageConverters(StringHttpMessageConverter(), MappingJackson2HttpMessageConverter(objectMapper))
+            .setMessageConverters(StringHttpMessageConverter(), JacksonJsonHttpMessageConverter(mapper))
             .build()
 
         mockMvc.perform(
