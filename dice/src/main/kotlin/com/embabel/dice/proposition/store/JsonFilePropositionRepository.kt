@@ -19,6 +19,7 @@ import com.embabel.agent.rag.service.RetrievableIdentifier
 import com.embabel.common.ai.model.EmbeddingService
 import com.embabel.common.core.types.SimilarityResult
 import com.embabel.common.core.types.TextSimilaritySearchRequest
+import com.embabel.dice.common.support.diceFileJsonMapper
 import com.embabel.dice.proposition.ConsecutiveFailureBreaker
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.ProvenanceScanningSourceRevisionQueries
@@ -29,11 +30,10 @@ import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.PropositionStoreType
 import com.embabel.dice.proposition.reembed
 import com.embabel.dice.proposition.startingAt
-import tools.jackson.module.kotlin.readValue
-import com.embabel.dice.common.support.diceJsonMapper
 import com.embabel.dice.store.ScopedReads
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
+import tools.jackson.module.kotlin.readValue
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -62,7 +62,7 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
 
     private val logger = LoggerFactory.getLogger(JsonFilePropositionRepository::class.java)
 
-    private val mapper = diceJsonMapper()
+    private val mapper = diceFileJsonMapper()
 
     private val propositions = ConcurrentHashMap<String, Proposition>()
     private val embeddings = ConcurrentHashMap<String, FloatArray>()

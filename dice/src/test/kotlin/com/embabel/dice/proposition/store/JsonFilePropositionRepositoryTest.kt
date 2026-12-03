@@ -27,14 +27,19 @@ import com.embabel.dice.store.ReadBudget
 import com.embabel.dice.store.ReadCriteria
 import com.embabel.dice.store.ScopedReadSpec
 import com.embabel.dice.temporal.TemporalMetadata
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.DecimalNode
+import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -273,5 +278,56 @@ class JsonFilePropositionRepositoryTest {
 
         assertEquals(1, repository.count())
         assertEquals("legacy-proposition", repository.findAll().single().id)
+    }
+
+    @Test
+    fun `F1 a Jackson 2 tree value in metadata survives a save and reopen`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val node = JsonNodeFactory.instance.objectNode().apply {
+            put("key", "value")
+            putArray("n").add(1).add(2.5)
+            set<JsonNode>("d", DecimalNode(BigDecimal("0.1234567890123456789012345678900")))
+        }
+        val saved = proposition(contextA, "carries a Jackson 2 tree")
+            .withMetadataValue("node", node)
+            .withMetadataValue("list", listOf(node))
+        JsonFilePropositionRepository(storeFile).save(saved)
+
+        // Untyped metadata reads a fraction back as a Double, so precision is checked in the file text.
+        assertTrue(Files.readString(storeFile).contains("0.1234567890123456789012345678900"))
+        val reloaded = checkNotNull(JsonFilePropositionRepository(storeFile).findById(saved.id))
+        val reloadedNode = reloaded.metadata["node"] as Map<*, *>
+        assertEquals("value", reloadedNode["key"])
+        assertEquals(listOf(1, 2.5), reloadedNode["n"])
+        val reloadedList = reloaded.metadata["list"] as List<*>
+        assertEquals(1, reloadedList.size)
+        assertEquals("value", (reloadedList.single() as Map<*, *>)["key"])
+    }
+
+    @Test
+    fun `F2 a metadata value that cannot be written fails the save and changes nothing`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val repository = JsonFilePropositionRepository(storeFile)
+        repository.save(proposition(contextA, "written first"))
+        val bytesAfterFirstSave = Files.readAllBytes(storeFile)
+        val unwritable = proposition(contextA, "holds an empty bean").withMetadataValue("bad", Any())
+
+        assertThrows<Exception> { repository.save(unwritable) }
+
+        assertArrayEquals(bytesAfterFirstSave, Files.readAllBytes(storeFile))
+        assertNull(repository.findById(unwritable.id))
+    }
+
+    @Test
+    fun `F3 a Jackson 2 file with metadata nested 510 deep reopens`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        var deep: Any = emptyList<Any>()
+        repeat(509) { deep = listOf(deep) }
+        val p = proposition(contextA, "deeply nested metadata").withMetadataValue("deep", deep)
+        jacksonObjectMapper().findAndRegisterModules().writeValue(storeFile.toFile(), listOf(p))
+
+        val repository = JsonFilePropositionRepository(storeFile)
+
+        assertEquals(p.id, repository.findById(p.id)?.id)
     }
 }
