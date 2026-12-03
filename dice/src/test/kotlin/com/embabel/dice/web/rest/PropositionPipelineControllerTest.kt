@@ -54,7 +54,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.http.converter.StringHttpMessageConverter
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter
 import org.springframework.mock.web.MockMultipartFile
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.MvcResult
@@ -63,6 +63,8 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.kotlinModule
 
 /**
  * Contract tests for the proposition extraction REST controller.
@@ -78,6 +80,10 @@ class PropositionPipelineControllerTest {
     private lateinit var entityResolver: EntityResolver
     private lateinit var schemaRegistry: InMemorySchemaRegistry
     private lateinit var objectMapper: ObjectMapper
+
+    // Responses go out through a Jackson 3 converter, the way a Spring Boot 4 host writes them.
+    // The Jackson 2 objectMapper above still builds request bodies and feeds the controller.
+    private val jsonMapper: JsonMapper = JsonMapper.builder().addModule(kotlinModule()).build()
 
     @JsonClassDescription("A composer of music")
     data class Composer(val id: String, val name: String)
@@ -107,7 +113,7 @@ class PropositionPipelineControllerTest {
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
             .setMessageConverters(
                 StringHttpMessageConverter(),
-                MappingJackson2HttpMessageConverter(objectMapper),
+                JacksonJsonHttpMessageConverter(jsonMapper),
             )
             .build()
     }
@@ -175,6 +181,45 @@ class PropositionPipelineControllerTest {
             .andExpect(jsonPath("$.propositions[0].mentions[0].name").value("Brahms"))
             .andExpect(jsonPath("$.propositions[0].mentions[0].type").value("Composer"))
             .andExpect(jsonPath("$.entities.created").isArray)
+    }
+
+    @Test
+    fun `E1 a request written by a Jackson 2 mapper is read by the Jackson 3 converter`() {
+        val contextId = "test-context"
+        // A caller still on Jackson 2 writes every field, nulls and defaults included.
+        val requestBody = objectMapper.writeValueAsString(
+            ExtractRequest(text = "I love Brahms and Wagner", sourceId = "conversation-123")
+        )
+
+        every { propositionPipeline.processChunk(any(), any()) } answers {
+            val chunk = firstArg<Chunk>()
+            ChunkPropositionResult.Success(
+                chunkId = chunk.id,
+                suggestedPropositions = SuggestedPropositions(chunkId = chunk.id, propositions = emptyList()),
+                entityResolutions = Resolutions(chunkIds = setOf(chunk.id), resolutions = emptyList()),
+                propositions = listOf(
+                    Proposition(
+                        contextId = ContextId(contextId),
+                        text = "User loves Brahms",
+                        mentions = emptyList(),
+                        confidence = 0.95,
+                    )
+                ),
+                revisionResults = emptyList(),
+            )
+        }
+
+        mockMvc.perform(
+            post("/api/v1/contexts/$contextId/extract")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestBody)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.propositions[0].text").value("User loves Brahms"))
+
+        verify(exactly = 1) {
+            propositionPipeline.processChunk(match { it.text == "I love Brahms and Wagner" }, any())
+        }
     }
 
     @Test
@@ -611,7 +656,7 @@ class PropositionPipelineControllerTest {
         val mvc = MockMvcBuilders.standaloneSetup(fileController)
             .setMessageConverters(
                 StringHttpMessageConverter(),
-                MappingJackson2HttpMessageConverter(objectMapper),
+                JacksonJsonHttpMessageConverter(jsonMapper),
             )
             .build()
 
@@ -648,7 +693,7 @@ class PropositionPipelineControllerTest {
         val mvc = MockMvcBuilders.standaloneSetup(fileController)
             .setMessageConverters(
                 StringHttpMessageConverter(),
-                MappingJackson2HttpMessageConverter(objectMapper),
+                JacksonJsonHttpMessageConverter(jsonMapper),
             )
             .build()
 
@@ -693,7 +738,7 @@ class PropositionPipelineControllerTest {
         val mvc = MockMvcBuilders.standaloneSetup(fileController)
             .setMessageConverters(
                 StringHttpMessageConverter(),
-                MappingJackson2HttpMessageConverter(objectMapper),
+                JacksonJsonHttpMessageConverter(jsonMapper),
             )
             .build()
 
@@ -1040,7 +1085,7 @@ class PropositionPipelineControllerTest {
         val mvc = MockMvcBuilders.standaloneSetup(fileController)
             .setMessageConverters(
                 StringHttpMessageConverter(),
-                MappingJackson2HttpMessageConverter(objectMapper),
+                JacksonJsonHttpMessageConverter(jsonMapper),
             )
             .build()
         val overLimit = "r".repeat(SourceIdentityBounds.MAX_SOURCE_REVISION_LENGTH + 1)
@@ -1144,7 +1189,7 @@ class PropositionPipelineControllerTest {
         )
             .setMessageConverters(
                 StringHttpMessageConverter(),
-                MappingJackson2HttpMessageConverter(objectMapper),
+                JacksonJsonHttpMessageConverter(jsonMapper),
             )
             .build()
 

@@ -66,6 +66,9 @@ import org.springframework.web.multipart.MultipartFile
  * Not component-scanned: activate via [DiceRestConfiguration]. Requires a [PropositionPipeline]
  * bean to be present. The context id comes exclusively from the path variable; it is never read
  * from the request body.
+ *
+ * @param objectMapper Jackson 2 mapper that parses the multipart `knownEntities` and `sourceLocator`
+ *   parts. It stays Jackson 2 so existing callers keep working; it moves to Jackson 3 in 1.0.
  */
 @RestController
 @RequestMapping("/api/v1/contexts/{contextId}")
