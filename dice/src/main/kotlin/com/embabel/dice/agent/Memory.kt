@@ -22,15 +22,16 @@ import com.embabel.agent.core.ContextId
 import com.embabel.common.ai.model.TokenCountEstimator
 import com.embabel.common.core.types.TextSimilaritySearchRequest
 import com.embabel.dice.agent.Memory.Companion.DEFAULT_LIMIT
+import com.embabel.dice.common.support.diceJsonMapper
 import com.embabel.dice.projection.memory.MemoryProjector
 import com.embabel.dice.projection.memory.support.DefaultMemoryProjector
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStatus
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
+import tools.jackson.databind.DeserializationFeature
 import java.util.function.UnaryOperator
 
 /**
@@ -537,9 +538,11 @@ data class Memory @JvmOverloads constructor(
 
     private fun parseInput(input: String): Map<String, Any?> {
         if (input.isBlank()) return emptyMap()
+        // Models sometimes add a remark after the JSON object, so anything after it is ignored.
         return try {
-            @Suppress("UNCHECKED_CAST")
-            objectMapper.readValue(input, Map::class.java) as Map<String, Any?>
+            objectMapper.readerFor(Map::class.java)
+                .without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue<Map<String, Any?>>(input)
         } catch (e: Exception) {
             emptyMap()
         }
@@ -555,7 +558,7 @@ data class Memory @JvmOverloads constructor(
         /** Default result limit */
         const val DEFAULT_LIMIT = 10
 
-        private val objectMapper = jacksonObjectMapper()
+        private val objectMapper = diceJsonMapper()
 
         /** Only used to report an estimate from [eagerSelection] when no budget is set. */
         private val UNBUDGETED_ESTIMATOR = TokenCountEstimator.heuristic()
