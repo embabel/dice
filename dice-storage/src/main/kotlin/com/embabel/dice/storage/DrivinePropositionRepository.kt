@@ -1592,6 +1592,9 @@ class DrivinePropositionRepository(
         val notAttempted: List<String>,
     )
 
+    /** First id the last [reembedAll] skipped. The next call starts there. Not kept across a restart. */
+    private var reembedResumeFromId: String? = null
+
     /**
      * Recompute and write every proposition's vector, isolating each embed so one failure costs
      * only its own proposition.
@@ -1611,27 +1614,37 @@ class DrivinePropositionRepository(
     private fun rewriteEveryEmbedding(): RewriteOutcome {
         val views = graphObjectManager.loadAll<PropositionView> {
             where { proposition.contextId.isNotNull() } // skip malformed/foreign :Proposition nodes (see findAll)
-        }.filter { it.proposition.text.isNotBlank() }
+        }.filter { it.proposition.text.isNotBlank() }.let { loaded ->
+            val resumeFrom = reembedResumeFromId ?: return@let loaded
+            val index = loaded.indexOfFirst { it.proposition.id == resumeFrom }
+            if (index <= 0) loaded else loaded.drop(index) + loaded.take(index)
+        }
         val dimensions = embeddingService.dimensions
-        // Once the service has failed too many times in a row, the rest are not attempted: each would
-        // wait out its own timeout, and vector search is down until the index is back.
+        // Once the service has failed too many times in a row, most of the rest are not attempted: each
+        // would wait out its own timeout, and vector search is down until the index is back. A skipped
+        // proposition has its stale vector cleared, and gets it back if a later pass embeds it.
         val breaker = ConsecutiveFailureBreaker()
-        val batchResults = views.chunked(REEMBED_WRITE_BATCH).map { batch ->
-            val embedded = batch.map { view ->
-                view.proposition.id to breaker.attempt { embeddingService.embed(view.proposition.text) }
-            }
-            persistenceManager.executeBatch(embedded.map { (id, result) -> rewriteOf(id, result, dimensions) })
-            embedded
-        }.flatten()
-        if (breaker.tripped) {
+        val failures = linkedMapOf<String, Throwable>()
+        val batchResults = breaker.attemptEach(
+            views,
+            chunkSize = REEMBED_WRITE_BATCH,
+            onChunk = { batch ->
+                persistenceManager.executeBatch(
+                    batch.map { (view, result) -> rewriteOf(view.proposition.id, result, dimensions) },
+                )
+                batch.forEach { (view, result) -> result?.exceptionOrNull()?.let { failures[view.proposition.id] = it } }
+            },
+        ) { view -> embeddingService.embed(view.proposition.text) }
+            .map { (view, result) -> view.proposition.id to result }
+        val notAttempted = batchResults.filter { (_, result) -> result == null }.map { (id, _) -> id }
+        notAttempted.firstOrNull()?.let { reembedResumeFromId = it }
+        if (notAttempted.isNotEmpty()) {
             logger.warn(
-                "reembedAll: stopped embedding after {} consecutive failures; {} proposition(s) not attempted",
+                "reembedAll: skipped embedding {} proposition(s) after {} consecutive failures",
+                notAttempted.size,
                 breaker.maxConsecutiveFailures,
-                batchResults.count { (_, result) -> result == null },
             )
         }
-        val failures = batchResults.mapNotNull { (id, result) -> result?.exceptionOrNull()?.let { id to it } }.toMap()
-        val notAttempted = batchResults.filter { (_, result) -> result == null }.map { (id, _) -> id }
         return RewriteOutcome(
             rewritten = views.size - failures.size - notAttempted.size,
             failures = failures,

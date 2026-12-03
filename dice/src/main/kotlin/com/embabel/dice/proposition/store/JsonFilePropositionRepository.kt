@@ -23,9 +23,12 @@ import com.embabel.dice.proposition.ConsecutiveFailureBreaker
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.ProvenanceScanningSourceRevisionQueries
 import com.embabel.dice.proposition.PropositionQuery
+import com.embabel.dice.proposition.PropositionReembedReport
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.PropositionStoreType
+import com.embabel.dice.proposition.reembed
+import com.embabel.dice.proposition.startingAt
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.embabel.dice.store.ScopedReads
@@ -64,6 +67,17 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
     private val propositions = ConcurrentHashMap<String, Proposition>()
     private val embeddings = ConcurrentHashMap<String, FloatArray>()
 
+    /** First id the last [reembedAll] did not attempt; the next call starts there. Not kept in the file. */
+    @Volatile
+    private var reembedResumeFromId: String? = null
+
+    /** Starts where the last call stopped; see [PropositionRepository.reembedAll]. */
+    override fun reembedAll(): PropositionReembedReport {
+        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }, ::save)
+        attempt.resumeFromId?.let { reembedResumeFromId = it }
+        return attempt.finish()
+    }
+
     // Serializes the mutate+flush critical section so concurrent writers cannot persist a
     // torn/stale snapshot and so in-memory state can be rolled back if the disk flush fails.
     private val writeLock = Any()
@@ -90,10 +104,14 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
     private fun embedOnLoad(loaded: List<Proposition>, embedder: EmbeddingService) {
         // Stops after repeated failures, so a dead embedder does not hold up startup for one timeout
         // per proposition.
-        val breaker = ConsecutiveFailureBreaker()
-        val results = loaded.map { prop -> prop.id to breaker.attempt { embedder.embed(prop.text) } }
-        results.forEach { (id, result) -> result?.getOrNull()?.let { embeddings[id] = it } }
-        val failures = results.mapNotNull { (id, result) -> result?.exceptionOrNull()?.let { id to it } }
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        val results = ConsecutiveFailureBreaker().attemptEach(
+            loaded,
+            onChunk = { chunk ->
+                chunk.forEach { (prop, result) -> result?.exceptionOrNull()?.let { failures += prop.id to it } }
+            },
+        ) { prop -> embedder.embed(prop.text) }
+        results.forEach { (prop, result) -> result?.getOrNull()?.let { embeddings[prop.id] = it } }
         val notAttempted = results.count { (_, result) -> result == null }
         if (failures.isEmpty()) return
         logger.warn(

@@ -10,6 +10,23 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- A re-embed gets past a block of propositions the embedder always rejects. Once
+  `ConsecutiveFailureBreaker` has tripped, it lets one call through after skipping 1, 2, 4, 8…
+  calls, and a call that succeeds resets it. Before, a tripped breaker made no more calls, and
+  propositions load in a stable order, so every rerun stopped at the same place and nothing after it
+  was re-embedded. The new `attemptEach` runs a list through the breaker, then goes back over what
+  it skipped, probing as it goes, until a pass makes no call. `reembedAll` on the in-memory, JSON
+  and Drivine stores remembers the first id a run skipped and starts the next call there, wrapping
+  around so the earlier failures are retried too. The position is a field on the repository and is
+  not kept across a restart; a run that attempts every proposition leaves it where it was. The
+  default `reembedAll` has no state and always starts at the front. Failures are named in the order
+  they were attempted. The JSON store's embed on load uses the breaker too. Java code calls
+  `attemptEachCall`, which takes an `ItemCall` that may throw checked exceptions and returns one
+  `Outcome` per item. A dead embedding service now costs about log2(n) more calls over n
+  propositions, 10 instead of 5 over 20. **Compatibility: behavioral.** Upgrade: code that calls
+  `attempt` or `attemptCall` after the breaker trips sees an occasional call run where it was
+  always skipped before.
+
 - A `VectorSearchRequest` must name a context. `forText` and the Kotlin block throw
   `IllegalArgumentException` when the filter has none. Before, such a request was accepted and a
   store that implements `FilteredVectorSearch` could search every context with it. To search

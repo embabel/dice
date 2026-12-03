@@ -140,11 +140,100 @@ class PropositionReembedFailureTest {
 
         val thrown = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
 
-        assertEquals(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES, calls.get())
-        assertEquals(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES, thrown.failedPropositionIds.size)
-        assertEquals(20 - ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES, thrown.notAttemptedPropositionIds.size)
+        assertEquals(DEAD_SERVICE_CALLS_OVER_20, calls.get())
+        assertEquals(DEAD_SERVICE_CALLS_OVER_20, thrown.failedPropositionIds.size)
+        assertEquals(20 - DEAD_SERVICE_CALLS_OVER_20, thrown.notAttemptedPropositionIds.size)
         assertEquals(0, thrown.reembedded)
         assertEquals(all.map { it.id }.toSet(), (thrown.failedPropositionIds + thrown.notAttemptedPropositionIds).toSet())
+
+        calls.set(0)
+        val again = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+        assertEquals(DEAD_SERVICE_CALLS_OVER_20, calls.get(), "the next run stays inside the same bound")
+        assertEquals(DEAD_SERVICE_CALLS_OVER_20, again.failedPropositionIds.size)
+        assertEquals(all.map { it.id }.toSet(), (again.failedPropositionIds + again.notAttemptedPropositionIds).toSet())
+    }
+
+    @Test
+    fun `default reembedAll gets past a block of propositions the embedder always rejects`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..20).forEach { repo.save(proposition("text $it")) }
+        val block = repo.findAll().take(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES + 1)
+        embedded.clear()
+        failing += block.map { it.text }
+
+        val thrown = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+
+        assertEquals(block.map { it.id }.toSet(), thrown.failedPropositionIds.toSet())
+        assertTrue(thrown.notAttemptedPropositionIds.isEmpty(), "everything behind the block is attempted")
+        assertEquals(20 - block.size, thrown.reembedded)
+    }
+
+    @Test
+    fun `default reembedAll reaches the proposition right after the block that trips it`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..6).forEach { repo.save(proposition("text $it")) }
+        val (block, healthy) = repo.findAll().let { it.dropLast(1) to it.last() }
+        embedded.clear()
+        failing += block.map { it.text }
+
+        val thrown = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+
+        assertEquals(block.map { it.id }, thrown.failedPropositionIds)
+        assertTrue(thrown.notAttemptedPropositionIds.isEmpty(), "the trip came on the last rejected one")
+        assertEquals(listOf(healthy.text), embedded)
+    }
+
+    @Test
+    fun `reruns reach the healthy proposition after eight rejected ones`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..9).forEach { repo.save(proposition("text $it")) }
+        val ordered = repo.findAll()
+        val healthy = ordered.last()
+        failing += ordered.dropLast(1).map { it.text }
+
+        val attempts = List(4) {
+            embedded.clear()
+            val failure = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+            healthy.id !in failure.notAttemptedPropositionIds && healthy.text in embedded
+        }
+        assertFalse(attempts[0], "the first run still skips the ninth item")
+        assertTrue(attempts.drop(1).all { it }, "later runs keep embedding it instead of starting over")
+    }
+
+    @Test
+    fun `reruns reach a healthy proposition that has a rejected one after it`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..9).forEach { repo.save(proposition("text $it")) }
+        val ordered = repo.findAll()
+        val healthy = ordered[ordered.lastIndex - 1]
+        failing += (ordered.dropLast(2) + ordered.last()).map { it.text }
+
+        val attempts = List(4) {
+            embedded.clear()
+            val failure = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+            healthy.id !in failure.notAttemptedPropositionIds && healthy.text in embedded
+        }
+        assertFalse(attempts[0], "the first run still skips the healthy item")
+        assertTrue(attempts.drop(1).all { it }, "later runs keep embedding it instead of starting over")
+    }
+
+    @Test
+    fun `default reembedAll names failures in the order they were attempted`() {
+        val repo = InMemoryPropositionRepository(embeddingService)
+        (1..10).forEach { repo.save(proposition("text $it")) }
+        val all = repo.findAll()
+        failing += all.take(7).map { it.text }
+
+        val thrown = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+
+        // Five fail and trip it, the 6th is skipped, the 7th fails as a probe, and the 10th gets
+        // through, so the 6th fails on the next pass, after the 7th.
+        val attemptOrder = listOf(0, 1, 2, 3, 4, 6, 5).map { all[it] }
+        assertEquals(attemptOrder.map { it.id }, thrown.failedPropositionIds)
+        assertEquals(
+            attemptOrder.map { "embedder refused '${it.text}'" },
+            listOf(thrown.cause!!.message) + thrown.suppressed.map { it.message },
+        )
     }
 
     @Test
@@ -160,6 +249,11 @@ class PropositionReembedFailureTest {
         val reloaded = JsonFilePropositionRepository(file, embeddingService)
 
         assertEquals(20, reloaded.count())
-        assertEquals(ConsecutiveFailureBreaker.DEFAULT_MAX_CONSECUTIVE_FAILURES, calls.get())
+        assertEquals(DEAD_SERVICE_CALLS_OVER_20, calls.get())
+    }
+
+    private companion object {
+        /** Five calls before the breaker trips, probes at the 7th, 10th and 15th, then the 11th and 18th on the passes back. */
+        const val DEAD_SERVICE_CALLS_OVER_20 = 10
     }
 }
