@@ -15,23 +15,25 @@
  */
 package com.embabel.dice.common.support
 
-import com.fasterxml.jackson.core.JsonParser
-import com.fasterxml.jackson.core.JsonToken
-import com.fasterxml.jackson.core.TreeNode
+import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.temporal.TemporalMetadata
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import tools.jackson.core.JsonGenerator
+import tools.jackson.core.ObjectReadContext
 import tools.jackson.core.StreamReadConstraints
 import tools.jackson.core.StreamWriteConstraints
 import tools.jackson.core.json.JsonFactory
 import tools.jackson.core.json.JsonWriteFeature
+import tools.jackson.databind.DatabindException
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.SerializationFeature
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.cfg.DateTimeFeature
 import tools.jackson.databind.cfg.EnumFeature
 import tools.jackson.databind.json.JsonMapper
-import tools.jackson.databind.module.SimpleModule
-import tools.jackson.databind.ser.std.StdSerializer
 import tools.jackson.module.kotlin.KotlinFeature
 import tools.jackson.module.kotlin.KotlinModule
 
@@ -54,20 +56,25 @@ internal fun diceJsonMapper(): JsonMapper = JsonMapper.builder()
 
 /**
  * Builds the same mapper as [diceJsonMapper] for the file store. It reads and writes JSON nested up
- * to 1000 levels deep, as Jackson 2 did, so older files still open and save, and it writes Jackson 2
- * tree values a caller put in proposition metadata as their JSON.
+ * to 1000 levels deep, as Jackson 2 did, so older files still open and save. Like the Jackson 2
+ * store, it refuses a file whose nested records carry a field it does not know, and it writes
+ * proposition metadata exactly as the Jackson 2 store wrote it.
  *
  * @return a new mapper with the Kotlin module registered and a nesting limit of 1000
  */
 internal fun diceFileJsonMapper(): JsonMapper = JsonMapper.builder(
     JsonFactory.builder()
-        .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(1000).build())
-        .streamWriteConstraints(StreamWriteConstraints.builder().maxNestingDepth(1000).build())
+        .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(FILE_NESTING_DEPTH).build())
+        .streamWriteConstraints(StreamWriteConstraints.builder().maxNestingDepth(FILE_NESTING_DEPTH).build())
         .build()
 )
     .withDiceSettings()
-    .addModule(SimpleModule("DiceLegacyTreeNodes").addSerializer(TreeNode::class.java, LegacyTreeNodeSerializer))
+    .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+    .addMixIn(Proposition::class.java, PropositionFileMixin::class.java)
+    .addMixIn(TemporalMetadata::class.java, TemporalMetadataFileMixin::class.java)
     .build()
+
+private const val FILE_NESTING_DEPTH = 1000
 
 /**
  * Applies the settings both DICE mappers share, so the two can't drift apart.
@@ -84,46 +91,51 @@ private fun JsonMapper.Builder.withDiceSettings(): JsonMapper.Builder = this
     .disable(EnumFeature.READ_ENUMS_USING_TO_STRING)
 
 /**
- * Writes Jackson 2 tree values a caller put in stored metadata, copying them token by token so
- * numbers keep their exact type and precision. It goes away when DICE drops Jackson 2 in 1.0.
+ * Sends a proposition's metadata through [LegacyMetadataSerializer] in the file store.
  */
-private object LegacyTreeNodeSerializer : StdSerializer<TreeNode>(TreeNode::class.java) {
+private abstract class PropositionFileMixin {
+    @get:JsonSerialize(using = LegacyMetadataSerializer::class)
+    abstract val metadata: Map<String, Any>
+}
 
-    override fun serialize(value: TreeNode, gen: JsonGenerator, ctxt: SerializationContext) {
-        value.traverse().use { parser ->
-            while (true) {
-                val token = parser.nextToken() ?: break
-                copyToken(token, parser, gen, ctxt)
+/**
+ * Keeps writing the derived `isCurrent` flag, as Jackson 2 did, and skips it on read so strict
+ * reading still opens those files.
+ */
+@JsonIgnoreProperties(value = ["isCurrent"], allowGetters = true)
+private abstract class TemporalMetadataFileMixin
+
+/**
+ * The file store writes proposition metadata with the Jackson 2 writer it used before, so stored
+ * values keep their encoding and callers' Jackson 2 annotations. It goes away when DICE drops
+ * Jackson 2 in 1.0.
+ *
+ * The Jackson 2 output is parsed again and copied token by token, so exactly one well-formed JSON
+ * value reaches the file and no text is passed through unchecked.
+ */
+private class LegacyMetadataSerializer : ValueSerializer<Map<*, *>>() {
+
+    override fun serialize(value: Map<*, *>, gen: JsonGenerator, ctxt: SerializationContext) {
+        val bytes = try {
+            legacyWriter.writeValueAsBytes(value)
+        } catch (failure: com.fasterxml.jackson.core.JsonProcessingException) {
+            throw DatabindException.from(gen, "Jackson 2 could not write proposition metadata", failure)
+        }
+        bytesFactory.createParser(ObjectReadContext.empty(), bytes).use { parser ->
+            parser.nextToken()
+            gen.copyCurrentStructureExact(parser)
+            if (parser.nextToken() != null) {
+                throw DatabindException.from(gen, "Jackson 2 wrote more than one value for proposition metadata")
             }
         }
     }
 
-    private fun copyToken(token: JsonToken, p: JsonParser, gen: JsonGenerator, ctxt: SerializationContext) {
-        when (token) {
-            JsonToken.START_OBJECT -> gen.writeStartObject()
-            JsonToken.END_OBJECT -> gen.writeEndObject()
-            JsonToken.START_ARRAY -> gen.writeStartArray()
-            JsonToken.END_ARRAY -> gen.writeEndArray()
-            JsonToken.FIELD_NAME -> gen.writeName(p.currentName())
-            JsonToken.VALUE_STRING -> gen.writeString(p.text)
-            JsonToken.VALUE_NUMBER_INT -> when (p.numberType) {
-                JsonParser.NumberType.BIG_INTEGER -> gen.writeNumber(p.bigIntegerValue)
-                else -> gen.writeNumber(p.longValue)
-            }
-            JsonToken.VALUE_NUMBER_FLOAT -> when (p.numberType) {
-                JsonParser.NumberType.BIG_DECIMAL -> gen.writeNumber(p.decimalValue)
-                JsonParser.NumberType.FLOAT -> gen.writeNumber(p.floatValue)
-                else -> gen.writeNumber(p.doubleValue)
-            }
-            JsonToken.VALUE_TRUE -> gen.writeBoolean(true)
-            JsonToken.VALUE_FALSE -> gen.writeBoolean(false)
-            // Jackson 2's tree parser reports a missing node as NOT_AVAILABLE, and Jackson 2 writes it as null.
-            JsonToken.VALUE_NULL, JsonToken.NOT_AVAILABLE -> gen.writeNull()
-            JsonToken.VALUE_EMBEDDED_OBJECT -> when (val embedded = p.embeddedObject) {
-                null -> gen.writeNull()
-                is ByteArray -> gen.writeBinary(embedded)
-                else -> ctxt.writeValue(gen, embedded)
-            }
-        }
+    private companion object {
+        val legacyWriter: com.fasterxml.jackson.databind.ObjectMapper =
+            com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().findAndRegisterModules()
+
+        val bytesFactory: JsonFactory = JsonFactory.builder()
+            .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(FILE_NESTING_DEPTH).build())
+            .build()
     }
 }

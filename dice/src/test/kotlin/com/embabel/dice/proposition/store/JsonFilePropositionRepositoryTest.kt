@@ -17,8 +17,12 @@ package com.embabel.dice.proposition.store
 
 import com.embabel.agent.core.ContextId
 import com.embabel.common.core.types.TextSimilaritySearchRequest
+import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.provenance.ConnectorRef
+import com.embabel.dice.provenance.ContentAddressedLocator
+import com.embabel.dice.provenance.FileLocator
 import com.embabel.dice.provenance.ProvenanceEntry
 import com.embabel.dice.provenance.SourceRevisionRef
 import com.embabel.dice.provenance.UriLocator
@@ -30,24 +34,32 @@ import com.embabel.dice.temporal.TemporalMetadata
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.DecimalNode
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer
+import com.fasterxml.jackson.databind.util.RawValue
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.time.Month
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import com.fasterxml.jackson.databind.annotation.JsonSerialize as Jackson2JsonSerialize
 
 class JsonFilePropositionRepositoryTest {
 
@@ -329,5 +341,101 @@ class JsonFilePropositionRepositoryTest {
         val repository = JsonFilePropositionRepository(storeFile)
 
         assertEquals(p.id, repository.findById(p.id)?.id)
+    }
+
+    @Test
+    fun `F4 a file whose provenance entry carries an unknown field refuses to open and stays unchanged`(
+        @TempDir tempDir: Path,
+    ) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val fixture = String(legacyFixtureBytes(), Charsets.UTF_8)
+        val withUnknownField = fixture.replace("\"contentHash\":null", "\"checksumV2\":1,\"contentHash\":null")
+        assertNotEquals(fixture, withUnknownField)
+        Files.writeString(storeFile, withUnknownField)
+        val before = Files.readAllBytes(storeFile)
+
+        val failure = assertThrows<JacksonException> { JsonFilePropositionRepository(storeFile) }
+
+        assertTrue(failure.message.orEmpty().contains("checksumV2"), failure.message)
+        assertArrayEquals(before, Files.readAllBytes(storeFile))
+    }
+
+    @Test
+    fun `F5 metadata keeps its Jackson 2 encoding through a save and reopen`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val node = JsonNodeFactory.instance.objectNode().apply {
+            put("key", "value")
+            set<JsonNode>("d", DecimalNode(BigDecimal("0.1234567890123456789012345678900")))
+            putRawValue("raw", RawValue("{\"x\":1}"))
+        }
+        val saved = proposition(contextA, "carries Jackson 2 values")
+            .withMetadataValue("host", PublicLabel())
+            .withMetadataValue("month", Month.FEBRUARY)
+            .withMetadataValue("locale", Locale.US)
+            .withMetadataValue("node", node)
+        JsonFilePropositionRepository(storeFile).save(saved)
+
+        val text = Files.readString(storeFile)
+        for (expected in listOf(
+            "\"public-label\"",
+            "\"FEBRUARY\"",
+            "\"en_US\"",
+            "\"raw\":{\"x\":1}",
+            "0.1234567890123456789012345678900",
+        )) {
+            assertTrue(text.contains(expected), "expected $expected in $text")
+        }
+        assertFalse(text.contains("internalValue"), text)
+        val reloaded = checkNotNull(JsonFilePropositionRepository(storeFile).findById(saved.id))
+        assertEquals("public-label", reloaded.metadata["host"])
+        assertEquals("FEBRUARY", reloaded.metadata["month"])
+        assertEquals("en_US", reloaded.metadata["locale"])
+        assertEquals(mapOf("x" to 1), (reloaded.metadata["node"] as Map<*, *>)["raw"])
+    }
+
+    /** Writes in Jackson 2 only through its toString, so its getter must never reach the file. */
+    @Jackson2JsonSerialize(using = ToStringSerializer::class)
+    class PublicLabel {
+        @Suppress("unused") // Read by any writer that ignores the class's own serializer.
+        val internalValue: String get() = "private-value"
+
+        override fun toString() = "public-label"
+    }
+
+    @Test
+    fun `F6 a proposition with every nested record populated reopens equal under strict reading`(
+        @TempDir tempDir: Path,
+    ) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val saved = Proposition(
+            contextId = contextA,
+            text = "Acme hired Bob",
+            mentions = listOf(
+                EntityMention("Acme", "Company", "acme-1", MentionRole.SUBJECT, mapOf("note" to "café")),
+                EntityMention("Bob", "Person", "bob-1", MentionRole.OBJECT),
+            ),
+            confidence = 0.8,
+            reasoning = "stated in the source",
+            grounding = listOf("chunk-1"),
+            sourceIds = listOf("source-1"),
+            uri = "https://example.com/p",
+            temporal = TemporalMetadata(
+                observedAt = Instant.parse("2026-01-01T00:00:00.5Z"),
+                validFrom = Instant.parse("2026-01-01T00:00:00Z"),
+                validTo = Instant.parse("2027-01-01T00:00:00Z"),
+                invalidatedAt = Instant.parse("2026-06-01T00:00:00Z"),
+                supersedes = listOf("older-proposition"),
+                contradicts = listOf("rival-proposition"),
+            ),
+            provenanceEntries = listOf(
+                ProvenanceEntry(UriLocator("https://example.com/source", "Source"), "chunk-1", 0, 10, "hash-1", "r1"),
+                ProvenanceEntry(FileLocator("/tmp/notes.md", "Notes"), sourceRevision = "r2"),
+                ProvenanceEntry(ContentAddressedLocator("sha256:abc", "Blob"), sourceRevision = "r3"),
+                ProvenanceEntry(ConnectorRef("drive", "doc-1", "Doc"), sourceRevision = "r4"),
+            ),
+        ).withMetadataValue("origin", "test")
+        JsonFilePropositionRepository(storeFile).save(saved)
+
+        assertEquals(saved, JsonFilePropositionRepository(storeFile).findById(saved.id))
     }
 }
