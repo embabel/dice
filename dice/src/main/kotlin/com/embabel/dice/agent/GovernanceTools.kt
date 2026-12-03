@@ -17,10 +17,10 @@ package com.embabel.dice.agent
 
 import com.embabel.agent.api.annotation.LlmTool
 import com.embabel.agent.api.tool.Tool
+import com.embabel.dice.common.support.diceJsonMapper
 import com.embabel.dice.governance.GovernanceOperationsService
 import com.embabel.dice.governance.GovernanceRequestException
 import com.embabel.dice.governance.parseSince
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
 
@@ -176,7 +176,7 @@ class GovernanceTools(
 
     companion object {
 
-        private val objectMapper = jacksonObjectMapper()
+        private val objectMapper = diceJsonMapper()
 
         /**
          * Create [Tool] instances exposing the governance operator surface.

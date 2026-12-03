@@ -18,6 +18,7 @@ package com.embabel.dice.agent
 import com.embabel.agent.api.annotation.LlmTool
 import com.embabel.agent.api.tool.Tool
 import com.embabel.agent.core.ContextId
+import com.embabel.dice.common.support.diceJsonMapper
 import com.embabel.dice.projection.lineage.ProjectionRecordStore
 import com.embabel.dice.projection.memory.CollectorRunner
 import com.embabel.dice.query.discovery.CollectorDryRunDto
@@ -25,7 +26,6 @@ import com.embabel.dice.query.discovery.DiscoveryQuery
 import com.embabel.dice.query.discovery.ProjectionHealthDto
 import com.embabel.dice.query.discovery.RetrievalMode
 import com.embabel.dice.query.discovery.RetrievalRouter
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.slf4j.LoggerFactory
 
 /**
@@ -203,7 +203,7 @@ class DiscoveryTools(
         private const val DEFAULT_TOP_K = 10
         private const val DEFAULT_DEPTH = 1
 
-        private val objectMapper = jacksonObjectMapper()
+        private val objectMapper = diceJsonMapper()
 
         /**
          * Create [Tool] instances exposing the discovery surface.
