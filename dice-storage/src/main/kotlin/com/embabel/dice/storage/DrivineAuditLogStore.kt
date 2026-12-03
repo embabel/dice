@@ -26,9 +26,6 @@ import com.embabel.dice.audit.AuditTransactionParticipation
 import com.embabel.dice.audit.AuditedProposition
 import com.embabel.dice.proposition.Proposition
 import com.fasterxml.jackson.annotation.JsonAutoDetect
-import com.fasterxml.jackson.annotation.PropertyAccessor
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.drivine.connection.DatabaseType
 import org.drivine.manager.DelegatingPersistenceManager
 import org.drivine.manager.PersistenceManager
@@ -38,6 +35,15 @@ import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.core.json.JsonWriteFeature
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.MapperFeature
+import tools.jackson.databind.cfg.DateTimeFeature
+import tools.jackson.databind.cfg.EnumFeature
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.KotlinFeature
+import tools.jackson.module.kotlin.KotlinModule
+import tools.jackson.module.kotlin.readValue
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -108,7 +114,7 @@ class DrivineAuditLogStore @JvmOverloads constructor(
                 """.trimIndent(),
                 bindings(contextId) + mapOf(
                     "cutover" to cutover.toString(),
-                    "baseline" to mapper.writeValueAsString(claims),
+                    "baseline" to auditPayloadMapper.writeValueAsString(claims),
                     "size" to claims.size,
                     "sequence" to state.sequence,
                 ),
@@ -227,7 +233,7 @@ class DrivineAuditLogStore @JvmOverloads constructor(
         val time = recordedAt(state)
         val params = bindings(contextId) + mapOf(
             "sequence" to sequence, "recordedAt" to time.toString(),
-            "propositionId" to entry.propositionId, "payload" to mapper.writeValueAsString(entry),
+            "propositionId" to entry.propositionId, "payload" to auditPayloadMapper.writeValueAsString(entry),
         )
         update(
             """
@@ -376,12 +382,23 @@ class DrivineAuditLogStore @JvmOverloads constructor(
             "RETURN {contextId: n.contextId, sequence: n.sequence, recordedAt: n.recordedAt, " +
                 "propositionId: n.propositionId, payload: n.payload}"
 
-        val mapper = jacksonObjectMapper().findAndRegisterModules()
-            .setVisibility(PropertyAccessor.GETTER, JsonAutoDetect.Visibility.NONE)
-            .setVisibility(PropertyAccessor.IS_GETTER, JsonAutoDetect.Visibility.NONE)
-            .setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
-
         inline fun <reified T> decode(payload: String): T =
-            try { mapper.readValue<T>(payload) } catch (_: Exception) { throw AuditCoverageException() }
+            try { auditPayloadMapper.readValue<T>(payload) } catch (_: Exception) { throw AuditCoverageException() }
     }
 }
+
+/** Reads and writes audit baselines and entries, keeping the payload format already stored in the graph. */
+internal val auditPayloadMapper: JsonMapper = JsonMapper.builder()
+    .addModule(KotlinModule.Builder().disable(KotlinFeature.StrictNullChecks).build())
+    .enable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+    .enable(DateTimeFeature.WRITE_DURATIONS_AS_TIMESTAMPS)
+    .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+    .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+    .disable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
+    .disable(EnumFeature.WRITE_ENUMS_USING_TO_STRING)
+    .disable(EnumFeature.READ_ENUMS_USING_TO_STRING)
+    .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+    .changeDefaultVisibility { it.withGetterVisibility(JsonAutoDetect.Visibility.NONE)
+        .withIsGetterVisibility(JsonAutoDetect.Visibility.NONE)
+        .withFieldVisibility(JsonAutoDetect.Visibility.ANY) }
+    .build()
