@@ -392,6 +392,8 @@ internal val auditPayloadMapper: JsonMapper = JsonMapper.builder()
     .addModule(KotlinModule.Builder().disable(KotlinFeature.StrictNullChecks).build())
     .enable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
     .enable(DateTimeFeature.WRITE_DURATIONS_AS_TIMESTAMPS)
+    // Integer timestamps are epoch milliseconds, as Jackson 2 wrote them with nanoseconds off. Decimals are seconds.
+    .disable(DateTimeFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS)
     .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
     .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
     .disable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)

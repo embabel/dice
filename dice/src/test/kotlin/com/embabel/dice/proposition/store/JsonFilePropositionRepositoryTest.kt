@@ -34,6 +34,7 @@ import com.embabel.dice.temporal.TemporalMetadata
 import com.fasterxml.jackson.annotation.JsonIdentityInfo
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.databind.node.BigIntegerNode
 import com.fasterxml.jackson.databind.node.BinaryNode
 import com.fasterxml.jackson.databind.node.DecimalNode
@@ -497,4 +498,91 @@ class JsonFilePropositionRepositoryTest {
 
         assertEquals(saved, JsonFilePropositionRepository(storeFile).findById(saved.id))
     }
+
+    @Test
+    fun `H1 a file Jackson 2 wrote with millisecond timestamps reopens with the same instants`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val p = timestamped(
+            created = Instant.parse("2026-01-02T03:04:05.123Z"),
+            contentRevised = Instant.parse("2026-01-02T03:04:05Z"),
+            metadataRevised = Instant.parse("1969-12-31T23:59:58.123Z"),
+            observedAt = Instant.parse("2026-01-01T00:00:00.5Z"),
+        )
+        jacksonObjectMapper().findAndRegisterModules()
+            .disable(SerializationFeature.WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS)
+            .writeValue(storeFile.toFile(), listOf(p))
+
+        val text = Files.readString(storeFile)
+        for (expected in listOf(
+            "\"created\":1767323045123",
+            "\"contentRevised\":1767323045000",
+            "\"metadataRevised\":-1877",
+            "\"observedAt\":1767225600500",
+        )) {
+            assertTrue(text.contains(expected), "expected $expected in $text")
+        }
+        assertFalse(text.contains("1767323045."), text)
+
+        val reloaded = checkNotNull(JsonFilePropositionRepository(storeFile).findById(p.id))
+        assertEquals(storedInstants(p), storedInstants(reloaded))
+    }
+
+    @Test
+    fun `H2 a file the stock Jackson 2 writer wrote keeps reading decimal seconds exactly`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val p = timestamped(
+            created = Instant.parse("2026-01-02T03:04:05Z"),
+            contentRevised = Instant.EPOCH,
+            metadataRevised = Instant.parse("1969-12-31T23:59:58.123456789Z"),
+            observedAt = Instant.parse("2026-01-02T03:04:05.123456789Z"),
+        )
+        jacksonObjectMapper().findAndRegisterModules().writeValue(storeFile.toFile(), listOf(p))
+
+        val text = Files.readString(storeFile)
+        for (expected in listOf(
+            "\"created\":1767323045.000000000",
+            "\"contentRevised\":0.0",
+            "\"metadataRevised\":-1.876543211",
+            "\"observedAt\":1767323045.123456789",
+        )) {
+            assertTrue(text.contains(expected), "expected $expected in $text")
+        }
+
+        val reloaded = checkNotNull(JsonFilePropositionRepository(storeFile).findById(p.id))
+        assertEquals(storedInstants(p), storedInstants(reloaded))
+    }
+
+    /**
+     * Builds a proposition with the given timestamps. It was last accessed when its content was revised.
+     *
+     * @param created when the proposition was created
+     * @param contentRevised when its content last changed
+     * @param metadataRevised when its metadata last changed
+     * @param observedAt when the fact was observed
+     * @return the proposition
+     */
+    private fun timestamped(
+        created: Instant,
+        contentRevised: Instant,
+        metadataRevised: Instant,
+        observedAt: Instant,
+    ): Proposition = Proposition(
+        contextId = contextA,
+        text = "a fact with fixed timestamps",
+        mentions = emptyList(),
+        confidence = 0.9,
+        created = created,
+        contentRevised = contentRevised,
+        metadataRevised = metadataRevised,
+        temporal = TemporalMetadata(observedAt = observedAt),
+    )
+
+    /**
+     * Lists every instant a stored proposition carries, in a fixed order.
+     *
+     * @param p the proposition
+     * @return its created, revision, access and observation instants
+     */
+    private fun storedInstants(p: Proposition): List<Instant?> =
+        listOf(p.created, p.contentRevised, p.metadataRevised, p.lastAccessed, p.temporal?.observedAt)
 }

@@ -25,8 +25,10 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadConstraints
 import tools.jackson.databind.exc.UnrecognizedPropertyException
 import tools.jackson.module.kotlin.readValue
+import java.math.BigInteger
 import java.time.Duration
 import java.time.Instant
 
@@ -154,5 +156,27 @@ class DiceJsonMapperTest {
             diceFileJsonMapper().readValue<List<Proposition>>(withUnknownField)
         }
         assertTrue(failure.message.orEmpty().contains("checksumV2"), failure.message)
+    }
+
+    @Test
+    fun `E18 the file mapper keeps the process read limits and raises only the nesting depth`() {
+        val saved = StreamReadConstraints.defaults()
+        try {
+            // A raised limit, so another test building a mapper meanwhile cannot fail because of it.
+            StreamReadConstraints.overrideDefaultStreamReadConstraints(saved.rebuild().maxNumberLength(2000).build())
+            val fileMapper = diceFileJsonMapper()
+
+            val digits = "1".repeat(1500)
+            val read: Map<String, Any> = fileMapper.readValue("""{"n":$digits}""")
+            assertEquals(BigInteger(digits), read["n"])
+
+            var deep: Any = emptyList<Any>()
+            repeat(509) { deep = listOf(deep) }
+            val deepJson = jacksonObjectMapper().writeValueAsString(deep)
+            assertEquals(510, deepJson.takeWhile { it == '[' }.length)
+            fileMapper.readTree(deepJson)
+        } finally {
+            StreamReadConstraints.overrideDefaultStreamReadConstraints(saved)
+        }
     }
 }

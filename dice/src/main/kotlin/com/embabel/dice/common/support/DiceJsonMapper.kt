@@ -49,17 +49,22 @@ internal fun diceJsonMapper(): JsonMapper = JsonMapper.builder()
 /**
  * Builds the mapper the JSON file store reads its file with. It has the same settings as
  * [diceJsonMapper] and reads JSON nested up to 1000 levels deep, as Jackson 2 did, so older files
- * still open. Like the Jackson 2 store, it refuses a file whose nested records carry a field it does
+ * still open. Every other read limit is the process default, so a limit the host sets still applies.
+ * Like the Jackson 2 store, it refuses a file whose nested records carry a field it does
  * not know. It skips the derived `isCurrent` flag stored with temporal metadata.
+ *
+ * An integer timestamp reads as epoch milliseconds, which is how Jackson 2 wrote dates with
+ * nanosecond timestamps turned off. A decimal timestamp reads as seconds with nanoseconds.
  *
  * @return a new mapper with the Kotlin module registered and a read nesting limit of 1000
  */
 internal fun diceFileJsonMapper(): JsonMapper = JsonMapper.builder(
     JsonFactory.builder()
-        .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(FILE_NESTING_DEPTH).build())
+        .streamReadConstraints(StreamReadConstraints.defaults().rebuild().maxNestingDepth(FILE_NESTING_DEPTH).build())
         .build()
 )
     .withDiceSettings()
+    .disable(DateTimeFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS)
     .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
     .addMixIn(TemporalMetadata::class.java, TemporalMetadataFileMixin::class.java)
     .build()

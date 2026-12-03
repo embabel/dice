@@ -24,7 +24,13 @@ import com.embabel.dice.audit.AuditRunRef
 import com.embabel.dice.audit.AuditedProposition
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.temporal.TemporalMetadata
+import com.fasterxml.jackson.annotation.JsonAutoDetect
+import com.fasterxml.jackson.annotation.PropertyAccessor
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.SerializationFeature
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -104,4 +110,39 @@ class DrivineAuditPayloadJsonTest {
 
         assertEquals(baseline, auditPayloadMapper.readValue<List<AuditedProposition>>(withNullPinned))
     }
+
+    @Test
+    fun `E6 a baseline and an entry Jackson 2 wrote with millisecond timestamps read back unchanged`() {
+        val millisecondMapper = jackson2AuditMapper().disable(SerializationFeature.WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS)
+        val baselinePayload = millisecondMapper.writeValueAsString(baseline)
+        val entryPayload = millisecondMapper.writeValueAsString(entry)
+        for (payload in listOf(baselinePayload, entryPayload)) {
+            assertTrue(payload.contains(""""observedAt":1767225600500"""), payload)
+            assertFalse(payload.contains("1767225600.5"), payload)
+        }
+
+        assertEquals(baseline, auditPayloadMapper.readValue<List<AuditedProposition>>(baselinePayload))
+        assertEquals(entry, auditPayloadMapper.readValue<AuditEntry>(entryPayload))
+    }
+
+    @Test
+    fun `E7 a whole-second baseline the stock Jackson 2 mapper wrote reads back exactly`() {
+        val wholeSecond = baseline.map {
+            it.copy(temporal = it.temporal?.copy(observedAt = Instant.parse("2026-01-02T03:04:05Z")))
+        }
+        val payload = jackson2AuditMapper().writeValueAsString(wholeSecond)
+        assertTrue(payload.contains(""""observedAt":1767323045.000000000"""), payload)
+
+        assertEquals(wholeSecond, auditPayloadMapper.readValue<List<AuditedProposition>>(payload))
+    }
+
+    /**
+     * Builds the Jackson 2 mapper the audit log stored its payloads with before it moved to Jackson 3.
+     *
+     * @return a new mapper that reads and writes fields only
+     */
+    private fun jackson2AuditMapper(): ObjectMapper = jacksonObjectMapper().findAndRegisterModules()
+        .setVisibility(PropertyAccessor.GETTER, JsonAutoDetect.Visibility.NONE)
+        .setVisibility(PropertyAccessor.IS_GETTER, JsonAutoDetect.Visibility.NONE)
+        .setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
 }
