@@ -15,11 +15,22 @@
  */
 package com.embabel.dice.common.support
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.BigIntegerNode
+import com.fasterxml.jackson.databind.node.BinaryNode
+import com.fasterxml.jackson.databind.node.DecimalNode
+import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JacksonException
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.time.Duration
 import java.time.Instant
 
@@ -32,6 +43,8 @@ class DiceJsonMapperTest {
         val z: String get() = "z"
         val c: String get() = "c"
     }
+
+    class Opaque(private val secret: String)
 
     data class Holder(val items: List<String>, val meta: Map<String, Any>, val n: Int)
 
@@ -52,9 +65,12 @@ class DiceJsonMapperTest {
 
     @Test
     fun `E2 properties keep declaration order instead of sorting alphabetically`() {
-        val json = mapper.writeValueAsString(Sample(b = "1", a = "2"))
+        val sample = Sample(b = "1", a = "2")
+        val json = mapper.writeValueAsString(sample)
 
-        assertEquals("""{"b":"1","a":"2","z":"z","c":"c"}""", json)
+        // The getter-only properties follow the JVM's method order, so compare with Jackson 2 in this same JVM.
+        assertEquals(jacksonObjectMapper().writeValueAsString(sample), json)
+        assertTrue(json.startsWith("""{"b":"1","a":"2","""), json)
     }
 
     @Test
@@ -104,5 +120,56 @@ class DiceJsonMapperTest {
 
         assertEquals("{\"t\":\"smile \\uD83D\\uDE00\"}", json)
         assertFalse(json.contains("😀"))
+    }
+
+    @Test
+    fun `E9 a Jackson 2 tree value in stored metadata writes the same bytes Jackson 2 wrote`() {
+        val nodes = JsonNodeFactory.instance
+        val node = nodes.objectNode()
+        node.put("key", "value")
+        node.set<JsonNode>("n", nodes.arrayNode().add(1).add(2.5).addNull())
+        node.put("s", "smile 😀")
+        node.set<JsonNode>("d", DecimalNode(BigDecimal("0.1234567890123456789012345678900")))
+        node.set<JsonNode>("big", BigIntegerNode(BigInteger.TWO.pow(70)))
+        node.set<JsonNode>("bin", BinaryNode(byteArrayOf(1, 2, 3)))
+
+        var deep: JsonNode = node
+        repeat(600) { deep = nodes.arrayNode().add(deep) }
+
+        val values = listOf(
+            mapOf("m" to node),
+            mapOf("list" to listOf(node, mapOf("inner" to node))),
+            deep,
+        )
+        for (value in values) {
+            val bytes = diceFileJsonMapper().writeValueAsBytes(value)
+
+            assertArrayEquals(jacksonObjectMapper().writeValueAsBytes(value), bytes)
+            val text = String(bytes, Charsets.UTF_8)
+            assertTrue(text.contains("0.1234567890123456789012345678900"), text.take(200))
+            assertTrue(text.contains("1180591620717411303424"), text.take(200))
+        }
+    }
+
+    @Test
+    fun `E10 a value with no properties at all fails the write, while a Kotlin class writes as Jackson 2 wrote it`() {
+        assertThrows(JacksonException::class.java) {
+            mapper.writeValueAsString(mapOf("o" to Any()))
+        }
+
+        assertEquals(
+            jacksonObjectMapper().writeValueAsString(mapOf("o" to Opaque("x"))),
+            mapper.writeValueAsString(mapOf("o" to Opaque("x"))),
+        )
+    }
+
+    @Test
+    fun `E11 the file mapper reads nesting deeper than the default mapper allows`() {
+        val deep = "[".repeat(510) + "]".repeat(510)
+
+        diceFileJsonMapper().readTree(deep)
+        assertThrows(JacksonException::class.java) {
+            diceJsonMapper().readTree(deep)
+        }
     }
 }
