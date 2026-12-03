@@ -172,4 +172,23 @@ class DiceJsonMapperTest {
             diceJsonMapper().readTree(deep)
         }
     }
+
+    @Test
+    fun `E12 a Jackson 2 missing node writes as null, as Jackson 2 wrote it`() {
+        val nodes = JsonNodeFactory.instance
+        val missing = nodes.objectNode().path("absent")
+
+        val cases = listOf(
+            mapOf("missing" to missing) to "{\"missing\":null}",
+            listOf(missing, "after") to "[null,\"after\"]",
+            nodes.objectNode().also { it.set<JsonNode>("a", missing); it.put("b", 1) } to "{\"a\":null,\"b\":1}",
+            nodes.arrayNode().add(missing).add("after") to "[null,\"after\"]",
+        )
+        for ((value, expected) in cases) {
+            val bytes = diceFileJsonMapper().writeValueAsBytes(value)
+
+            assertArrayEquals(jacksonObjectMapper().writeValueAsBytes(value), bytes, expected)
+            assertEquals(expected, String(bytes, Charsets.UTF_8))
+        }
+    }
 }

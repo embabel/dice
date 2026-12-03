@@ -117,13 +117,13 @@ private object LegacyTreeNodeSerializer : StdSerializer<TreeNode>(TreeNode::clas
             }
             JsonToken.VALUE_TRUE -> gen.writeBoolean(true)
             JsonToken.VALUE_FALSE -> gen.writeBoolean(false)
-            JsonToken.VALUE_NULL -> gen.writeNull()
+            // Jackson 2's tree parser reports a missing node as NOT_AVAILABLE, and Jackson 2 writes it as null.
+            JsonToken.VALUE_NULL, JsonToken.NOT_AVAILABLE -> gen.writeNull()
             JsonToken.VALUE_EMBEDDED_OBJECT -> when (val embedded = p.embeddedObject) {
                 null -> gen.writeNull()
                 is ByteArray -> gen.writeBinary(embedded)
                 else -> ctxt.writeValue(gen, embedded)
             }
-            JsonToken.NOT_AVAILABLE -> Unit
         }
     }
 }
