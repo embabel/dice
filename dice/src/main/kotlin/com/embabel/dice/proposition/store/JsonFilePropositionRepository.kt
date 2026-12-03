@@ -29,8 +29,8 @@ import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.PropositionStoreType
 import com.embabel.dice.proposition.reembed
 import com.embabel.dice.proposition.startingAt
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
+import tools.jackson.module.kotlin.readValue
+import com.embabel.dice.common.support.diceJsonMapper
 import com.embabel.dice.store.ScopedReads
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
@@ -62,7 +62,7 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
 
     private val logger = LoggerFactory.getLogger(JsonFilePropositionRepository::class.java)
 
-    private val mapper = jacksonObjectMapper().findAndRegisterModules()
+    private val mapper = diceJsonMapper()
 
     private val propositions = ConcurrentHashMap<String, Proposition>()
     private val embeddings = ConcurrentHashMap<String, FloatArray>()

@@ -17,6 +17,7 @@ package com.embabel.dice.proposition.store
 
 import com.embabel.agent.core.ContextId
 import com.embabel.common.core.types.TextSimilaritySearchRequest
+import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.provenance.ProvenanceEntry
 import com.embabel.dice.provenance.SourceRevisionRef
@@ -25,13 +26,18 @@ import com.embabel.dice.store.ContextReadScope
 import com.embabel.dice.store.ReadBudget
 import com.embabel.dice.store.ReadCriteria
 import com.embabel.dice.store.ScopedReadSpec
+import com.embabel.dice.temporal.TemporalMetadata
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -193,5 +199,79 @@ class JsonFilePropositionRepositoryTest {
         assertEquals(listOf(local.id), revisionless.map { it.id })
         assertEquals(false, allSourceVersions.any { it.id == foreign.id })
         assertEquals(false, revisionless.any { it.id == foreign.id })
+    }
+
+    private fun legacyFixtureBytes(): ByteArray =
+        checkNotNull(javaClass.getResourceAsStream("/compat/propositions-jackson2.json")) {
+            "missing compat fixture"
+        }.use { it.readAllBytes() }
+
+    private fun copyOfLegacyFixture(tempDir: Path): Path =
+        tempDir.resolve("propositions.json").also { Files.write(it, legacyFixtureBytes()) }
+
+    @Test
+    fun `E1 a file written by the Jackson 2 store opens with every field intact`(@TempDir tempDir: Path) {
+        val repository = JsonFilePropositionRepository(copyOfLegacyFixture(tempDir))
+
+        assertEquals(1, repository.count())
+        val loaded = checkNotNull(repository.findById("legacy-proposition"))
+        assertEquals(Instant.parse("2026-01-02T03:04:05.123456789Z"), loaded.created)
+        assertEquals(Instant.parse("2026-01-01T00:00:00.5Z"), loaded.temporal!!.observedAt)
+        assertEquals(listOf("older-proposition"), loaded.temporal!!.supersedes)
+        assertEquals(UriLocator("https://example.com/source"), loaded.provenanceEntries.single().locator)
+        assertTrue(loaded.text.endsWith("\uD83D\uDE00"))
+        assertEquals(MentionRole.SUBJECT, loaded.mentions.single().role)
+    }
+
+    @Test
+    fun `E2 re-saving a Jackson 2 file unchanged writes what Jackson 2 would write`(@TempDir tempDir: Path) {
+        val storeFile = copyOfLegacyFixture(tempDir)
+        val repository = JsonFilePropositionRepository(storeFile)
+        val loaded = checkNotNull(repository.findById("legacy-proposition"))
+
+        repository.save(loaded)
+        val saved = Files.readAllBytes(storeFile)
+
+        // The two getter-only properties can swap places from one JVM to the next, on Jackson 2
+        // and 3 alike, so the fixture is compared as a tree and the exact bytes against Jackson 2
+        // running in this same JVM.
+        val treeReader = JsonMapper.builder().build()
+        assertEquals(treeReader.readTree(legacyFixtureBytes()), treeReader.readTree(saved))
+        val jackson2Bytes = jacksonObjectMapper().findAndRegisterModules().writeValueAsBytes(listOf(loaded))
+        assertArrayEquals(jackson2Bytes, saved)
+    }
+
+    @Test
+    fun `E3 a proposition with temporal metadata reopens equal`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val saved = proposition(contextA, "valid for a while").copy(
+            temporal = TemporalMetadata(
+                observedAt = Instant.parse("2026-01-01T00:00:00.5Z"),
+                validFrom = Instant.parse("2026-01-01T00:00:00Z"),
+                validTo = Instant.parse("2027-01-01T00:00:00.000000001Z"),
+                supersedes = listOf("older-proposition"),
+                contradicts = listOf("rival-proposition"),
+            ),
+        )
+        JsonFilePropositionRepository(storeFile).save(saved)
+
+        assertEquals(saved, JsonFilePropositionRepository(storeFile).findById(saved.id))
+    }
+
+    @Test
+    fun `E4 a Jackson 2 file with null map values and null list entries still opens`(@TempDir tempDir: Path) {
+        val storeFile = copyOfLegacyFixture(tempDir)
+        val original = Files.readString(storeFile)
+        val withNulls = original
+            .replace("\"metadata\":{\"origin\":\"fixture\"}", "\"metadata\":{\"origin\":null}")
+            .replace("\"sourceIds\":[]", "\"sourceIds\":[null]")
+        assertTrue(withNulls.contains("\"metadata\":{\"origin\":null}"))
+        assertTrue(withNulls.contains("\"sourceIds\":[null]"))
+        Files.writeString(storeFile, withNulls)
+
+        val repository = JsonFilePropositionRepository(storeFile)
+
+        assertEquals(1, repository.count())
+        assertEquals("legacy-proposition", repository.findAll().single().id)
     }
 }
