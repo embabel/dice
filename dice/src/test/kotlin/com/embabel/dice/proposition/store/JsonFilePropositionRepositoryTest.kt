@@ -31,9 +31,14 @@ import com.embabel.dice.store.ReadBudget
 import com.embabel.dice.store.ReadCriteria
 import com.embabel.dice.store.ScopedReadSpec
 import com.embabel.dice.temporal.TemporalMetadata
+import com.fasterxml.jackson.annotation.JsonIdentityInfo
+import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.BigIntegerNode
+import com.fasterxml.jackson.databind.node.BinaryNode
 import com.fasterxml.jackson.databind.node.DecimalNode
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import com.fasterxml.jackson.databind.node.MissingNode
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer
 import com.fasterxml.jackson.databind.util.RawValue
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -49,6 +54,7 @@ import org.junit.jupiter.api.io.TempDir
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -360,46 +366,99 @@ class JsonFilePropositionRepositoryTest {
         assertArrayEquals(before, Files.readAllBytes(storeFile))
     }
 
-    @Test
-    fun `F5 metadata keeps its Jackson 2 encoding through a save and reopen`(@TempDir tempDir: Path) {
-        val storeFile = tempDir.resolve("propositions.json")
-        val node = JsonNodeFactory.instance.objectNode().apply {
-            put("key", "value")
-            set<JsonNode>("d", DecimalNode(BigDecimal("0.1234567890123456789012345678900")))
-            putRawValue("raw", RawValue("{\"x\":1}"))
-        }
-        val saved = proposition(contextA, "carries Jackson 2 values")
-            .withMetadataValue("host", PublicLabel())
-            .withMetadataValue("month", Month.FEBRUARY)
-            .withMetadataValue("locale", Locale.US)
-            .withMetadataValue("node", node)
-        JsonFilePropositionRepository(storeFile).save(saved)
-
-        val text = Files.readString(storeFile)
-        for (expected in listOf(
-            "\"public-label\"",
-            "\"FEBRUARY\"",
-            "\"en_US\"",
-            "\"raw\":{\"x\":1}",
-            "0.1234567890123456789012345678900",
-        )) {
-            assertTrue(text.contains(expected), "expected $expected in $text")
-        }
-        assertFalse(text.contains("internalValue"), text)
-        val reloaded = checkNotNull(JsonFilePropositionRepository(storeFile).findById(saved.id))
-        assertEquals("public-label", reloaded.metadata["host"])
-        assertEquals("FEBRUARY", reloaded.metadata["month"])
-        assertEquals("en_US", reloaded.metadata["locale"])
-        assertEquals(mapOf("x" to 1), (reloaded.metadata["node"] as Map<*, *>)["raw"])
-    }
-
     /** Writes in Jackson 2 only through its toString, so its getter must never reach the file. */
     @Jackson2JsonSerialize(using = ToStringSerializer::class)
     class PublicLabel {
         @Suppress("unused") // Read by any writer that ignores the class's own serializer.
-        val internalValue: String get() = "private-value"
+        val internalValue: String get() = "synthetic-internal-field"
 
         override fun toString() = "public-label"
+    }
+
+    /** Jackson writes this object in full the first time and as its integer id after that. */
+    @JsonIdentityInfo(generator = ObjectIdGenerators.IntSequenceGenerator::class, property = "oid")
+    class SharedValue(val name: String)
+
+    @Test
+    fun `G1 a mention hint keeps the Jackson 2 serializer its class names`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val mention = EntityMention("Alice", "Person", null, MentionRole.SUBJECT, mapOf("hint" to PublicLabel()))
+        val saved = Proposition(contextId = contextA, text = "Alice reads", mentions = listOf(mention), confidence = 0.9)
+        JsonFilePropositionRepository(storeFile).save(saved)
+
+        val text = Files.readString(storeFile)
+        assertTrue(text.contains("\"hint\":\"public-label\""), text)
+        assertFalse(text.contains("synthetic-internal-field"), text)
+        val reloaded = checkNotNull(JsonFilePropositionRepository(storeFile).findById(saved.id))
+        assertEquals("public-label", reloaded.mentions.single().hints["hint"])
+    }
+
+    @Test
+    fun `G2 an object shared by two propositions' metadata is written once and then by its id`(
+        @TempDir tempDir: Path,
+    ) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val shared = SharedValue("shared")
+        val first = proposition(contextA, "first holder").withMetadataValue("shared", shared)
+        val second = proposition(contextA, "second holder").withMetadataValue("shared", shared)
+        JsonFilePropositionRepository(storeFile).saveAll(listOf(first, second))
+
+        val text = Files.readString(storeFile)
+        assertEquals(1, Regex("\"name\":\"shared\"").findAll(text).count(), text)
+        // The store's map decides which proposition comes first, so either one may hold the full object.
+        val reloaded = JsonFilePropositionRepository(storeFile)
+        val values = listOf(first.id, second.id).map { checkNotNull(reloaded.findById(it)).metadata["shared"] }
+        val full = values.filterIsInstance<Map<*, *>>().single()
+        assertEquals("shared", full["name"])
+        val reference = values.single { it !is Map<*, *> }
+        assertTrue(reference is Int, "expected an integer id, got $reference")
+        assertEquals(full["oid"], reference)
+    }
+
+    @Test
+    fun `G3 proposition metadata is written byte for byte as the Jackson 2 store wrote it`(@TempDir tempDir: Path) {
+        val storeFile = tempDir.resolve("propositions.json")
+        val nodes = JsonNodeFactory.instance
+        val node = nodes.objectNode().apply {
+            put("key", "value")
+            set<JsonNode>("n", nodes.arrayNode().add(1).add(2.5).addNull())
+            put("s", "smile \uD83D\uDE00")
+            set<JsonNode>("d", DecimalNode(BigDecimal("0.1234567890123456789012345678900")))
+            set<JsonNode>("big", BigIntegerNode(BigInteger.TWO.pow(70)))
+            set<JsonNode>("bin", BinaryNode(byteArrayOf(1, 2, 3)))
+            set<JsonNode>("missing", MissingNode.getInstance())
+            putRawValue("raw", RawValue("{\"x\":1}"))
+        }
+        val numbers = listOf(1.0E10, 1.0E-5, -0.0, Double.MAX_VALUE, BigDecimal("1E+3"), Long.MIN_VALUE)
+        val p = proposition(contextA, "carries Jackson 2 values")
+            .withMetadataValue("node", node)
+            .withMetadataValue("host", PublicLabel())
+            .withMetadataValue("month", Month.FEBRUARY)
+            .withMetadataValue("locale", Locale.US)
+            .withMetadataValue("numbers", numbers)
+        JsonFilePropositionRepository(storeFile).save(p)
+
+        val legacy = jacksonObjectMapper().findAndRegisterModules()
+        val bytes = Files.readAllBytes(storeFile)
+        assertArrayEquals(legacy.writeValueAsBytes(listOf(p)), bytes)
+        val text = String(bytes, Charsets.UTF_8)
+        for (expected in listOf(
+            "0.1234567890123456789012345678900",
+            "1180591620717411303424",
+            "\"raw\":{\"x\":1}",
+            "\"public-label\"",
+            "\"FEBRUARY\"",
+            "\"en_US\"",
+            "1.0E10",
+        )) {
+            assertTrue(text.contains(expected), "expected $expected in $text")
+        }
+        assertFalse(text.contains("internalValue"), text)
+        val reloaded = checkNotNull(JsonFilePropositionRepository(storeFile).findById(p.id))
+        assertEquals("public-label", reloaded.metadata["host"])
+        assertEquals("FEBRUARY", reloaded.metadata["month"])
+        assertEquals("en_US", reloaded.metadata["locale"])
+        assertEquals(mapOf("x" to 1), (reloaded.metadata["node"] as Map<*, *>)["raw"])
     }
 
     @Test
