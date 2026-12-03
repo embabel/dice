@@ -19,6 +19,7 @@ import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.temporal.TemporalMetadata
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonToken
 import tools.jackson.core.ObjectReadContext
 import tools.jackson.core.StreamReadConstraints
 import tools.jackson.core.StreamWriteConstraints
@@ -122,8 +123,18 @@ private class LegacyMetadataSerializer : ValueSerializer<Map<*, *>>() {
             throw DatabindException.from(gen, "Jackson 2 could not write proposition metadata", failure)
         }
         bytesFactory.createParser(ObjectReadContext.empty(), bytes).use { parser ->
-            parser.nextToken()
-            gen.copyCurrentStructureExact(parser)
+            var token = parser.nextToken()
+            var depth = 0
+            while (true) {
+                when (token) {
+                    // Numbers go out as Jackson 2's own text, so 1.0E10 doesn't turn into 1.0E+10.
+                    JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT -> gen.writeNumber(parser.text)
+                    else -> gen.copyCurrentEvent(parser)
+                }
+                if (token.isStructStart) depth++ else if (token.isStructEnd) depth--
+                if (depth == 0) break
+                token = parser.nextToken()
+            }
             if (parser.nextToken() != null) {
                 throw DatabindException.from(gen, "Jackson 2 wrote more than one value for proposition metadata")
             }

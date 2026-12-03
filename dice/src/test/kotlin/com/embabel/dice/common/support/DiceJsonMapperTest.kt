@@ -235,6 +235,32 @@ class DiceJsonMapperTest {
         )
     }
 
+    @Test
+    fun `E16 proposition metadata keeps the number text Jackson 2 wrote`() {
+        val numbers = listOf(
+            1.0E10,
+            1.0E-5,
+            1.5f,
+            -0.0,
+            Double.MAX_VALUE,
+            BigDecimal("1E+3"),
+            BigDecimal("0.1234567890123456789012345678900"),
+            BigInteger.TWO.pow(70),
+            Long.MIN_VALUE,
+        )
+
+        val metadataCases = listOf(
+            mapOf("numbers" to numbers),
+            mapOf("outer" to mapOf("inner" to numbers, "e" to 1.0E10, "small" to 1.0E-5)),
+        )
+        for (metadata in metadataCases) {
+            val text = assertMetadataWrittenAsJackson2Did(propositionWith(metadata))
+
+            assertTrue(text.contains("1.0E10"), text)
+            assertTrue(text.contains("1.0E-5"), text)
+        }
+    }
+
     /** Writes in Jackson 2 only through its toString, so its getter must never reach the output. */
     @Jackson2JsonSerialize(using = ToStringSerializer::class)
     class PublicLabel {
