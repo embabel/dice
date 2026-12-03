@@ -1,0 +1,108 @@
+/*
+ * Copyright 2024-2026 Embabel Pty Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.embabel.dice.common.support
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+
+/**
+ * Checks that the Jackson 3 mapper writes and reads JSON exactly as DICE's Jackson 2 mappers did.
+ */
+class DiceJsonMapperTest {
+
+    data class Sample(val b: String, val a: String) {
+        val z: String get() = "z"
+        val c: String get() = "c"
+    }
+
+    data class Holder(val items: List<String>, val meta: Map<String, Any>, val n: Int)
+
+    enum class Shade {
+        DARK;
+
+        override fun toString() = "dark-shade"
+    }
+
+    private val mapper = diceJsonMapper()
+
+    @Test
+    fun `E1 an instant writes as epoch seconds with nanoseconds`() {
+        val json = mapper.writeValueAsString(Instant.parse("2026-01-02T03:04:05.123456789Z"))
+
+        assertEquals("1767323045.123456789", json)
+    }
+
+    @Test
+    fun `E2 properties keep declaration order instead of sorting alphabetically`() {
+        val json = mapper.writeValueAsString(Sample(b = "1", a = "2"))
+
+        assertEquals("""{"b":"1","a":"2","z":"z","c":"c"}""", json)
+    }
+
+    @Test
+    fun `E3 a linked hash map keeps insertion order`() {
+        val map = LinkedHashMap<String, Int>()
+        map["z"] = 1
+        map["a"] = 2
+        map["m"] = 3
+
+        assertEquals("""{"z":1,"a":2,"m":3}""", mapper.writeValueAsString(map))
+    }
+
+    @Test
+    fun `E4 nulls in collections, maps and primitives read without failing`() {
+        val holder = mapper.readValue("""{"items":[null],"meta":{"k":null},"n":null}""", Holder::class.java)
+
+        assertEquals(listOf<Any?>(null), holder.items as List<Any?>)
+        assertTrue(holder.meta.containsKey("k"))
+        assertNull((holder.meta as Map<String, Any?>)["k"])
+        assertEquals(0, holder.n)
+    }
+
+    @Test
+    fun `E5 an untyped duration writes as seconds with nanoseconds`() {
+        val json = mapper.writeValueAsString(mapOf("d" to Duration.ofMillis(5500)))
+
+        assertEquals("""{"d":5.500000000}""", json)
+    }
+
+    @Test
+    fun `E6 an instant held in a map writes as epoch seconds with nanoseconds`() {
+        val map: Map<String, Any> = mapOf("i" to Instant.parse("2026-01-02T03:04:05.5Z"))
+
+        assertEquals("""{"i":1767323045.500000000}""", mapper.writeValueAsString(map))
+    }
+
+    @Test
+    fun `E7 an enum writes and reads by name, not by toString`() {
+        assertEquals("\"DARK\"", mapper.writeValueAsString(Shade.DARK))
+        assertEquals(Shade.DARK, mapper.readValue("\"DARK\"", Shade::class.java))
+    }
+
+    @Test
+    fun `E8 characters outside the basic plane write as an escaped surrogate pair in UTF-8 bytes`() {
+        val bytes = mapper.writeValueAsBytes(mapOf("t" to "smile 😀"))
+        val json = String(bytes, Charsets.UTF_8)
+
+        assertEquals("{\"t\":\"smile \\uD83D\\uDE00\"}", json)
+        assertFalse(json.contains("😀"))
+    }
+}
