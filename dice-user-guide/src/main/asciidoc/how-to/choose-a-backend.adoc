@@ -43,6 +43,8 @@ deprecated `embabel.dice.store.type=graph`, and then they run on the `Persistenc
 | Durable storage in a local file. SQLite serializes writes and works without a database server.
 |===
 
+Before upgrading DICE with an existing JSON file, see <<support-json-storage-upgrade,stored JSON compatibility>>.
+
 ==== Switching to the graph backend
 
 First, import the `dice-dependencies` BOM so every DICE module and Drivine stay on versions that

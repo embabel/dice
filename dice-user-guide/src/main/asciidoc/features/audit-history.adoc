@@ -18,6 +18,8 @@ and the same Spring transaction manager as the proposition repository. For schem
 transaction behavior, see the
 https://github.com/embabel/dice/blob/main/docs/design/durable-audit-history.md[Drivine audit setup].
 
+For existing audit baselines and records, see <<support-json-storage-upgrade,stored JSON compatibility>>.
+
 ==== Establish coverage
 
 Fence every writer to the context during cutover. Pause writers that still use the original

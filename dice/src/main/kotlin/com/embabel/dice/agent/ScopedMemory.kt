@@ -17,6 +17,7 @@ package com.embabel.dice.agent
 
 import com.embabel.agent.api.reference.LlmReference
 import com.embabel.agent.api.tool.Tool
+import com.embabel.dice.common.support.diceJsonMapper
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.store.ReadBudget
@@ -33,10 +34,9 @@ import com.embabel.dice.store.ScopedVectorDimensionMismatchException
 import com.embabel.dice.store.ScopedVectorSearch
 import com.embabel.dice.store.StoreCapability
 import com.embabel.dice.store.UnsupportedCapabilityException
-import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.jetbrains.annotations.ApiStatus
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
 import java.util.Locale
 import java.util.function.UnaryOperator
 
@@ -117,7 +117,7 @@ class ScopedMemory private constructor(
     override fun call(input: String): Tool.Result {
         val params = if (input.isBlank()) null else try {
             inputReader.readTree(input)
-        } catch (_: JsonProcessingException) {
+        } catch (_: JacksonException) {
             return Tool.Result.error("Memory arguments must be a JSON object.")
         }
         if (params != null && !params.isObject) {
@@ -195,7 +195,7 @@ class ScopedMemory private constructor(
         private const val MAX_QUERY_LENGTH = 2048
         private const val MAX_KEYWORDS = 32
 
-        private val json = jacksonObjectMapper()
+        private val json = diceJsonMapper()
         private val inputReader = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
         private val factWriter = json.writer()
         private val tokenSeparator = Regex("""[^\p{L}\p{N}]+""")

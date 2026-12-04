@@ -283,6 +283,23 @@ class MemoryTest {
         }
 
         @Test
+        fun `ignores text after the JSON arguments`() {
+            val props = listOf(createProposition("User likes jazz music"))
+            every {
+                repository.findSimilarWithScores(any<TextSimilaritySearchRequest>(), any<PropositionQuery>())
+            } returns props.map { SimilarityResult(it, 0.9) }
+            every { repository.query(any()) } returns emptyList()
+
+            val memory = Memory.forContext(contextId).withRepository(repository)
+
+            val clean = (memory.call("""{"query": "jazz"}""") as Tool.Result.Text).content
+            val trailing = (memory.call("""{"query": "jazz"} trailing""") as Tool.Result.Text).content
+
+            assertTrue(clean.contains("User likes jazz music"), clean)
+            assertEquals(clean, trailing)
+        }
+
+        @Test
         fun `still accepts the legacy topic parameter`() {
             val props = listOf(createProposition("User likes jazz music"))
             every {

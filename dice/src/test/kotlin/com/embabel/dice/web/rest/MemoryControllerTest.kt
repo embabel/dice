@@ -24,19 +24,18 @@ import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStatus
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import java.util.concurrent.ConcurrentHashMap
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.kotlinModule
 
 /**
  * Simple in-memory proposition repository for testing (no embedding required).
@@ -89,22 +88,20 @@ class MemoryControllerTest {
 
     private lateinit var mockMvc: MockMvc
     private lateinit var propositionRepository: TestPropositionRepository
-    private lateinit var objectMapper: ObjectMapper
+    private lateinit var mapper: JsonMapper
 
     @BeforeEach
     fun setUp() {
         propositionRepository = TestPropositionRepository()
 
-        objectMapper = ObjectMapper()
-            .registerModule(KotlinModule.Builder().build())
-            .registerModule(JavaTimeModule())
+        mapper = JsonMapper.builder().addModule(kotlinModule()).build()
 
         val controller = MemoryController(
             propositionRepository = propositionRepository,
         )
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
-            .setMessageConverters(MappingJackson2HttpMessageConverter(objectMapper))
+            .setMessageConverters(JacksonJsonHttpMessageConverter(mapper))
             .build()
     }
 

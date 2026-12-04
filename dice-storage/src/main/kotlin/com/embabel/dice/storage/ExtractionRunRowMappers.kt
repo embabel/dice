@@ -47,11 +47,11 @@ import com.embabel.dice.proposition.extraction.ExtractionRunTransition
 import com.embabel.dice.proposition.extraction.ExtractionRuntimeIdentity
 import com.embabel.dice.proposition.extraction.ExtractionSessionRef
 import com.embabel.dice.provenance.SourceRevisionRef
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.Instant
 
-private val objectMapper = ObjectMapper()
+private val objectMapper = JsonMapper.builder().build()
 
 /**
  * Translates extraction runs to and from the property maps the Neo4j graph store reads and writes.

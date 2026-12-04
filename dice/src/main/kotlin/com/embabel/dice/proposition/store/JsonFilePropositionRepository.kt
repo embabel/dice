@@ -19,6 +19,7 @@ import com.embabel.agent.rag.service.RetrievableIdentifier
 import com.embabel.common.ai.model.EmbeddingService
 import com.embabel.common.core.types.SimilarityResult
 import com.embabel.common.core.types.TextSimilaritySearchRequest
+import com.embabel.dice.common.support.diceFileJsonMapper
 import com.embabel.dice.proposition.ConsecutiveFailureBreaker
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.ProvenanceScanningSourceRevisionQueries
@@ -29,11 +30,12 @@ import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.PropositionStoreType
 import com.embabel.dice.proposition.reembed
 import com.embabel.dice.proposition.startingAt
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import com.embabel.dice.store.ScopedReads
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
+import tools.jackson.module.kotlin.readValue
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -62,7 +64,11 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
 
     private val logger = LoggerFactory.getLogger(JsonFilePropositionRepository::class.java)
 
-    private val mapper = jacksonObjectMapper().findAndRegisterModules()
+    private val reader = diceFileJsonMapper()
+
+    // The Jackson 2 writer this store has always used, so files keep their bytes and callers'
+    // Jackson 2 annotations still apply. It goes away when DICE drops Jackson 2 in 1.0.
+    private val writer: ObjectMapper = jacksonObjectMapper().findAndRegisterModules()
 
     private val propositions = ConcurrentHashMap<String, Proposition>()
     private val embeddings = ConcurrentHashMap<String, FloatArray>()
@@ -94,7 +100,7 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
      */
     init {
         if (Files.exists(path)) {
-            val loaded: List<Proposition> = mapper.readValue(path.toFile())
+            val loaded: List<Proposition> = reader.readValue(path.toFile())
             loaded.forEach { propositions[it.id] = it }
             embeddingService?.let { embedOnLoad(loaded, it) }
             logger.info("Loaded {} proposition(s) from {}", propositions.size, path)
@@ -274,7 +280,7 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
         Files.createDirectories(parent)
         val tmp = Files.createTempFile(parent, "props", ".json")
         try {
-            mapper.writeValue(tmp.toFile(), propositions.values.toList())
+            writer.writeValue(tmp.toFile(), propositions.values.toList())
             Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: Exception) {
             // Avoid accumulating orphaned temp files when the write or atomic move fails.

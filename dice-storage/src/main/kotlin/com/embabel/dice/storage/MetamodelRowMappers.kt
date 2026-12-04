@@ -17,16 +17,16 @@ package com.embabel.dice.storage
 
 import com.embabel.agent.core.Cardinality
 import com.embabel.agent.core.ContextId
+import com.embabel.common.util.EmbabelObjectMapperHolder
 import com.embabel.dice.metamodel.DriftReport
 import com.embabel.dice.metamodel.MetamodelChange
 import com.embabel.dice.metamodel.MetamodelDiff
 import com.embabel.dice.metamodel.MetamodelVersion
 import com.embabel.dice.metamodel.PropertySignature
-import com.fasterxml.jackson.core.type.TypeReference
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.core.type.TypeReference
 import java.time.Instant
 
-private val objectMapper = ObjectMapper()
+private val objectMapper = EmbabelObjectMapperHolder.createDefault().get()
 
 /** The format version written into every stored declared diff, and the only one a read accepts. */
 private const val DECLARED_DIFF_FORMAT_VERSION = 1
