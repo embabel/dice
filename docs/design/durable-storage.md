@@ -77,6 +77,34 @@ fun supports(mode: RetrievalMode): Boolean = when (mode) {
 }
 ```
 
+## Migrating an existing SQL store from layout 1 to layout 2
+
+Drivine 0.8.0 changed how Postgres, Oracle and SQLite hold values (store layout 2): temporals and
+floats stay typed, instead of layout 1's JSON text. Neo4j is unchanged and needs no migration. A
+DICE database written with drivine4j 0.6.2 (or any layout-1 release) is refused on first connect
+until it is migrated.
+
+Stop writers, take a backup of the SQLite file (or `pg_dump` / Data Pump on the other stores), then
+run Drivine's migrator with DICE's declarations:
+
+```kotlin
+val migration = StoreLayoutMigration(provider)
+val dryRun = migration.migrate(DiceStoreLayout.declarations(), dryRun = true)
+check(dryRun.status == MigrationReport.Status.DRY_RUN) { dryRun.message }
+val report = migration.migrate(DiceStoreLayout.declarations())
+check(report.status == MigrationReport.Status.MIGRATED || report.status == MigrationReport.Status.CURRENT) {
+    report.message
+}
+```
+
+`DiceStoreLayout.declarations()` covers every DICE `@NodeFragment` and the `DERIVED_FROM` edge.
+Collector trace and record timestamps are stored as ISO text on purpose and are left as text. After
+a successful migrate, start the application so it remakes indexes and constraints; the migrator
+drops layout 1's and does not recreate them.
+
+The full procedure, including dry runs, collisions and resume, is in
+[Drivine's layout guide](https://drivine.org/jvm/migrating-a-graph-from-store-layout-1-to-layout-2/).
+
 ## Choosing a backend without choosing it
 
 A deployment selects its store with one property — `embabel.dice.store.type=graph` for Drivine/Neo4j,
