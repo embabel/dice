@@ -23,12 +23,24 @@ import com.embabel.dice.storage.DrivinePropositionRepository
 import com.embabel.dice.storage.GraphDecayManager
 import com.embabel.dice.storage.TestApplication
 import com.embabel.dice.storage.cypherQuery
+import com.embabel.dice.store.ContextReadScope
+import com.embabel.dice.store.ReadBudget
+import com.embabel.dice.store.ReadCriteria
+import com.embabel.dice.store.ReadQuery
+import com.embabel.dice.store.ScopedReadSpec
 import org.drivine.manager.PersistenceManager
+import org.drivine.query.QuerySpecification
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.transaction.PlatformTransactionManager
+import org.sqlite.SQLiteErrorCode
+import org.sqlite.SQLiteException
+import java.sql.DriverManager
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -140,6 +152,56 @@ class SqliteNanosecondTimestampIntegrationTest {
                     .transform(String::class.java),
             )
             assertEquals(listOf(saved.id), matched, key)
+        }
+    }
+
+    @Test
+    fun `scoped selection and metadata hydration see the same edit`(
+        @Autowired transactions: PlatformTransactionManager,
+        @Value("\${database.datasources.neo.database-name}") file: String,
+    ) {
+        val date = LocalDate.parse("2026-01-02")
+        val original = repository.save(ghost("Versioned metadata", ContextId("snapshot")).copy(
+            pinned = true, metadata = mapOf("test" to date.toString(), "nativeDate" to date),
+        ))
+
+        DriverManager.getConnection("jdbc:sqlite:$file").use { writer ->
+            writer.createStatement().use { it.execute("PRAGMA busy_timeout=0") }
+            fun edit() = writer.prepareStatement(
+                """
+                UPDATE drivine_node SET props = json_set(props, '$.pinned', json('false'),
+                    '$."metadata.test"', json_extract(props, '$."metadata.nativeDate"'))
+                WHERE json_extract(props, '$.id') = ?
+                """.trimIndent(),
+            ).use { it.setString(1, original.id); it.executeUpdate() }
+
+            var attempted = false
+            var committed = false
+            // Try the edit on a separate connection immediately after SQLite selects the pinned row.
+            val intercepted = object : PersistenceManager by persistenceManager {
+                override fun <T : Any> query(spec: QuerySpecification<T>): List<T> =
+                    persistenceManager.query(spec).also {
+                        if (!attempted) {
+                            attempted = true
+                            try {
+                                committed = edit() == 1
+                            } catch (busy: SQLiteException) {
+                                if (busy.resultCode != SQLiteErrorCode.SQLITE_BUSY) throw busy
+                            }
+                        }
+                    }
+            }
+            val reads = DrivinePropositionRepository(mock(), intercepted, mock(), transactions).scopedReads()
+            val scope = ScopedReadSpec.of(ContextReadScope.ofValues("snapshot"))
+            val row = reads.query(scope, ReadQuery.of(ReadCriteria.empty().withPinned(true)), ReadBudget.ofRows(1)).single()
+            assertEquals(true, attempted)
+            assertEquals(true, row.pinned)
+            assertEquals(date.toString(), row.metadata["test"])
+
+            if (!committed) assertEquals(1, edit())
+            val updated = repository.findById(original.id)!!
+            assertEquals(false, updated.pinned)
+            assertEquals(date, updated.metadata["test"])
         }
     }
 

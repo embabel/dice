@@ -28,15 +28,23 @@ import com.embabel.dice.store.ScopedReadSpec
 import com.embabel.dice.store.ScopedReads
 import com.embabel.dice.store.StoreCapabilities
 import com.embabel.dice.store.StoreCapability
+import org.drivine.connection.DatabaseType
 import org.drivine.manager.PersistenceManager
 import org.drivine.query.GraphViewQueryBuilder
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * Scope and criteria are part of the database query that hydrates the views. Loading ids and
  * then looking up the propositions in a second query could return a concurrent replacement
  * that no longer satisfies the original scope or filters.
  */
-internal class DrivineScopedReads(private val persistence: PersistenceManager) : ScopedReads, CapabilityReporting {
+internal class DrivineScopedReads(
+    private val persistence: PersistenceManager,
+    transactionManager: PlatformTransactionManager,
+) : ScopedReads, CapabilityReporting {
+
+    private val readTransaction = TransactionTemplate(transactionManager).apply { isReadOnly = true }
 
     override val capabilities: StoreCapabilities = StoreCapabilities.of(capability)
 
@@ -83,12 +91,18 @@ internal class DrivineScopedReads(private val persistence: PersistenceManager) :
             "$root.id ASC",
         ).joinToString(", ")
         val statement = view.buildQuery(filter.where, ranking) + "\nLIMIT \$rowLimit"
-        val rows = persistence.query(
-            cypherQuery(statement).bind(filter.params + ("rowLimit" to (limit ?: budget.maxRows + 1)))
-                .transform(PropositionView::class.java),
-        )
-        budget.requireRows(rows.size)
-        return persistence.readPropositions(rows)
+        fun load(): List<Proposition> {
+            val rows = persistence.query(
+                cypherQuery(statement).bind(filter.params + ("rowLimit" to (limit ?: budget.maxRows + 1)))
+                    .transform(PropositionView::class.java),
+            )
+            budget.requireRows(rows.size)
+            return persistence.readPropositions(rows)
+        }
+
+        // SQLite may read native metadata types in a second statement. Both must see the same
+        // proposition, including a writer changing only a property's type and the selection fields.
+        return if (persistence.type == DatabaseType.SQLITE) readTransaction.execute { load() }!! else load()
     }
 
     private inner class Filter(spec: ScopedReadSpec, criteria: ReadCriteria, tokens: List<String>? = null) {

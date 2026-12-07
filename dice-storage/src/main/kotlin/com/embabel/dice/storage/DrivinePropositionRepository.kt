@@ -137,7 +137,7 @@ class DrivinePropositionRepository(
     private val graphObjectManager: StatelessGraphObjectManager,
     private val persistenceManager: PersistenceManager,
     private val embeddingService: EmbeddingService,
-    transactionManager: PlatformTransactionManager,
+    private val transactionManager: PlatformTransactionManager,
     /**
      * Name of the Neo4j vector index backing `Proposition.embedding`, used by the hand-written
      * [findClusters] Cypher. Defaults to the canonical [VECTOR_INDEX]; overridable only for tests.
@@ -180,12 +180,12 @@ class DrivinePropositionRepository(
     private val dedupLocks: Array<Any> = Array(DEDUP_STRIPES) { Any() }
 
     /**
-     * Opens a read-only view. Each read runs as one database statement, with scoped selection,
-     * ranking and budget checks. Opening the view requires no transaction of its own.
+     * Opens a read-only view with scoped selection, ranking and budget checks. The view opens
+     * its SQLite read transaction when it runs a query.
      */
     @ApiStatus.Experimental
     @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
-    fun scopedReads(): ScopedReads = DrivineScopedReads(persistenceManager)
+    fun scopedReads(): ScopedReads = DrivineScopedReads(persistenceManager, transactionManager)
 
     /**
      * True on SQLite, where a transaction holds the file's write lock from its first statement until
