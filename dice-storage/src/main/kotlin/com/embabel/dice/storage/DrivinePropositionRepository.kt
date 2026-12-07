@@ -57,9 +57,12 @@ import org.drivine.query.CypherStatement
 import org.drivine.query.QueryLoader
 import org.drivine.query.QuerySpecification
 import org.drivine.query.dsl.*
+import org.drivine.transaction.TransactionContextHolder
+import org.drivine.transaction.Transactions
 import com.embabel.dice.store.ScopedReads
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Propagation
@@ -133,7 +136,7 @@ internal object SourceProvenanceQueryStatements {
  * - Detached re-saves with changed mentions may leave orphan Mention nodes (load-then-save avoids it).
  */
 @Transactional
-class DrivinePropositionRepository(
+class DrivinePropositionRepository private constructor(
     private val graphObjectManager: StatelessGraphObjectManager,
     private val persistenceManager: PersistenceManager,
     private val embeddingService: EmbeddingService,
@@ -142,12 +145,46 @@ class DrivinePropositionRepository(
      * Name of the Neo4j vector index backing `Proposition.embedding`, used by the hand-written
      * [findClusters] Cypher. Defaults to the canonical [VECTOR_INDEX]; overridable only for tests.
      */
-    private val vectorIndexName: String = VECTOR_INDEX,
+    private val vectorIndexName: String,
+    private val contextHolder: TransactionContextHolder?,
 ) : PropositionRepository, GraphQueryCapable, SourceRevisionQueryCapable, ProvenanceSubtractionCapable {
+
+    @Autowired
+    constructor(
+        graphObjectManager: StatelessGraphObjectManager,
+        persistenceManager: PersistenceManager,
+        embeddingService: EmbeddingService,
+        transactionManager: PlatformTransactionManager,
+        vectorIndexName: String = VECTOR_INDEX,
+    ) : this(graphObjectManager, persistenceManager, embeddingService, transactionManager, vectorIndexName,
+        (persistenceManager as? DelegatingPersistenceManager)?.contextHolder)
+
+    /**
+     * For manual wiring with a decorated or transactional-only persistence manager. Supply the
+     * [transactions] that owns both Drivine managers. A decorator must forward transactional reads
+     * and writes. Standalone SQLite operations still use the supplied Spring transaction manager.
+     */
+    @JvmOverloads
+    constructor(
+        graphObjectManager: StatelessGraphObjectManager,
+        persistenceManager: PersistenceManager,
+        embeddingService: EmbeddingService,
+        transactionManager: PlatformTransactionManager,
+        transactions: Transactions,
+        vectorIndexName: String = VECTOR_INDEX,
+    ) : this(graphObjectManager, persistenceManager, embeddingService, transactionManager, vectorIndexName,
+        transactions.contextHolder) {
+        require(persistenceManager !is DelegatingPersistenceManager || persistenceManager.contextHolder === contextHolder) {
+            "Transactions must belong to the persistence manager's Drivine factory"
+        }
+        require(persistenceManager !is NonTransactionalPersistenceManager) {
+            "A non-transactional persistence manager cannot join the supplied Transactions"
+        }
+    }
 
     private val logger = LoggerFactory.getLogger(DrivinePropositionRepository::class.java)
     private val newWorldOccurrence = Any()
-    private val readSnapshot = PropositionReadSnapshot(persistenceManager, transactionManager)
+    private val readSnapshot = PropositionReadSnapshot(persistenceManager, transactionManager, contextHolder)
 
     @Volatile
     private var worldProgressionEnabled = false
@@ -204,7 +241,7 @@ class DrivinePropositionRepository(
      * write lock. A transaction of another manager holds nothing of the graph's.
      */
     private fun inGraphWriteTransaction(): Boolean =
-        callerTransactionHoldsWriteLock && persistenceManager.hasCurrentDrivineTransaction()
+        callerTransactionHoldsWriteLock && contextHolder?.currentTransaction != null
 
     override val storeType: PropositionStoreType get() = PropositionStoreType.STORED
 

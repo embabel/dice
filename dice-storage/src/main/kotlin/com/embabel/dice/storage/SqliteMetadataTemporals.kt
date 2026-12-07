@@ -18,8 +18,8 @@ package com.embabel.dice.storage
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.storage.model.PropositionView
 import org.drivine.connection.DatabaseType
-import org.drivine.manager.DelegatingPersistenceManager
 import org.drivine.manager.PersistenceManager
+import org.drivine.transaction.TransactionContextHolder
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
@@ -33,19 +33,16 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-/** The active transaction bound to the graph manager also covers native (non-Spring) callers. */
-internal fun PersistenceManager.hasCurrentDrivineTransaction(): Boolean =
-    (this as? DelegatingPersistenceManager)?.contextHolder?.currentTransaction != null
-
 /** Holds the first view load and all dependent SQLite reads in one transaction, also for manual wiring. */
 internal class PropositionReadSnapshot(
     private val persistence: PersistenceManager,
     transactionManager: PlatformTransactionManager,
+    private val contextHolder: TransactionContextHolder?,
 ) {
     private val transaction = TransactionTemplate(transactionManager).apply { isReadOnly = true }
 
     fun <T> read(action: () -> T): T {
-        if (persistence.type != DatabaseType.SQLITE || persistence.hasCurrentDrivineTransaction()) return action()
+        if (persistence.type != DatabaseType.SQLITE || contextHolder?.currentTransaction != null) return action()
         return transaction.execute { ReadResult(action()) }!!.value
     }
 

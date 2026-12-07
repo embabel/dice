@@ -28,19 +28,27 @@ import org.drivine.connection.DatabaseRegistry
 import org.drivine.connection.NativeDriverSource
 import org.drivine.manager.DelegatingPersistenceManager
 import org.drivine.manager.PersistenceManager
+import org.drivine.manager.PersistenceManagerType
 import org.drivine.manager.StatelessGraphObjectManager
+import org.drivine.transaction.TransactionContextHolder
 import org.drivine.transaction.Transactions
 import org.junit.jupiter.api.AfterEach
 import com.embabel.dice.store.ContextReadScope
 import com.embabel.dice.store.ReadBudget
+import com.embabel.dice.store.ReadBudgetExceededException
 import com.embabel.dice.store.ReadCriteria
 import com.embabel.dice.store.ReadQuery
 import com.embabel.dice.store.ScopedReadSpec
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
@@ -144,6 +152,84 @@ class SqliteWriterContentionIntegrationTest {
         }
 
         assertTrue(repository.findByContextId(context).isEmpty())
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PersistenceManagerType::class, names = ["DELEGATING", "TRANSACTIONAL"])
+    fun `native transactions own reads and writes through an opaque manager`(mode: PersistenceManagerType) {
+        val factoryManager = persistenceManager as DelegatingPersistenceManager
+        val transactions = Transactions(factoryManager.contextHolder)
+        val manager = when (mode) {
+            PersistenceManagerType.DELEGATING -> object : PersistenceManager by persistenceManager {}
+            else -> factoryManager.factory.get(factoryManager.database, mode)
+        }
+        val noSpring = object : PlatformTransactionManager by transactionManager {
+            override fun getTransaction(definition: TransactionDefinition?): TransactionStatus =
+                error("Entered Spring from the caller's native transaction")
+        }
+        val direct = DrivinePropositionRepository(graphObjectManager, manager, embeddingService, noSpring, transactions)
+        val context = ContextId("opaque-native-${mode.name}")
+        val scope = ScopedReadSpec.of(ContextReadScope.ofValues(context.value))
+        val query = ReadQuery.of(ReadCriteria.empty())
+        val date = LocalDate.of(2026, 1, 2)
+        val fact = ghost("The ghost records the date", context).copy(metadata = mapOf("date" to date))
+        transactions.transactionWithoutResult(rollback = true) {
+            repository.save(fact)
+            assertEquals(date, direct.findById(fact.id)!!.metadata["date"])
+            assertEquals(date, direct.findByContextId(context).single().metadata["date"])
+            assertEquals(date, direct.scopedReads().query(scope, query, ReadBudget.ofRows(1)).single().metadata["date"])
+        }
+        assertTrue(repository.findByContextId(context).isEmpty())
+
+        val second = ghost("The ghost signs the register", context)
+        val third = ghost("The ghost closes the register", context)
+        transactions.transactionWithoutResult {
+            direct.save(fact)
+            direct.save(second)
+            assertThrows(ReadBudgetExceededException::class.java) {
+                direct.scopedReads().query(scope, query, ReadBudget.ofRows(1))
+            }
+            assertFalse(transactions.current!!.rollbackOnly)
+            direct.save(third)
+        }
+        assertEquals(setOf(fact.id, second.id, third.id), repository.findByContextId(context).map { it.id }.toSet())
+    }
+
+    @Test
+    fun `Spring can construct the repository from the original four dependencies`() {
+        AnnotationConfigApplicationContext().use { context ->
+            context.beanFactory.registerSingleton("graphObjects", graphObjectManager)
+            context.beanFactory.registerSingleton("persistence", persistenceManager)
+            context.beanFactory.registerSingleton("embeddings", embeddingService)
+            context.beanFactory.registerSingleton("txManager", transactionManager)
+            context.register(DrivinePropositionRepository::class.java)
+            context.refresh()
+            assertTrue(context.getBean(DrivinePropositionRepository::class.java).findAll().isEmpty())
+        }
+    }
+
+    @Test
+    fun `a transaction on a different holder leaves the repository's standalone snapshot intact`() {
+        val owner = Transactions((persistenceManager as DelegatingPersistenceManager).contextHolder)
+        val unrelated = Transactions(TransactionContextHolder(registry))
+        val context = ContextId("other-holder")
+        val fact = repository.save(ghost("The ghost checks the guest ledger", context))
+        var snapshots = 0
+        val counting = object : PlatformTransactionManager by transactionManager {
+            override fun getTransaction(definition: TransactionDefinition?): TransactionStatus {
+                snapshots++
+                return transactionManager.getTransaction(definition)
+            }
+        }
+        val forwarding = object : PersistenceManager by persistenceManager {}
+        val direct = DrivinePropositionRepository(graphObjectManager, forwarding, embeddingService, counting, owner)
+        unrelated.transactionWithoutResult {
+            assertEquals(fact.id, direct.findById(fact.id)!!.id)
+        }
+        assertEquals(1, snapshots)
+        assertThrows(IllegalArgumentException::class.java) {
+            DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, counting, unrelated)
+        }
     }
 
     /**

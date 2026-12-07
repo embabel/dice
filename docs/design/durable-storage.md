@@ -77,6 +77,22 @@ fun supports(mode: RetrievalMode): Boolean = when (mode) {
 }
 ```
 
+### Manually wiring SQLite transactions
+
+The default Drivine persistence manager exposes its transaction owner. If manual wiring wraps
+that manager or requests `PersistenceManagerType.TRANSACTIONAL`, pass the owning Drivine
+instance's `Transactions` when constructing the repository:
+
+```java
+var repository = new DrivinePropositionRepository(
+        graphObjects, persistence, embeddings, springTransactionManager, drivine.getTransactions());
+```
+
+Both graph managers and the Spring transaction manager must use the same Drivine transaction
+holder. A wrapper must forward reads and writes to a manager that participates in that holder's
+transactions. This lets a repository read the caller's uncommitted changes and leaves commit or
+rollback to the caller. Outside a transaction the repository opens its own SQLite snapshot.
+
 ## Migrating an existing SQL store from layout 1 to layout 2
 
 Drivine 0.8.0 changed how Postgres, Oracle and SQLite hold values (store layout 2): temporals and
