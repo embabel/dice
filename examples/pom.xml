@@ -55,7 +55,7 @@
         -->
         <dice.version>0.5.0-SNAPSHOT</dice.version>
         <!-- DICE compiles against this Embabel Agent version, so the examples run on the same one. -->
-        <embabel-agent.version>1.5.4</embabel-agent.version>
+        <embabel-agent.version>1.5.5</embabel-agent.version>
         <spring-modulith.version>2.1.0</spring-modulith.version>
         <jmolecules.version>2025.0.2</jmolecules.version>
         <!-- The examples are read and run from the repository. They are never deployed. -->
