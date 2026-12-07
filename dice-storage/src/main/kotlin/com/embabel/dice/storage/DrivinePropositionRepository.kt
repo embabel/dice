@@ -1871,9 +1871,9 @@ class DrivinePropositionRepository(
 
         /**
          * The one vector-index name every search path must agree on. Drivine derives it as
-         * `{label}_{property}_vector` from the annotation, and `findClusters` and the schema (DDL)
-         * are wired to this same value, so all three (`loadNearest`, `findClusters`, schema) hit the
-         * same index.
+         * `{label}_{property}_vector` from the annotation, and the schema (DDL) is wired to this
+         * same value, so `loadNearest` and schema hit the same index. `findClusters` measures
+         * candidate pairs through `loadNearestAmong` and does not name the index.
          */
         const val VECTOR_INDEX = VECTOR_INDEX_LABEL + "_" + VECTOR_INDEX_PROPERTY + "_vector"
 
