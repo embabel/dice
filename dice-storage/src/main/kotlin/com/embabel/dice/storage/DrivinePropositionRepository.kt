@@ -147,6 +147,7 @@ class DrivinePropositionRepository(
 
     private val logger = LoggerFactory.getLogger(DrivinePropositionRepository::class.java)
     private val newWorldOccurrence = Any()
+    private val readSnapshot = PropositionReadSnapshot(persistenceManager, transactionManager)
 
     @Volatile
     private var worldProgressionEnabled = false
@@ -180,12 +181,12 @@ class DrivinePropositionRepository(
     private val dedupLocks: Array<Any> = Array(DEDUP_STRIPES) { Any() }
 
     /**
-     * Opens a read-only view. Each read runs as one database statement, with scoped selection,
-     * ranking and budget checks. Opening the view requires no transaction of its own.
+     * Opens a read-only view with scoped selection, ranking and budget checks. The view opens
+     * its SQLite read transaction when it runs a query.
      */
     @ApiStatus.Experimental
     @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
-    fun scopedReads(): ScopedReads = DrivineScopedReads(persistenceManager)
+    fun scopedReads(): ScopedReads = DrivineScopedReads(persistenceManager, readSnapshot)
 
     /**
      * True on SQLite, where a transaction holds the file's write lock from its first statement until
@@ -203,8 +204,7 @@ class DrivinePropositionRepository(
      * write lock. A transaction of another manager holds nothing of the graph's.
      */
     private fun inGraphWriteTransaction(): Boolean =
-        callerTransactionHoldsWriteLock &&
-            (persistenceManager as? DelegatingPersistenceManager)?.contextHolder?.currentTransaction != null
+        callerTransactionHoldsWriteLock && persistenceManager.hasCurrentDrivineTransaction()
 
     override val storeType: PropositionStoreType get() = PropositionStoreType.STORED
 
@@ -524,13 +524,14 @@ class DrivinePropositionRepository(
     /** A proposition as the store held it, and the stamp its node carried then. */
     private data class StampedProposition(val proposition: Proposition, val stamp: String?)
 
-    private fun loadStamped(id: String): StampedProposition? =
+    private fun loadStamped(id: String): StampedProposition? = readSnapshot.read {
         graphObjectManager.load<PropositionView>(id)?.let { view ->
             StampedProposition(
-                withRawProvenance(listOf(PropositionGraphMapper.toProposition(view))).single(),
+                withRawProvenance(persistenceManager.readPropositions(listOf(view))).single(),
                 view.proposition.stamp,
             )
         }
+    }
 
     /**
      * A saved proposition's metadata map is the whole map, the same way its status and text are the
@@ -898,38 +899,38 @@ class DrivinePropositionRepository(
 
     @Transactional(readOnly = true)
     override fun findAll(): List<Proposition> =
-        graphObjectManager.loadAll<PropositionView> {
+        readPropositions {
             // Only hydrate real DICE propositions. A foreign or half-written `:Proposition` node
             // (label collision, or a stub missing `contextId`) fails Drivine hydration of the WHOLE
             // query because `contextId` is non-nullable — which otherwise 500s every full scan
             // (decay sweep, re-embed). Every proposition this store writes has a `contextId`, so this
             // guard excludes only non-propositions; it matches `findByContextId`'s implicit assumption.
             where { proposition.contextId.isNotNull() }
-        }.map(PropositionGraphMapper::toProposition)
+        }
 
     @Transactional(readOnly = true)
     override fun findByEntity(entityIdentifier: RetrievableIdentifier): List<Proposition> =
-        graphObjectManager.loadAll<PropositionView> {
+        readPropositions {
             where { mentions.any { resolvedId eq entityIdentifier.id } }
-        }.map(PropositionGraphMapper::toProposition)
+        }
 
     @Transactional(readOnly = true)
     override fun findByStatus(status: PropositionStatus): List<Proposition> =
-        graphObjectManager.loadAll<PropositionView> {
+        readPropositions {
             where { proposition.status eq status.name }
-        }.map(PropositionGraphMapper::toProposition)
+        }
 
     @Transactional(readOnly = true)
     override fun findByMinLevel(minLevel: Int): List<Proposition> =
-        graphObjectManager.loadAll<PropositionView> {
+        readPropositions {
             where { proposition.level gte minLevel }
-        }.map(PropositionGraphMapper::toProposition)
+        }
 
     @Transactional(readOnly = true)
     override fun findByContextId(contextId: ContextId): List<Proposition> =
-        graphObjectManager.loadAll<PropositionView> {
+        readPropositions {
             where { proposition.contextId eq contextId.value }
-        }.map(PropositionGraphMapper::toProposition)
+        }
 
     // ---- Source provenance queries ----
     //
@@ -973,18 +974,17 @@ class DrivinePropositionRepository(
      * Run one source query, then load the matched ids back with every provenance row attached.
      */
     @Suppress("UNCHECKED_CAST")
-    private fun executeSourceQuery(statement: String, params: Map<String, Any>): List<Proposition> {
+    private fun executeSourceQuery(statement: String, params: Map<String, Any>): List<Proposition> = readSnapshot.read {
         val ids = persistenceManager.query(
             cypherQuery(statement).bind(params)
         ) as List<String>
         val byId = hydrate(ids)
-        return enrichWithProvenance(ids.distinct().mapNotNull { byId[it] })
+        enrichWithProvenance(ids.distinct().mapNotNull { byId[it] })
     }
 
     @Transactional(readOnly = true)
     override fun findByGrounding(chunkId: String): List<Proposition> =
-        graphObjectManager.loadAll<PropositionView> { where { proposition.grounding hasItem chunkId } }
-            .map(PropositionGraphMapper::toProposition)
+        readPropositions { where { proposition.grounding hasItem chunkId } }
 
     /**
      * Abstractions of a proposition, pushed down: the default in [GraphTraversalCapable] scans the
@@ -993,33 +993,32 @@ class DrivinePropositionRepository(
      */
     @Transactional(readOnly = true)
     override fun findAbstractionsOf(propositionId: String): List<Proposition> =
-        graphObjectManager.loadAll<PropositionView> { where { proposition.sourceIds hasItem propositionId } }
-            .map(PropositionGraphMapper::toProposition)
+        readPropositions { where { proposition.sourceIds hasItem propositionId } }
 
     @Transactional(readOnly = true)
     override fun query(query: PropositionQuery): List<Proposition> {
         val liveDecay = needsLiveDecay(query)
         val results = when {
             liveDecay -> queryWithLiveDecay(query)
-            else -> graphObjectManager.loadAll<PropositionView> {
+            else -> readPropositions {
                 where { applyFilters(query, includeEffectiveConfidence = true) }
                 orderBy { applyOrder(query.orderBy) }
                 query.limit?.let { limit(it) }
-            }.map(PropositionGraphMapper::toProposition)
+            }
         }
         logger.debug("query returned {} proposition(s) (liveDecay={}, limit={})", results.size, liveDecay, query.limit)
         return results
     }
 
     @Transactional(readOnly = true)
-    override fun query(query: PropositionQuery, withProvenance: Boolean): List<Proposition> {
+    override fun query(query: PropositionQuery, withProvenance: Boolean): List<Proposition> = readSnapshot.read {
         val lean = query(query)
-        return if (withProvenance) enrichWithProvenance(lean) else lean
+        if (withProvenance) enrichWithProvenance(lean) else lean
     }
 
     @Transactional(readOnly = true)
     override fun findAll(withProvenance: Boolean): List<Proposition> =
-        if (!withProvenance) findAll() else withRawProvenance(findAll())
+        if (!withProvenance) findAll() else readSnapshot.read { withRawProvenance(findAll()) }
 
     /**
      * The materialised `effectiveConfidence` (computed with the default `k`,
@@ -1040,10 +1039,10 @@ class DrivinePropositionRepository(
      * truncates the decayed result, not the candidate set.
      */
     private fun queryWithLiveDecay(query: PropositionQuery): List<Proposition> {
-        val candidates = graphObjectManager.loadAll<PropositionView> {
+        val candidates = readPropositions {
             where { applyFilters(query, includeEffectiveConfidence = false) }
             if (query.orderBy != OrderBy.EFFECTIVE_CONFIDENCE_DESC) orderBy { applyOrder(query.orderBy) }
-        }.map(PropositionGraphMapper::toProposition)
+        }
 
         val asOf = query.effectiveConfidenceAsOf ?: Instant.now()
         var seq = candidates.asSequence()
@@ -1191,9 +1190,9 @@ class DrivinePropositionRepository(
         val vector = embeddingService.embed(textSimilaritySearchRequest.query).toList()
         val rawThreshold = textSimilaritySearchRequest.similarityThreshold.takeIf { it > 0.0 }
         val engineThreshold = rawThreshold?.let(::toEngineScore)
-        val results = graphObjectManager
-            .loadNearest<PropositionView>(vector, textSimilaritySearchRequest.topK, engineThreshold)
-            .map { SimilarityResult(match = PropositionGraphMapper.toProposition(it.value), score = toRawCosine(it.score)) }
+        val results = readScoredPropositions {
+            graphObjectManager.loadNearest<PropositionView>(vector, textSimilaritySearchRequest.topK, engineThreshold)
+        }
         logger.debug("findSimilarWithScores: {} hit(s) (topK={}, threshold={})", results.size, textSimilaritySearchRequest.topK, rawThreshold)
         return results
     }
@@ -1206,17 +1205,17 @@ class DrivinePropositionRepository(
         // Non-default decay can't push onto the materialised column; the interface default
         // (vector ∩ query()) routes the filter through query()'s live-decay fallback.
         if (needsLiveDecay(query)) {
-            return super<PropositionRepository>.findSimilarWithScores(textSimilaritySearchRequest, query)
+            return readSnapshot.read {
+                super<PropositionRepository>.findSimilarWithScores(textSimilaritySearchRequest, query)
+            }
         }
         val vector = embeddingService.embed(textSimilaritySearchRequest.query).toList()
         val threshold = textSimilaritySearchRequest.similarityThreshold.takeIf { it > 0.0 }?.let(::toEngineScore)
-        return graphObjectManager.loadNearest<PropositionView>(
-            vector,
-            textSimilaritySearchRequest.topK,
-            threshold,
-        ) {
-            where { applyFilters(query, includeEffectiveConfidence = true) }
-        }.map { SimilarityResult(match = PropositionGraphMapper.toProposition(it.value), score = toRawCosine(it.score)) }
+        return readScoredPropositions {
+            graphObjectManager.loadNearest<PropositionView>(vector, textSimilaritySearchRequest.topK, threshold) {
+                where { applyFilters(query, includeEffectiveConfidence = true) }
+            }
+        }
     }
 
     /**
@@ -1240,9 +1239,9 @@ class DrivinePropositionRepository(
         similarityThreshold: ZeroToOne,
         topK: Int,
         query: PropositionQuery,
-    ): List<Cluster<Proposition>> {
+    ): List<Cluster<Proposition>> = readSnapshot.read {
         val candidates = query(query)
-        if (candidates.size < 2) return emptyList()
+        if (candidates.size < 2) return@read emptyList()
         val byId = candidates.associateBy { it.id }
         val ids = candidates.map { it.id }
 
@@ -1271,7 +1270,7 @@ class DrivinePropositionRepository(
             "findClusters: {} candidate(s) -> {} cluster(s) (threshold={}, topK={})",
             candidates.size, clusters.size, similarityThreshold, topK,
         )
-        return clusters
+        clusters
     }
 
     /** Each candidate's nearest others among [ids], one row per pair with the smaller id as the anchor, through Neo4j's vector index. */
@@ -1426,9 +1425,9 @@ class DrivinePropositionRepository(
      * pushes [base]'s filters through [query].
      */
     @Transactional(readOnly = true)
-    override fun keywordOverlap(base: PropositionQuery, tokens: List<String>, limit: Int): List<Proposition> {
-        if (tokens.isEmpty() || limit <= 0) return emptyList()
-        if (!keywordPushable(base)) return super.keywordOverlap(base, tokens, limit)
+    override fun keywordOverlap(base: PropositionQuery, tokens: List<String>, limit: Int): List<Proposition> = readSnapshot.read {
+        if (tokens.isEmpty() || limit <= 0) return@read emptyList()
+        if (!keywordPushable(base)) return@read super.keywordOverlap(base, tokens, limit)
 
         val lowered = tokens.map { it.lowercase() }.distinct()
         val conds = listOfNotNull(
@@ -1466,7 +1465,7 @@ class DrivinePropositionRepository(
         ) as List<String>
 
         val byId = hydrate(ids)
-        return ids.mapNotNull { byId[it] }
+        ids.mapNotNull { byId[it] }
     }
 
     /**
@@ -1732,7 +1731,7 @@ class DrivinePropositionRepository(
     override fun neighborhood(entityId: String, depth: Int, contextId: ContextId?, maxDepth: Int): GraphNeighborhood =
         neighborhoodNative(entityId, depth, contextId, clampToNativeCeiling(maxDepth))
 
-    private fun neighborhoodNative(entityId: String, depth: Int, contextId: ContextId?, ceiling: Int): GraphNeighborhood {
+    private fun neighborhoodNative(entityId: String, depth: Int, contextId: ContextId?, ceiling: Int): GraphNeighborhood = readSnapshot.read {
         val bound = depth.coerceIn(1, ceiling)
         val params = mutableMapOf<String, Any>("origin" to entityId)
         contextId?.let { params["ctx"] = it.value }
@@ -1750,7 +1749,7 @@ class DrivinePropositionRepository(
                 distance = (row["distance"] as Number).toInt(),
             )
         }
-        return GraphNeighborhood(entityId = entityId, neighbours = neighbours)
+        GraphNeighborhood(entityId = entityId, neighbours = neighbours)
     }
 
     @Transactional(readOnly = true)
@@ -1779,19 +1778,19 @@ class DrivinePropositionRepository(
     override fun pathBetween(entityIdA: String, entityIdB: String, contextId: ContextId?, maxDepth: Int): List<GraphPath> =
         pathBetweenNative(entityIdA, entityIdB, contextId, clampToNativeCeiling(maxDepth))
 
-    private fun pathBetweenNative(entityIdA: String, entityIdB: String, contextId: ContextId?, ceiling: Int): List<GraphPath> {
-        if (entityIdA == entityIdB) return listOf(GraphPath(entityIds = listOf(entityIdA), edges = emptyList()))
+    private fun pathBetweenNative(entityIdA: String, entityIdB: String, contextId: ContextId?, ceiling: Int): List<GraphPath> = readSnapshot.read {
+        if (entityIdA == entityIdB) return@read listOf(GraphPath(entityIds = listOf(entityIdA), edges = emptyList()))
         val params = mutableMapOf<String, Any>("a" to entityIdA, "b" to entityIdB)
         contextId?.let { params["ctx"] = it.value }
         @Suppress("UNCHECKED_CAST")
         val row = persistenceManager.query(
             cypherQuery(GraphProjectionCypher.pathBetween(ceiling, contextId))
                 .bind(params) as QuerySpecification<Any>,
-        ).filterIsInstance<Map<*, *>>().firstOrNull() ?: return emptyList()
+        ).filterIsInstance<Map<*, *>>().firstOrNull() ?: return@read emptyList()
 
         val edgeIds = row["edgeIds"].asStringList()
         val byId = hydrate(edgeIds)
-        return listOf(
+        listOf(
             GraphPath(
                 entityIds = row["entityIds"].asStringList(),
                 edges = edgeIds.mapNotNull { byId[it] },
@@ -1826,10 +1825,10 @@ class DrivinePropositionRepository(
      * lineage. Null when no such proposition exists.
      */
     @Transactional(readOnly = true)
-    override fun whyExplain(propositionId: String, contextId: ContextId?): PropositionLineage? {
-        val prop = findById(propositionId) ?: return null
-        if (contextId != null && prop.contextId != contextId) return null
-        return PropositionLineage(
+    override fun whyExplain(propositionId: String, contextId: ContextId?): PropositionLineage? = readSnapshot.read {
+        val prop = findById(propositionId) ?: return@read null
+        if (contextId != null && prop.contextId != contextId) return@read null
+        PropositionLineage(
             proposition = prop,
             provenanceEntries = prop.provenanceEntries,
             groundingChunkIds = prop.grounding,
@@ -1840,12 +1839,24 @@ class DrivinePropositionRepository(
         )
     }
 
+    private fun readPropositions(spec: GraphQuerySpec<PropositionViewQueryDsl>.() -> Unit): List<Proposition> =
+        readSnapshot.read {
+            persistenceManager.readPropositions(graphObjectManager.loadAll<PropositionView>(spec))
+        }
+
+    private fun readScoredPropositions(load: () -> List<Scored<PropositionView>>): List<SimilarityResult<Proposition>> =
+        readSnapshot.read {
+            val hits = load()
+            persistenceManager.readPropositions(hits.map { it.value }).zip(hits) { proposition, hit ->
+                SimilarityResult(match = proposition, score = toRawCosine(hit.score))
+            }
+        }
+
     /** Load the given proposition ids through the lean view, mapped and keyed by id. */
     private fun hydrate(ids: List<String>): Map<String, Proposition> {
         val distinct = ids.distinct()
         if (distinct.isEmpty()) return emptyMap()
-        return graphObjectManager.loadAll<PropositionView> { where { proposition.id inList distinct } }
-            .associate { it.proposition.id to PropositionGraphMapper.toProposition(it) }
+        return readPropositions { where { proposition.id inList distinct } }.associateBy { it.id }
     }
 
     @Suppress("UNCHECKED_CAST")

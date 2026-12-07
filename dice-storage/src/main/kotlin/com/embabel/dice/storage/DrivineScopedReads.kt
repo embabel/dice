@@ -36,7 +36,10 @@ import org.drivine.query.GraphViewQueryBuilder
  * then looking up the propositions in a second query could return a concurrent replacement
  * that no longer satisfies the original scope or filters.
  */
-internal class DrivineScopedReads(private val persistence: PersistenceManager) : ScopedReads, CapabilityReporting {
+internal class DrivineScopedReads(
+    private val persistence: PersistenceManager,
+    private val snapshot: PropositionReadSnapshot,
+) : ScopedReads, CapabilityReporting {
 
     override val capabilities: StoreCapabilities = StoreCapabilities.of(capability)
 
@@ -83,12 +86,14 @@ internal class DrivineScopedReads(private val persistence: PersistenceManager) :
             "$root.id ASC",
         ).joinToString(", ")
         val statement = view.buildQuery(filter.where, ranking) + "\nLIMIT \$rowLimit"
-        val rows = persistence.query(
-            cypherQuery(statement).bind(filter.params + ("rowLimit" to (limit ?: budget.maxRows + 1)))
-                .transform(PropositionView::class.java),
-        )
-        budget.requireRows(rows.size)
-        return rows.map(PropositionGraphMapper::toProposition)
+        return snapshot.read {
+            val rows = persistence.query(
+                cypherQuery(statement).bind(filter.params + ("rowLimit" to (limit ?: budget.maxRows + 1)))
+                    .transform(PropositionView::class.java),
+            )
+            budget.requireRows(rows.size)
+            persistence.readPropositions(rows)
+        }
     }
 
     private inner class Filter(spec: ScopedReadSpec, criteria: ReadCriteria, tokens: List<String>? = null) {

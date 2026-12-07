@@ -49,6 +49,7 @@ import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.NoSuchBeanDefinitionException
 import org.springframework.beans.factory.support.BeanDefinitionOverrideException
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.beans.factory.config.DestructionAwareBeanPostProcessor
 import org.springframework.beans.factory.getBean
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurations
@@ -106,7 +107,16 @@ class DiceDrivineAutoConfigurationTest {
         val sqlite = runner.withPropertyValues(
             "database.datasources.sqlite.type=SQLITE",
             "database.datasources.sqlite.database-name=${dir.resolve("test.db")}",
-        )
+        ).withInitializer { context ->
+            // Drivine's registry owns the property-created pool. Close it even if startup fails.
+            context.beanFactory.addBeanPostProcessor(object : DestructionAwareBeanPostProcessor {
+                override fun requiresDestruction(bean: Any): Boolean = bean is DatabaseRegistry
+
+                override fun postProcessBeforeDestruction(bean: Any, beanName: String) {
+                    (bean as DatabaseRegistry).connectionProvider("sqlite")?.end()
+                }
+            })
+        }
         val id = UniquenessConstraintSpec("Proposition", "id")
         val text = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
         sqlite.run { ctx ->
