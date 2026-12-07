@@ -28,13 +28,19 @@ import com.embabel.dice.store.ReadBudget
 import com.embabel.dice.store.ReadCriteria
 import com.embabel.dice.store.ReadQuery
 import com.embabel.dice.store.ScopedReadSpec
+import org.drivine.manager.StatelessGraphObjectManager
 import org.drivine.manager.PersistenceManager
 import org.drivine.query.QuerySpecification
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.mock
+import org.springframework.aop.framework.ProxyFactory
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
+import org.springframework.transaction.interceptor.TransactionInterceptor
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.transaction.PlatformTransactionManager
@@ -155,8 +161,11 @@ class SqliteNanosecondTimestampIntegrationTest {
         }
     }
 
-    @Test
-    fun `scoped selection and metadata hydration see the same edit`(
+    @ParameterizedTest
+    @ValueSource(strings = ["scoped", "direct-id", "direct-context", "proxied-id"])
+    fun `metadata hydration sees the same edit as row selection`(
+        route: String,
+        @Autowired graph: StatelessGraphObjectManager,
         @Autowired transactions: PlatformTransactionManager,
         @Value("\${database.datasources.neo.database-name}") file: String,
     ) {
@@ -177,23 +186,37 @@ class SqliteNanosecondTimestampIntegrationTest {
 
             var attempted = false
             var committed = false
-            // Try the edit on a separate connection immediately after SQLite selects the pinned row.
+            // The view has been loaded. Attempt the write at the start of the type lookup.
             val intercepted = object : PersistenceManager by persistenceManager {
-                override fun <T : Any> query(spec: QuerySpecification<T>): List<T> =
-                    persistenceManager.query(spec).also {
-                        if (!attempted) {
-                            attempted = true
-                            try {
-                                committed = edit() == 1
-                            } catch (busy: SQLiteException) {
-                                if (busy.resultCode != SQLiteErrorCode.SQLITE_BUSY) throw busy
-                            }
+                override fun <T : Any> query(spec: QuerySpecification<T>): List<T> {
+                    if ("candidates" in spec.parameters && !attempted) {
+                        attempted = true
+                        try {
+                            committed = edit() == 1
+                        } catch (busy: SQLiteException) {
+                            if (busy.resultCode != SQLiteErrorCode.SQLITE_BUSY) throw busy
                         }
                     }
+                    return persistenceManager.query(spec)
+                }
             }
-            val reads = DrivinePropositionRepository(mock(), intercepted, mock(), transactions).scopedReads()
-            val scope = ScopedReadSpec.of(ContextReadScope.ofValues("snapshot"))
-            val row = reads.query(scope, ReadQuery.of(ReadCriteria.empty().withPinned(true)), ReadBudget.ofRows(1)).single()
+            val manual = DrivinePropositionRepository(graph, intercepted, mock(), transactions)
+            val row = when (route) {
+                "direct-id" -> manual.findById(original.id)!!
+                "direct-context" -> manual.findByContextId(original.contextId).single()
+                "proxied-id" -> {
+                    val proxied = ProxyFactory(manual).apply {
+                        isProxyTargetClass = true
+                        addAdvice(TransactionInterceptor(transactions, AnnotationTransactionAttributeSource()))
+                    }.proxy as DrivinePropositionRepository
+                    proxied.findById(original.id)!!
+                }
+                else -> {
+                    val scope = ScopedReadSpec.of(ContextReadScope.ofValues("snapshot"))
+                    val query = ReadQuery.of(ReadCriteria.empty().withPinned(true))
+                    manual.scopedReads().query(scope, query, ReadBudget.ofRows(1)).single()
+                }
+            }
             assertEquals(true, attempted)
             assertEquals(true, row.pinned)
             assertEquals(date.toString(), row.metadata["test"])

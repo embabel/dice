@@ -19,6 +19,8 @@ import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.storage.model.PropositionView
 import org.drivine.connection.DatabaseType
 import org.drivine.manager.PersistenceManager
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -29,6 +31,22 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+
+/** Holds the first view load and all dependent SQLite reads in one transaction, also for manual wiring. */
+internal class PropositionReadSnapshot(
+    private val persistence: PersistenceManager,
+    transactionManager: PlatformTransactionManager,
+) {
+    private val transaction = TransactionTemplate(transactionManager).apply { isReadOnly = true }
+
+    fun <T> read(action: () -> T): T {
+        if (persistence.type != DatabaseType.SQLITE) return action()
+        return transaction.execute { ReadResult(action()) }!!.value
+    }
+
+    // A missing proposition is a legitimate nullable result from the callback.
+    private class ReadResult<T>(val value: T)
+}
 
 /**
  * Drivine reads temporal values in an untyped SQLite property bag as strings. A subsequent save

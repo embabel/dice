@@ -28,11 +28,8 @@ import com.embabel.dice.store.ScopedReadSpec
 import com.embabel.dice.store.ScopedReads
 import com.embabel.dice.store.StoreCapabilities
 import com.embabel.dice.store.StoreCapability
-import org.drivine.connection.DatabaseType
 import org.drivine.manager.PersistenceManager
 import org.drivine.query.GraphViewQueryBuilder
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * Scope and criteria are part of the database query that hydrates the views. Loading ids and
@@ -41,10 +38,8 @@ import org.springframework.transaction.support.TransactionTemplate
  */
 internal class DrivineScopedReads(
     private val persistence: PersistenceManager,
-    transactionManager: PlatformTransactionManager,
+    private val snapshot: PropositionReadSnapshot,
 ) : ScopedReads, CapabilityReporting {
-
-    private val readTransaction = TransactionTemplate(transactionManager).apply { isReadOnly = true }
 
     override val capabilities: StoreCapabilities = StoreCapabilities.of(capability)
 
@@ -91,18 +86,14 @@ internal class DrivineScopedReads(
             "$root.id ASC",
         ).joinToString(", ")
         val statement = view.buildQuery(filter.where, ranking) + "\nLIMIT \$rowLimit"
-        fun load(): List<Proposition> {
+        return snapshot.read {
             val rows = persistence.query(
                 cypherQuery(statement).bind(filter.params + ("rowLimit" to (limit ?: budget.maxRows + 1)))
                     .transform(PropositionView::class.java),
             )
             budget.requireRows(rows.size)
-            return persistence.readPropositions(rows)
+            persistence.readPropositions(rows)
         }
-
-        // SQLite may read native metadata types in a second statement. Both must see the same
-        // proposition, including a writer changing only a property's type and the selection fields.
-        return if (persistence.type == DatabaseType.SQLITE) readTransaction.execute { load() }!! else load()
     }
 
     private inner class Filter(spec: ScopedReadSpec, criteria: ReadCriteria, tokens: List<String>? = null) {
