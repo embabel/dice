@@ -33,12 +33,8 @@ and the consumer PRs that deliver it).
   every store, where SQLite used to sort a key built from its text. Drivine 0.10.0 keeps nanoseconds
   on a saved instant and in Cypher parameters (liberation-data/drivine4j#919, #920), so a
   proposition whose timestamp ends in `.123456001Z` still round-trips and no longer aborts the decay
-  sweep on SQLite. Editing a proposition also preserves the stored types of SQLite metadata
-  values, including a timestamp and a literal string with the same ISO text.
-  An existing SQLite, Postgres or Oracle database written in layout 1 must be
-  migrated before this version will open it. Applications that stored timestamps in
-  `Proposition.metadata` must declare those keys when migrating from layout 1. See the
-  [DICE migration example](docs/design/durable-storage.md#migrating-an-existing-sql-store-from-layout-1-to-layout-2) and
+  sweep on SQLite. An existing SQLite, Postgres or Oracle database written in layout 1 must be
+  migrated before this version will open it; see `docs/design/durable-storage.md` and
   [Drivine's layout guide](https://drivine.org/jvm/migrating-a-graph-from-store-layout-1-to-layout-2/).
   **Compatibility: behavioral.**
 

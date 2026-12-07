@@ -103,7 +103,8 @@ For `DRY_RUN`, review `preview.properties`, `preview.candidates`, and `preview.c
 Layout 1 stored timestamps and literal ISO strings as text. Leave text keys undeclared, including
 collector trace and record timestamps. If one metadata key held both kinds of value, use the
 original source to separate them before migrating. A declaration applies to every value of that
-key on the label.
+key on the label. On SQLite, loading a proposition and saving an unrelated edit preserves
+the distinction between native timestamps and literal ISO strings.
 
 Once the preview matches the application's schema, call `migration.migrate(declarations)`.
 An interrupted migration reports `IN_PROGRESS` on preview. Resume it with the same declarations
