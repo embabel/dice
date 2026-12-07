@@ -141,6 +141,16 @@
         </dependency>
 
         <!--
+            java.time support for Jackson, test only. The JSON tests register JavaTimeModule. It used
+            to arrive through embabel-agent-api's a2a-java-sdk-spec dependency, which 1.5.5 dropped.
+        -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!--
             Ephemeral graph-database container for the seeded-graph projection proof.
             Test scope only; versions are managed transitively by the Embabel BOM
             (spring-boot-dependencies). No driver/container type leaks into main.
