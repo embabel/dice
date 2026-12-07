@@ -31,6 +31,11 @@ import org.drivine.manager.PersistenceManager
 import org.drivine.manager.StatelessGraphObjectManager
 import org.drivine.transaction.Transactions
 import org.junit.jupiter.api.AfterEach
+import com.embabel.dice.store.ContextReadScope
+import com.embabel.dice.store.ReadBudget
+import com.embabel.dice.store.ReadCriteria
+import com.embabel.dice.store.ReadQuery
+import com.embabel.dice.store.ScopedReadSpec
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -42,6 +47,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -125,11 +131,16 @@ class SqliteWriterContentionIntegrationTest {
         }
         val direct = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, noSpring)
         val context = ContextId("native-transaction")
-        val fact = ghost("The ghost watches the front door", context)
+        val date = LocalDate.of(2026, 1, 2)
+        val fact = ghost("The ghost watches the front door", context).copy(metadata = mapOf("date" to date))
 
         Transactions(holder).transactionWithoutResult(rollback = true) {
             assertEquals(fact.id, direct.save(fact).id)
-            assertEquals(fact.id, direct.findById(fact.id)?.id)
+            assertEquals(date, direct.findById(fact.id)!!.metadata["date"])
+            assertEquals(date, direct.findByContextId(context).single().metadata["date"])
+            val scope = ScopedReadSpec.of(ContextReadScope.ofValues(context.value))
+            val row = direct.scopedReads().query(scope, ReadQuery.of(ReadCriteria.empty()), ReadBudget.ofRows(1)).single()
+            assertEquals(date, row.metadata["date"])
         }
 
         assertTrue(repository.findByContextId(context).isEmpty())

@@ -204,8 +204,7 @@ class DrivinePropositionRepository(
      * write lock. A transaction of another manager holds nothing of the graph's.
      */
     private fun inGraphWriteTransaction(): Boolean =
-        callerTransactionHoldsWriteLock &&
-            (persistenceManager as? DelegatingPersistenceManager)?.contextHolder?.currentTransaction != null
+        callerTransactionHoldsWriteLock && persistenceManager.hasCurrentDrivineTransaction()
 
     override val storeType: PropositionStoreType get() = PropositionStoreType.STORED
 
