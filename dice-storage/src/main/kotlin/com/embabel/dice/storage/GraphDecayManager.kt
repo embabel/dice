@@ -61,9 +61,8 @@ class GraphDecayManager(
     override fun materializeAll() = sweep("MATCH (p:Proposition)", emptyMap())
 
     private fun sweep(match: String, extraParams: Map<String, Any>) {
-        val now = Instant.now()
         val statement = cypherQuery("$match\nCALL {\n  WITH p\n$DECAY_EXPRESSION\n} IN TRANSACTIONS OF $BATCH_ROWS ROWS")
-            .bind(extraParams + mapOf("now" to now))
+            .bind(extraParams + mapOf("now" to Instant.now()))
         val holder = (persistenceManager as? DelegatingPersistenceManager)?.contextHolder
         if (persistenceManager.type == DatabaseType.SQLITE && holder != null) {
             Transactions(holder).transaction { persistenceManager.execute(statement) }

@@ -27,6 +27,17 @@ and the consumer PRs that deliver it).
   `attempt` or `attemptCall` after the breaker trips sees an occasional call run where it was
   always skipped before.
 
+- Drivine is now 0.10.0, up from 0.6.2. On SQLite, Drivine 0.8.0 moved to store layout 2, which
+  keeps values typed rather than as text (liberation-data/drivine4j#822). Scoped reads ordered by
+  `CREATED_DESC`, and `ChunkHistoryStore.getLastBookmark`, now order by the stored instant itself on
+  every store, where SQLite used to sort a key built from its text. Drivine 0.10.0 keeps nanoseconds
+  on a saved instant and in Cypher parameters (liberation-data/drivine4j#919, #920), so a
+  proposition whose timestamp ends in `.123456001Z` still round-trips and no longer aborts the decay
+  sweep on SQLite. An existing SQLite, Postgres or Oracle database written in layout 1 must be
+  migrated before this version will open it; see `docs/design/durable-storage.md` and
+  [Drivine's layout guide](https://drivine.org/jvm/migrating-a-graph-from-store-layout-1-to-layout-2/).
+  **Compatibility: behavioral.**
+
 - A `VectorSearchRequest` must name a context. `forText` and the Kotlin block throw
   `IllegalArgumentException` when the filter has none. Before, such a request was accepted and a
   store that implements `FilteredVectorSearch` could search every context with it. To search
