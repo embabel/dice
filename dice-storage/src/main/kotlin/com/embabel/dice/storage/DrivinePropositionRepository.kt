@@ -527,7 +527,7 @@ class DrivinePropositionRepository(
     private fun loadStamped(id: String): StampedProposition? =
         graphObjectManager.load<PropositionView>(id)?.let { view ->
             StampedProposition(
-                withRawProvenance(listOf(PropositionGraphMapper.toProposition(view))).single(),
+                withRawProvenance(readPropositions(listOf(view))).single(),
                 view.proposition.stamp,
             )
         }
@@ -905,31 +905,31 @@ class DrivinePropositionRepository(
             // (decay sweep, re-embed). Every proposition this store writes has a `contextId`, so this
             // guard excludes only non-propositions; it matches `findByContextId`'s implicit assumption.
             where { proposition.contextId.isNotNull() }
-        }.map(PropositionGraphMapper::toProposition)
+        }.let(::readPropositions)
 
     @Transactional(readOnly = true)
     override fun findByEntity(entityIdentifier: RetrievableIdentifier): List<Proposition> =
         graphObjectManager.loadAll<PropositionView> {
             where { mentions.any { resolvedId eq entityIdentifier.id } }
-        }.map(PropositionGraphMapper::toProposition)
+        }.let(::readPropositions)
 
     @Transactional(readOnly = true)
     override fun findByStatus(status: PropositionStatus): List<Proposition> =
         graphObjectManager.loadAll<PropositionView> {
             where { proposition.status eq status.name }
-        }.map(PropositionGraphMapper::toProposition)
+        }.let(::readPropositions)
 
     @Transactional(readOnly = true)
     override fun findByMinLevel(minLevel: Int): List<Proposition> =
         graphObjectManager.loadAll<PropositionView> {
             where { proposition.level gte minLevel }
-        }.map(PropositionGraphMapper::toProposition)
+        }.let(::readPropositions)
 
     @Transactional(readOnly = true)
     override fun findByContextId(contextId: ContextId): List<Proposition> =
         graphObjectManager.loadAll<PropositionView> {
             where { proposition.contextId eq contextId.value }
-        }.map(PropositionGraphMapper::toProposition)
+        }.let(::readPropositions)
 
     // ---- Source provenance queries ----
     //
@@ -984,7 +984,7 @@ class DrivinePropositionRepository(
     @Transactional(readOnly = true)
     override fun findByGrounding(chunkId: String): List<Proposition> =
         graphObjectManager.loadAll<PropositionView> { where { proposition.grounding hasItem chunkId } }
-            .map(PropositionGraphMapper::toProposition)
+            .let(::readPropositions)
 
     /**
      * Abstractions of a proposition, pushed down: the default in [GraphTraversalCapable] scans the
@@ -994,7 +994,7 @@ class DrivinePropositionRepository(
     @Transactional(readOnly = true)
     override fun findAbstractionsOf(propositionId: String): List<Proposition> =
         graphObjectManager.loadAll<PropositionView> { where { proposition.sourceIds hasItem propositionId } }
-            .map(PropositionGraphMapper::toProposition)
+            .let(::readPropositions)
 
     @Transactional(readOnly = true)
     override fun query(query: PropositionQuery): List<Proposition> {
@@ -1005,7 +1005,7 @@ class DrivinePropositionRepository(
                 where { applyFilters(query, includeEffectiveConfidence = true) }
                 orderBy { applyOrder(query.orderBy) }
                 query.limit?.let { limit(it) }
-            }.map(PropositionGraphMapper::toProposition)
+            }.let(::readPropositions)
         }
         logger.debug("query returned {} proposition(s) (liveDecay={}, limit={})", results.size, liveDecay, query.limit)
         return results
@@ -1043,7 +1043,7 @@ class DrivinePropositionRepository(
         val candidates = graphObjectManager.loadAll<PropositionView> {
             where { applyFilters(query, includeEffectiveConfidence = false) }
             if (query.orderBy != OrderBy.EFFECTIVE_CONFIDENCE_DESC) orderBy { applyOrder(query.orderBy) }
-        }.map(PropositionGraphMapper::toProposition)
+        }.let(::readPropositions)
 
         val asOf = query.effectiveConfidenceAsOf ?: Instant.now()
         var seq = candidates.asSequence()
@@ -1193,7 +1193,7 @@ class DrivinePropositionRepository(
         val engineThreshold = rawThreshold?.let(::toEngineScore)
         val results = graphObjectManager
             .loadNearest<PropositionView>(vector, textSimilaritySearchRequest.topK, engineThreshold)
-            .map { SimilarityResult(match = PropositionGraphMapper.toProposition(it.value), score = toRawCosine(it.score)) }
+            .let(::readScoredPropositions)
         logger.debug("findSimilarWithScores: {} hit(s) (topK={}, threshold={})", results.size, textSimilaritySearchRequest.topK, rawThreshold)
         return results
     }
@@ -1216,7 +1216,7 @@ class DrivinePropositionRepository(
             threshold,
         ) {
             where { applyFilters(query, includeEffectiveConfidence = true) }
-        }.map { SimilarityResult(match = PropositionGraphMapper.toProposition(it.value), score = toRawCosine(it.score)) }
+        }.let(::readScoredPropositions)
     }
 
     /**
@@ -1840,12 +1840,20 @@ class DrivinePropositionRepository(
         )
     }
 
+    private fun readPropositions(views: List<PropositionView>): List<Proposition> =
+        persistenceManager.readPropositions(views)
+
+    private fun readScoredPropositions(hits: List<Scored<PropositionView>>): List<SimilarityResult<Proposition>> =
+        readPropositions(hits.map { it.value }).zip(hits) { proposition, hit ->
+            SimilarityResult(match = proposition, score = toRawCosine(hit.score))
+        }
+
     /** Load the given proposition ids through the lean view, mapped and keyed by id. */
     private fun hydrate(ids: List<String>): Map<String, Proposition> {
         val distinct = ids.distinct()
         if (distinct.isEmpty()) return emptyMap()
         return graphObjectManager.loadAll<PropositionView> { where { proposition.id inList distinct } }
-            .associate { it.proposition.id to PropositionGraphMapper.toProposition(it) }
+            .let(::readPropositions).associateBy { it.id }
     }
 
     @Suppress("UNCHECKED_CAST")

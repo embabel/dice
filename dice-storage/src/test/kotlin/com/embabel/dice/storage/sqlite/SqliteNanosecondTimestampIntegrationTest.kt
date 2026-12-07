@@ -32,7 +32,15 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.OffsetDateTime
+import java.time.OffsetTime
+import java.time.Period
+import java.time.ZonedDateTime
 
 /**
  * On Drivine before 0.10.0 a SQLite proposition whose timestamp ended in `.123456001Z` aborted
@@ -71,6 +79,64 @@ class SqliteNanosecondTimestampIntegrationTest {
 
         assertNotNull(decayUpdatedAt(withNanos.id), "the nanosecond proposition was swept")
         assertNotNull(decayUpdatedAt(other.id), "the other context was swept too")
+    }
+
+    @Test
+    fun `editing a loaded proposition preserves the stored type of temporal and text metadata`() {
+        val timestamp = Instant.parse("2026-01-02T00:00:00.123456001Z")
+        val typed = repository.save(ghost("Timestamp", ContextId("typed")).copy(metadata = mapOf("test" to timestamp)))
+        val text = repository.save(ghost("Text", ContextId("typed")).copy(metadata = mapOf("test" to timestamp.toString())))
+
+        fun matches(value: Any) = persistenceManager.query(
+            cypherQuery("MATCH (p:Proposition) WHERE p.`metadata.test` = \$value RETURN p.id AS id")
+                .bind(mapOf("value" to value))
+                .transform(String::class.java),
+        ).toSet()
+
+        assertEquals(setOf(typed.id), matches(timestamp))
+        assertEquals(setOf(text.id), matches(timestamp.toString()))
+        repository.save(repository.findById(typed.id)!!.withPinned(true))
+        repository.save(repository.findById(text.id)!!.withPinned(true))
+        assertEquals(setOf(typed.id), matches(timestamp))
+        assertEquals(setOf(text.id), matches(timestamp.toString()))
+
+        repository.save(repository.findById(typed.id)!!.copy(metadata = mapOf("test" to timestamp.toString())))
+        assertEquals(emptySet<String>(), matches(timestamp))
+        assertEquals(setOf(typed.id, text.id), matches(timestamp.toString()))
+        repository.save(repository.findById(typed.id)!!.copy(metadata = emptyMap()))
+        assertEquals(setOf(text.id), matches(timestamp.toString()))
+    }
+
+    @Test
+    fun `batch reads preserve native temporal kinds including temporal lists`() {
+        val timestamp = Instant.parse("2026-01-02T00:00:00.123456001Z")
+        val values: Map<String, Any> = mapOf(
+            "instant" to timestamp,
+            "offset" to OffsetDateTime.parse("2026-01-02T03:15:07.123456001+02:00"),
+            "zone" to ZonedDateTime.parse("2026-01-02T03:15:07.123456001+01:00[Europe/Paris]"),
+            "date" to LocalDate.parse("2026-01-02"),
+            "localDateTime" to LocalDateTime.parse("2026-01-02T03:15:07"),
+            "localTime" to LocalTime.parse("03:15:07"),
+            "offsetTime" to OffsetTime.parse("03:15:07-05:00"),
+            "duration" to Duration.ofNanos(-123456001),
+            "period" to Period.of(1, 2, 3),
+            "times" to listOf(timestamp, timestamp.plusNanos(1)),
+            "labels" to listOf(timestamp.toString(), timestamp.plusNanos(1).toString()),
+            "mixed" to listOf(timestamp, timestamp.toString(), 9L),
+            "tooManyWeeks" to "P2147483647W",
+        )
+        val context = ContextId("temporal-metadata")
+        val saved = repository.save(ghost("Temporal values", context).copy(metadata = values))
+        repository.save(repository.findByContextId(context).single().withPinned(true))
+
+        for ((key, value) in values) {
+            val matched = persistenceManager.query(
+                cypherQuery("MATCH (p:Proposition {id: \$id}) WHERE p[\$key] = \$value RETURN p.id AS id")
+                    .bind(mapOf("id" to saved.id, "key" to "metadata.$key", "value" to value))
+                    .transform(String::class.java),
+            )
+            assertEquals(listOf(saved.id), matched, key)
+        }
     }
 
     private fun decayUpdatedAt(id: String): Instant? = persistenceManager.maybeGetOne(

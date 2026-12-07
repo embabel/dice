@@ -88,7 +88,7 @@ internal class DrivineScopedReads(private val persistence: PersistenceManager) :
                 .transform(PropositionView::class.java),
         )
         budget.requireRows(rows.size)
-        return rows.map(PropositionGraphMapper::toProposition)
+        return persistence.readPropositions(rows)
     }
 
     private inner class Filter(spec: ScopedReadSpec, criteria: ReadCriteria, tokens: List<String>? = null) {

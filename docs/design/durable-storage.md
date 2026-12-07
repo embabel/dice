@@ -84,23 +84,32 @@ floats stay typed, instead of layout 1's JSON text. Neo4j is unchanged and needs
 DICE database written with drivine4j 0.6.2 (or any layout-1 release) is refused on first connect
 until it is migrated.
 
-Stop writers, take a backup of the SQLite file (or `pg_dump` / Data Pump on the other stores), then
-run Drivine's migrator with DICE's declarations:
+Stop writers and back up the database. `DiceStoreLayout.declarations()` covers DICE's node
+fragments and the `DERIVED_FROM` edge. Applications that stored temporal values in
+`Proposition.metadata` must also declare those keys. For example, if `reviewedAt` always
+held a timestamp, preview the migration with this declaration.
 
 ```kotlin
+import org.drivine.migration.Declaration
+import org.drivine.migration.Kind
+
+val declarations = DiceStoreLayout.declarations() +
+    Declaration("Proposition", "metadata.reviewedAt", Kind.DATE_TIME)
 val migration = StoreLayoutMigration(provider)
-val dryRun = migration.migrate(DiceStoreLayout.declarations(), dryRun = true)
-check(dryRun.status == MigrationReport.Status.DRY_RUN) { dryRun.message }
-val report = migration.migrate(DiceStoreLayout.declarations())
-check(report.status == MigrationReport.Status.MIGRATED || report.status == MigrationReport.Status.CURRENT) {
-    report.message
-}
+val preview = migration.migrate(declarations, dryRun = true)
 ```
 
-`DiceStoreLayout.declarations()` covers every DICE `@NodeFragment` and the `DERIVED_FROM` edge.
-Collector trace and record timestamps are stored as ISO text on purpose and are left as text. After
-a successful migrate, start the application so it remakes indexes and constraints; the migrator
-drops layout 1's and does not recreate them.
+For `DRY_RUN`, review `preview.properties`, `preview.candidates`, and `preview.collisions`.
+Layout 1 stored timestamps and literal ISO strings as text. Leave text keys undeclared, including
+collector trace and record timestamps. If one metadata key held both kinds of value, use the
+original source to separate them before migrating. A declaration applies to every value of that
+key on the label.
+
+Once the preview matches the application's schema, call `migration.migrate(declarations)`.
+An interrupted migration reports `IN_PROGRESS` on preview. Resume it with the same declarations
+and `keepInvalid` setting. `MIGRATED` confirms the rewrite. `CURRENT` and `EMPTY` require no
+rewrite, including on a repeated preview. For any other status, inspect the report before
+starting writers. After migration, start the application to recreate indexes and constraints.
 
 The full procedure, including dry runs, collisions and resume, is in
 [Drivine's layout guide](https://drivine.org/jvm/migrating-a-graph-from-store-layout-1-to-layout-2/).
