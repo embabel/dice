@@ -8,7 +8,7 @@
     </parent>
     <groupId>com.embabel.dice</groupId>
     <artifactId>dice-parent</artifactId>
-    <version>0.5.0-SNAPSHOT</version>
+    <version>0.5.0</version>
     <packaging>pom</packaging>
     <name>Dice Parent</name>
     <description>Knowledge graph construction and reasoning library (multi-module aggregator)</description>
@@ -18,7 +18,7 @@
         <url>https://github.com/embabel/dice</url>
         <connection>scm:git:https://github.com/embabel/dice.git</connection>
         <developerConnection>scm:git:https://github.com/embabel/dice.git</developerConnection>
-        <tag>HEAD</tag>
+        <tag>v0.5.0</tag>
     </scm>
 
     <developers>
@@ -133,7 +133,7 @@
         <!-- Reads the source file name of a compiled class, so the listing can leave generated code out -->
         <asm.version>9.8</asm.version>
         <!-- A module with generated sources sets this to their root, and the listing leaves them out -->
-        <api.listing.generated.sources></api.listing.generated.sources>
+        <api.listing.generated.sources />
         <!-- The api-listing-update profile sets this, so update mode knows the class directory was emptied -->
         <api.listing.fresh-classes>false</api.listing.fresh-classes>
     </properties>
@@ -288,9 +288,9 @@
                                     <fail message="Pass -Dapi.listing.mode=update on the command line, so the api-listing-update profile empties the class directory before compile.">
                                         <condition>
                                             <and>
-                                                <equals arg1="${api.listing.mode}" arg2="update"/>
+                                                <equals arg1="${api.listing.mode}" arg2="update" />
                                                 <not>
-                                                    <equals arg1="${api.listing.fresh-classes}" arg2="true"/>
+                                                    <equals arg1="${api.listing.fresh-classes}" arg2="true" />
                                                 </not>
                                             </and>
                                         </condition>
@@ -303,45 +303,39 @@
                                         change to either (another abi-tools or ASM version, say) deletes the class
                                         to force a compile. Line numbers stay in, so a stack trace names its lines.
                                     -->
-                                    <property name="api.listing.classes" location="${project.build.directory}/api-listing"/>
-                                    <property name="api.listing.stamp" location="${project.build.directory}/api-listing.classpath"/>
-                                    <pathconvert property="api.listing.classpath" refid="maven.plugin.classpath"/>
-                                    <property name="api.listing.compile"
-                                              value="release=${maven.compiler.target} debug=true ${api.listing.classpath}"/>
-                                    <loadfile property="api.listing.compiled" srcFile="${api.listing.stamp}"
-                                              failonerror="false" quiet="true"/>
+                                    <property name="api.listing.classes" location="${project.build.directory}/api-listing" />
+                                    <property name="api.listing.stamp" location="${project.build.directory}/api-listing.classpath" />
+                                    <pathconvert property="api.listing.classpath" refid="maven.plugin.classpath" />
+                                    <property name="api.listing.compile" value="release=${maven.compiler.target} debug=true ${api.listing.classpath}" />
+                                    <loadfile property="api.listing.compiled" srcFile="${api.listing.stamp}" failonerror="false" quiet="true" />
                                     <condition property="api.listing.recompile">
                                         <not>
-                                            <equals arg1="${api.listing.compile}" arg2="${api.listing.compiled}"/>
+                                            <equals arg1="${api.listing.compile}" arg2="${api.listing.compiled}" />
                                         </not>
                                     </condition>
-                                    <delete dir="${api.listing.classes}" if:set="api.listing.recompile"/>
-                                    <mkdir dir="${api.listing.classes}"/>
-                                    <javac srcdir="${maven.multiModuleProjectDirectory}/build-support/src/main/java"
-                                           destdir="${api.listing.classes}" classpathref="maven.plugin.classpath"
-                                           includeantruntime="false" release="${maven.compiler.target}" encoding="UTF-8"
-                                           debug="true"/>
-                                    <echo file="${api.listing.stamp}" message="${api.listing.compile}"/>
+                                    <delete dir="${api.listing.classes}" if:set="api.listing.recompile" />
+                                    <mkdir dir="${api.listing.classes}" />
+                                    <javac srcdir="${maven.multiModuleProjectDirectory}/build-support/src/main/java" destdir="${api.listing.classes}" classpathref="maven.plugin.classpath" includeantruntime="false" release="${maven.compiler.target}" encoding="UTF-8" debug="true" />
+                                    <echo file="${api.listing.stamp}" message="${api.listing.compile}" />
                                     <!-- Forked, because the program ends with System.exit -->
-                                    <java classname="com.embabel.dice.apilisting.ApiListing" fork="true" failonerror="false"
-                                          resultproperty="api.listing.exit" errorproperty="api.listing.error">
+                                    <java classname="com.embabel.dice.apilisting.ApiListing" fork="true" failonerror="false" resultproperty="api.listing.exit" errorproperty="api.listing.error">
                                         <classpath>
-                                            <pathelement location="${api.listing.classes}"/>
-                                            <path refid="maven.plugin.classpath"/>
+                                            <pathelement location="${api.listing.classes}" />
+                                            <path refid="maven.plugin.classpath" />
                                         </classpath>
-                                        <arg value="${api.listing.mode}"/>
-                                        <arg file="${project.build.outputDirectory}"/>
-                                        <arg file="${project.basedir}/api"/>
-                                        <arg value="${project.artifactId}"/>
-                                        <arg value="--generated=${api.listing.generated.sources}"/>
-                                        <arg value="--source=${project.basedir}/src/main/kotlin"/>
-                                        <arg value="--source=${project.basedir}/src/main/java"/>
+                                        <arg value="${api.listing.mode}" />
+                                        <arg file="${project.build.outputDirectory}" />
+                                        <arg file="${project.basedir}/api" />
+                                        <arg value="${project.artifactId}" />
+                                        <arg value="--generated=${api.listing.generated.sources}" />
+                                        <arg value="--source=${project.basedir}/src/main/kotlin" />
+                                        <arg value="--source=${project.basedir}/src/main/java" />
                                     </java>
                                     <!-- Put the program's own explanation in the build error, so it shows in quiet mode too -->
                                     <fail message="${api.listing.error}">
                                         <condition>
                                             <not>
-                                                <equals arg1="${api.listing.exit}" arg2="0"/>
+                                                <equals arg1="${api.listing.exit}" arg2="0" />
                                             </not>
                                         </condition>
                                     </fail>
@@ -380,8 +374,7 @@
                                         String[] kotlin = "${kotlin.version}".split("[.-]");
                                         String[] abiTools = "${abi-tools.version}".split("[.-]");
                                         Integer.parseInt(kotlin[0]) * 1000 + Integer.parseInt(kotlin[1])
-                                            <= Integer.parseInt(abiTools[0]) * 1000 + Integer.parseInt(abiTools[1])
-                                    ]]></condition>
+                                            <= Integer.parseInt(abiTools[0]) * 1000 + Integer.parseInt(abiTools[1]) ]]></condition>
                                     <message>Kotlin ${kotlin.version} is newer than the Kotlin ABI tools ${abi-tools.version} that write the public API listings. Raise abi-tools.version in the root pom.xml to a release with the same major and minor version as Kotlin, then regenerate the listings with ./mvnw -B -Dapi.listing.mode=update process-classes and review the difference.</message>
                                 </evaluateBeanshell>
                             </rules>
@@ -479,10 +472,10 @@
                                             <!-- Incremental Kotlin compiles only changed files, so the listing would be partial -->
                                             <fail message="Regenerate the API listings without -Dkotlin.compiler.incremental=true, so every class is compiled.">
                                                 <condition>
-                                                    <equals arg1="${kotlin.compiler.incremental}" arg2="true"/>
+                                                    <equals arg1="${kotlin.compiler.incremental}" arg2="true" />
                                                 </condition>
                                             </fail>
-                                            <delete dir="${project.build.outputDirectory}"/>
+                                            <delete dir="${project.build.outputDirectory}" />
                                         </target>
                                     </configuration>
                                 </execution>
