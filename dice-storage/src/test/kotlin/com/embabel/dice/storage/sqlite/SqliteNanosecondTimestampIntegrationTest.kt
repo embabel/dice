@@ -124,6 +124,10 @@ class SqliteNanosecondTimestampIntegrationTest {
             "labels" to listOf(timestamp.toString(), timestamp.plusNanos(1).toString()),
             "mixed" to listOf(timestamp, timestamp.toString(), 9L),
             "tooManyWeeks" to "P2147483647W",
+            "oddOffset" to "00:00:01+01:02:03",
+            "oddTimestamp" to "2026-01-02T03:15:07+01:02:03",
+            "largestPeriod" to Period.of(Int.MAX_VALUE, Int.MAX_VALUE, 1),
+            "smallestPeriod" to Period.of(Int.MIN_VALUE, Int.MIN_VALUE, -1),
         )
         val context = ContextId("temporal-metadata")
         val saved = repository.save(ghost("Temporal values", context).copy(metadata = values))

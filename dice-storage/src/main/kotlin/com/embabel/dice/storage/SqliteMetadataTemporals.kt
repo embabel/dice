@@ -33,8 +33,9 @@ import java.time.format.DateTimeParseException
 /**
  * Drivine reads temporal values in an untyped SQLite property bag as strings. A subsequent save
  * would write the string back and a temporal predicate would stop matching the proposition.
- * Only restore a possible temporal value when the original stored property equals the typed
- * binding. An ISO string supplied as text therefore stays text, even under the same metadata key.
+ * A stored temporal compares unequal to its ISO string in Cypher, but the driver reads it as
+ * that same string. Check both conditions before restoring it. The only parameter for a value
+ * is the original text, so any string the caller could save can be read back.
  */
 internal fun PersistenceManager.readPropositions(views: List<PropositionView>): List<Proposition> {
     val propositions = views.map(PropositionGraphMapper::toProposition)
@@ -61,13 +62,16 @@ internal fun PersistenceManager.readPropositions(views: List<PropositionView>): 
             MATCH (p:Proposition {id: candidate.id, contextId: candidate.contextId})
             WITH candidate, CASE WHEN candidate.slot IS NULL THEN p[candidate.key]
                                  ELSE p[candidate.key][candidate.slot] END AS stored
-            WHERE stored = candidate.typed AND stored <> candidate.text
-            RETURN DISTINCT candidate.ordinal AS ordinal
+            WHERE stored <> candidate.text
+            RETURN DISTINCT {ordinal: candidate.ordinal, observed: stored} AS entry
             """.trimIndent(),
         ).bind(mapOf("candidates" to candidates.mapIndexed { ordinal, candidate -> candidate.binding(ordinal) }))
-            .transform(Number::class.java),
+            .transform(Map::class.java),
     )
-    val restored = matches.map { candidates[it.toInt()] }.groupBy { it.row }
+    val restored = matches.mapNotNull { match ->
+        val candidate = candidates[(match["ordinal"] as Number).toInt()]
+        candidate.takeIf { match["observed"] == it.text }
+    }.groupBy { it.row }
     return propositions.mapIndexed { row, proposition ->
         val values = restored[row] ?: return@mapIndexed proposition
         val metadata = proposition.metadata.toMutableMap()
@@ -97,7 +101,6 @@ private data class MetadataCandidate(
         "key" to "metadata.$key",
         "slot" to slot,
         "text" to text,
-        "typed" to typed,
         "ordinal" to ordinal,
     )
 }
@@ -108,7 +111,7 @@ private fun temporalScalar(text: String): Any? {
     return try {
         when {
             text.startsWith("P") || text.startsWith("-P") ->
-                if ('T' in text) Duration.parse(text) else Period.parse(text)
+                if ('T' in text) Duration.parse(text) else calendarPeriod(text)
             'T' in text -> {
                 val parsed = DateTimeFormatter.ISO_DATE_TIME.parseBest(text, ZonedDateTime::from, LocalDateTime::from)
                 if (parsed is ZonedDateTime && parsed.offset == ZoneOffset.UTC) parsed.toInstant() else parsed
@@ -119,7 +122,21 @@ private fun temporalScalar(text: String): Any? {
     } catch (_: DateTimeParseException) {
         null
     } catch (_: ArithmeticException) {
-        // Period.parse converts weeks to days with checked integer arithmetic.
         null
     }
+}
+
+// Drivine normalizes a period's total months into years and months. A valid Period may then
+// have more than Int.MAX_VALUE years on disk. Carry those excess years back into the month field.
+private val calendarParts = Regex("""P(?:(-?\d+)Y)?(?:(-?\d+)M)?(?:(-?\d+)D)?""")
+
+private fun calendarPeriod(text: String): Period? {
+    val parts = calendarParts.matchEntire(text)?.groupValues ?: return null
+    fun component(index: Int) = parts[index].ifEmpty { "0" }.toLongOrNull()
+    val years = component(1) ?: return null
+    val months = component(2) ?: return null
+    val days = component(3) ?: return null
+    val representableYears = years.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+    val extraMonths = Math.multiplyExact(years - representableYears, 12L)
+    return Period.of(representableYears.toInt(), Math.toIntExact(Math.addExact(months, extraMonths)), Math.toIntExact(days))
 }
