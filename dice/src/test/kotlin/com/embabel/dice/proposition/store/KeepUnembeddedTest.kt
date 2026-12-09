@@ -46,7 +46,7 @@ abstract class KeepUnembeddedCases {
 
     /** While true, the embedder refuses every text, as a model server with no model loaded does. */
     @Volatile
-    private var down = false
+    protected var down = false
 
     /** Every text the embedder was asked for, refused or not. */
     protected val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -151,6 +151,20 @@ abstract class KeepUnembeddedCases {
         assertEquals(1, repo.embedMissing().propositions)
         assertEquals(setOf(waiting.id), repo.vectorHits())
     }
+
+    @Test
+    fun `reembedAll with the model down reports what it could not embed, rather than keeping it unembedded`() {
+        val repo = repository(keepUnembedded = true)
+        val embedded = repo.save(proposition("embedded before the model went away"))
+        down = true
+
+        val thrown = assertThrows<PropositionReembedIncompleteException> { repo.reembedAll() }
+
+        assertEquals(listOf(embedded.id), thrown.failedPropositionIds)
+        assertEquals(0, thrown.reembedded)
+        down = false
+        assertEquals(setOf(embedded.id), repo.vectorHits(), "the vector it had still answers")
+    }
 }
 
 class InMemoryKeepUnembeddedTest : KeepUnembeddedCases() {
@@ -184,5 +198,25 @@ class JsonFileKeepUnembeddedTest : KeepUnembeddedCases() {
         val kept = repo.save(Proposition(contextId = ContextId("file"), text = "kept on disk", mentions = emptyList(), confidence = 0.9))
 
         assertEquals(kept, JsonFilePropositionRepository(file).findById(kept.id))
+    }
+
+    @Test
+    fun `a failed flush after a failed embed puts the old text and its vector back`() {
+        val repo = repository(keepUnembedded = true)
+        val saved = repo.save(Proposition(contextId = ContextId("file"), text = "first wording", mentions = emptyList(), confidence = 0.9))
+        // A non-empty directory where the file was: the atomic move over it fails, so the flush does.
+        java.nio.file.Files.delete(file)
+        java.nio.file.Files.createDirectories(file.resolve("blocker"))
+        down = true
+
+        assertThrows<java.io.IOException> { repo.save(saved.copy(text = "second wording")) }
+        down = false
+
+        assertEquals("first wording", repo.findById(saved.id)?.text)
+        assertEquals(
+            setOf(saved.id),
+            repo.findSimilar(TextSimilaritySearchRequest(query = "anything", similarityThreshold = 0.0, topK = 10)).map { it.id }.toSet(),
+            "the vector of the restored text answers again",
+        )
     }
 }

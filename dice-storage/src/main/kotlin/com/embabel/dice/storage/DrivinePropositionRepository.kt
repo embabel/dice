@@ -1663,11 +1663,7 @@ class DrivinePropositionRepository @JvmOverloads constructor(
     private fun rewriteEveryEmbedding(): RewriteOutcome {
         val views = graphObjectManager.loadAll<PropositionView> {
             where { proposition.contextId.isNotNull() } // skip malformed/foreign :Proposition nodes (see findAll)
-        }.filter { it.proposition.text.isNotBlank() }.let { loaded ->
-            val resumeFrom = reembedResumeFromId ?: return@let loaded
-            val index = loaded.indexOfFirst { it.proposition.id == resumeFrom }
-            if (index <= 0) loaded else loaded.drop(index) + loaded.take(index)
-        }
+        }.filter { it.proposition.text.isNotBlank() }.startingAt(reembedResumeFromId) { it.proposition.id }
         val dimensions = embeddingService.dimensions
         // Once the service has failed too many times in a row, most of the rest are not attempted: each
         // would wait out its own timeout, and vector search is down until the index is back. A skipped
@@ -1736,10 +1732,7 @@ class DrivinePropositionRepository @JvmOverloads constructor(
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun embedMissing(): PropositionReembedReport {
-        val waiting = waitingForEmbedding().let { loaded ->
-            val index = loaded.indexOfFirst { it.id == embedMissingResumeFromId }
-            if (index <= 0) loaded else loaded.drop(index) + loaded.take(index)
-        }
+        val waiting = waitingForEmbedding().startingAt(embedMissingResumeFromId) { it.id }
         val failures = linkedMapOf<String, Throwable>()
         val results = ConsecutiveFailureBreaker().attemptEach(
             waiting,
@@ -1784,6 +1777,15 @@ class DrivinePropositionRepository @JvmOverloads constructor(
 
     /** A proposition [embedMissing] embeds, as it was read: the vector is written only if the text is the same. */
     private data class WaitingProposition(val id: String, val text: String)
+
+    /**
+     * The same items, starting at [id] and wrapping around, so [reembedAll] and [embedMissing] each
+     * start where their last run stopped. An unknown or leading [id] leaves the list as it is.
+     */
+    private fun <T> List<T>.startingAt(id: String?, idOf: (T) -> String): List<T> {
+        val index = if (id == null) -1 else indexOfFirst { idOf(it) == id }
+        return if (index <= 0) this else drop(index) + take(index)
+    }
 
     @Transactional
     override fun clearAll(): Int = clearMatching(contextId = null, contextIdPrefix = null)

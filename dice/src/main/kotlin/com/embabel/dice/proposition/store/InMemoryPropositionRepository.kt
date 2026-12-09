@@ -68,9 +68,12 @@ class InMemoryPropositionRepository @JvmOverloads constructor(
     @Volatile
     private var reembedResumeFromId: String? = null
 
-    /** Starts where the last call stopped; see [PropositionRepository.reembedAll]. */
+    /**
+     * Starts where the last call stopped; see [PropositionRepository.reembedAll]. Saves without
+     * `keepUnembedded`, so a failed embed is reported rather than counted as re-embedded.
+     */
     override fun reembedAll(): PropositionReembedReport {
-        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }, ::save)
+        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }) { store(it, keepUnembedded = false) }
         attempt.resumeFromId?.let { reembedResumeFromId = it }
         return attempt.finish()
     }
@@ -110,7 +113,9 @@ class InMemoryPropositionRepository @JvmOverloads constructor(
      * With `keepUnembedded`, a failing embedder does not stop the save: the proposition is stored
      * without a vector (a vector of its previous text is dropped) and [embedMissing] embeds it later.
      */
-    override fun save(proposition: Proposition): Proposition {
+    override fun save(proposition: Proposition): Proposition = store(proposition, keepUnembedded)
+
+    private fun store(proposition: Proposition, keepUnembedded: Boolean): Proposition {
         val embedding = embeddingService?.vectorForSave(proposition, keepUnembedded, logger)
         synchronized(embeddings) {
             val previous = propositions.put(proposition.id, proposition)

@@ -81,9 +81,12 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
     @Volatile
     private var reembedResumeFromId: String? = null
 
-    /** Starts where the last call stopped; see [PropositionRepository.reembedAll]. */
+    /**
+     * Starts where the last call stopped; see [PropositionRepository.reembedAll]. Saves without
+     * `keepUnembedded`, so a failed embed is reported rather than counted as re-embedded.
+     */
     override fun reembedAll(): PropositionReembedReport {
-        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }, ::save)
+        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }) { store(it, keepUnembedded = false) }
         attempt.resumeFromId?.let { reembedResumeFromId = it }
         return attempt.finish()
     }
@@ -174,7 +177,9 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
      * not stop the save: the proposition is stored without a vector (a vector of its previous text
      * is dropped) and [embedMissing] embeds it later.
      */
-    override fun save(proposition: Proposition): Proposition = synchronized(writeLock) {
+    override fun save(proposition: Proposition): Proposition = store(proposition, keepUnembedded)
+
+    private fun store(proposition: Proposition, keepUnembedded: Boolean): Proposition = synchronized(writeLock) {
         // Embed first, before touching the maps: a failing embedder (remote service down, rate limit)
         // must not leave the in-memory state ahead of disk. Computing the vector up front keeps the
         // whole save all-or-nothing.

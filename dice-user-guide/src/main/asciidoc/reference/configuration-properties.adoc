@@ -46,6 +46,13 @@ Read by `dice-storage-autoconfigure`.
 | `boolean`
 | `true`
 | Whether DICE creates the native proposition vector index on Neo4j. Applies to Neo4j only.
+
+| `embabel.dice.store.keep-unembedded`
+| `boolean`
+| `false`
+| When `true`, a save whose embed fails stores the proposition without a vector instead of throwing.
+  Every read finds it except vector search, until `PropositionRepository.embedMissing()` embeds it.
+  Applies to the graph and in-memory stores.
 |===
 
 The vector index's label, property, name and similarity are *not* configurable — they are fixed by

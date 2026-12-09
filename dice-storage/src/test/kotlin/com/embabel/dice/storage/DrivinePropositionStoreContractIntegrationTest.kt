@@ -28,6 +28,8 @@ import com.embabel.dice.proposition.PropositionReembedReport
 import com.embabel.common.core.types.TextSimilaritySearchRequest
 import com.embabel.dice.proposition.PropositionStore
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
+import com.embabel.dice.provenance.ProvenanceEntry
+import com.embabel.dice.provenance.UriLocator
 import com.embabel.dice.storage.model.PropositionView
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.store.ContextReadScope
@@ -500,6 +502,62 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
         embedder.down = false
         assertEquals(1, repo.embedMissing().propositions)
         assertEquals(setOf(waiting.id), repo.vectorHits(waiting.text))
+    }
+
+    @Test
+    fun `with keepUnembedded a failed embed inside a caller's transaction leaves it usable, and it commits`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val rewritten = repo.save(waitingProposition("wording before the transaction"))
+        embedder.down = true
+
+        val second = TransactionTemplate(transactionManager).execute {
+            repo.save(rewritten.copy(text = "wording inside the transaction"))
+            repo.save(waitingProposition("second save in the same transaction"))
+        }!!
+        embedder.down = false
+
+        assertEquals("wording inside the transaction", repository.findById(rewritten.id)?.text)
+        assertEquals(second.text, repository.findById(second.id)?.text)
+        assertEquals(null, storedEmbeddingWidth(rewritten.id), "the vector of the old wording went with the commit")
+        assertEquals(2, repo.embedMissing().propositions)
+    }
+
+    @Test
+    fun `with keepUnembedded a caller's rollback keeps the old text and its vector`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val stored = repo.save(waitingProposition("wording that survives the rollback"))
+        embedder.down = true
+
+        TransactionTemplate(transactionManager).executeWithoutResult { status ->
+            repo.save(stored.copy(text = "wording rolled back"))
+            status.setRollbackOnly()
+        }
+        embedder.down = false
+
+        assertEquals(stored.text, repository.findById(stored.id)?.text)
+        assertEquals(embeddingService.dimensions, storedEmbeddingWidth(stored.id), "the vector's removal rolled back with the save")
+    }
+
+    @Test
+    fun `with keepUnembedded a same-text insert that cannot embed merges into the stored one, which keeps its vector`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val stored = repo.save(waitingProposition("said in two sources"))
+        embedder.down = true
+
+        val merged = repo.save(
+            waitingProposition("said in two sources").copy(
+                provenanceEntries = listOf(ProvenanceEntry(locator = UriLocator("https://example.com/keep-unembedded/second"))),
+            ),
+        )
+        embedder.down = false
+
+        assertEquals(stored.id, merged.id)
+        assertEquals(1, repository.findById(stored.id)!!.provenanceEntries.size)
+        assertEquals(embeddingService.dimensions, storedEmbeddingWidth(stored.id))
+        assertEquals(PropositionReembedReport(propositions = 0, indexRecreated = false), repo.embedMissing())
     }
 }
 
