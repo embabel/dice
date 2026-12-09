@@ -82,6 +82,15 @@ abstract class KeepUnembeddedCases {
     }
 
     @Test
+    fun `with the flag an Error from the embedder still propagates and stores nothing`() {
+        val repo = repository(keepUnembedded = true)
+        whenever(embeddingService.embed(any<String>())).thenThrow(StackOverflowError())
+
+        assertThrows<StackOverflowError> { repo.save(proposition("not an embedding failure")) }
+        assertEquals(0, repo.count())
+    }
+
+    @Test
     fun `with the flag a save whose embed fails keeps the proposition without a vector`() {
         val repo = repository(keepUnembedded = true)
         val embedded = repo.save(proposition("embedded while the model was loaded"))
