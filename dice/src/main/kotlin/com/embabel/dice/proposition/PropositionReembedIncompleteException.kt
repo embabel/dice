@@ -16,7 +16,8 @@
 package com.embabel.dice.proposition
 
 /**
- * A [PropositionRepository.reembedAll] that re-embedded some propositions but not all of them.
+ * A [PropositionRepository.reembedAll] that re-embedded some propositions but not all of them, or
+ * a [PropositionRepository.embedMissing] that embedded some of the waiting ones but not all.
  *
  * Thrown only after the run has finished: every proposition that COULD be embedded was written,
  * and a backend that owns a vector index has put that index back. So catching this is safe — the
@@ -26,6 +27,8 @@ package com.embabel.dice.proposition
  *
  * Re-running [PropositionRepository.reembedAll] is the retry: it rewrites every vector again, so
  * the ones that succeeded are rewritten harmlessly and the ones that failed get another attempt.
+ * Re-running [PropositionRepository.embedMissing] is its retry, and attempts only the ones still
+ * waiting.
  *
  * [cause] is the first failure; later ones (up to [MAX_SUPPRESSED]) are attached as suppressed
  * exceptions, so a run against an embedding service that is down does not carry ten thousand
@@ -47,7 +50,7 @@ class PropositionReembedIncompleteException @JvmOverloads constructor(
     """
     Re-embed incomplete: ${failedPropositionIds.size} proposition(s) failed, ${notAttemptedPropositionIds.size} were not
     attempted after repeated failures, and ${report.propositions} were re-embedded (indexRecreated=${report.indexRecreated}).
-    Re-run reembedAll to retry. Failed ids: ${abbreviate(failedPropositionIds)}
+    Re-run to retry. Failed ids: ${abbreviate(failedPropositionIds)}
     """.trimIndent().replace("\n", " "),
     cause,
 ) {

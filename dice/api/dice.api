@@ -3909,6 +3909,7 @@ public class com/embabel/dice/proposition/EventEmittingPropositionRepository : c
 	public fun count ()I
 	public fun count (Lcom/embabel/dice/proposition/PropositionQuery;)I
 	public fun delete (Ljava/lang/String;)Z
+	public fun embedMissing ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun findAbstractionsOf (Ljava/lang/String;)Ljava/util/List;
 	public fun findAll ()Ljava/util/List;
 	public fun findAll (Z)Ljava/util/List;
@@ -4526,6 +4527,7 @@ public abstract interface class com/embabel/dice/proposition/PropositionReposito
 	public fun clearByContext (Ljava/lang/String;)I
 	public fun clearByContextPrefix (Ljava/lang/String;)I
 	public fun clearProvenance (Ljava/lang/String;)Lcom/embabel/dice/proposition/Proposition;
+	public fun embedMissing ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun findAll (Z)Ljava/util/List;
 	public fun getStoreType ()Lcom/embabel/dice/proposition/PropositionStoreType;
 	public fun provenanceOf (Ljava/lang/String;)Ljava/util/List;
@@ -5284,11 +5286,13 @@ public final class com/embabel/dice/proposition/store/InMemoryDecayManager : com
 public final class com/embabel/dice/proposition/store/InMemoryPropositionRepository : com/embabel/dice/proposition/PropositionRepository, com/embabel/dice/proposition/ProvenanceScanningSourceRevisionQueries, com/embabel/dice/proposition/ProvenanceSubtractionCapable {
 	public fun <init> ()V
 	public fun <init> (Lcom/embabel/common/ai/model/EmbeddingService;)V
-	public synthetic fun <init> (Lcom/embabel/common/ai/model/EmbeddingService;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/embabel/common/ai/model/EmbeddingService;Z)V
+	public synthetic fun <init> (Lcom/embabel/common/ai/model/EmbeddingService;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun addProvenance (Ljava/lang/String;Ljava/util/List;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun clear ()V
 	public fun count ()I
 	public fun delete (Ljava/lang/String;)Z
+	public fun embedMissing ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun findAll ()Ljava/util/List;
 	public fun findByContextId-GRzcY08 (Ljava/lang/String;)Ljava/util/List;
 	public fun findByEntity (Lcom/embabel/agent/rag/service/RetrievableIdentifier;)Ljava/util/List;
@@ -5311,9 +5315,11 @@ public final class com/embabel/dice/proposition/store/InMemoryPropositionReposit
 public final class com/embabel/dice/proposition/store/JsonFilePropositionRepository : com/embabel/dice/proposition/PropositionRepository, com/embabel/dice/proposition/ProvenanceScanningSourceRevisionQueries {
 	public fun <init> (Ljava/nio/file/Path;)V
 	public fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;)V
-	public synthetic fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;Z)V
+	public synthetic fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun count ()I
 	public fun delete (Ljava/lang/String;)Z
+	public fun embedMissing ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun findAll ()Ljava/util/List;
 	public fun findByEntity (Lcom/embabel/agent/rag/service/RetrievableIdentifier;)Ljava/util/List;
 	public fun findByGrounding (Ljava/lang/String;)Ljava/util/List;

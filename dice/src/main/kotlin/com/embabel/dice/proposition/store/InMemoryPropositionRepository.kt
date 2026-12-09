@@ -50,9 +50,13 @@ import java.util.concurrent.ConcurrentHashMap
  * that only need store-and-retrieve construct the repository without supplying an embedder.
  *
  * @param embeddingService optional embedder; when null, vector paths return empty results.
+ * @param keepUnembedded when true, a save whose embed fails stores the proposition without a vector
+ * instead of throwing; [embedMissing] embeds it later. False by default: the save then throws and
+ * changes nothing.
  */
-class InMemoryPropositionRepository(
+class InMemoryPropositionRepository @JvmOverloads constructor(
     private val embeddingService: EmbeddingService? = null,
+    private val keepUnembedded: Boolean = false,
 ) : PropositionRepository, ProvenanceScanningSourceRevisionQueries, ProvenanceSubtractionCapable {
 
     private val logger = LoggerFactory.getLogger(InMemoryPropositionRepository::class.java)
@@ -68,6 +72,18 @@ class InMemoryPropositionRepository(
     override fun reembedAll(): PropositionReembedReport {
         val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }, ::save)
         attempt.resumeFromId?.let { reembedResumeFromId = it }
+        return attempt.finish()
+    }
+
+    /** First id the last [embedMissing] did not attempt; the next call starts there. */
+    @Volatile
+    private var embedMissingResumeFromId: String? = null
+
+    /** Embeds the propositions with no vector; see [PropositionRepository.embedMissing]. */
+    override fun embedMissing(): PropositionReembedReport {
+        val embedder = embeddingService ?: return PropositionReembedReport(propositions = 0, indexRecreated = false)
+        val attempt = embedWaiting(propositions.values, embeddings, embeddings, embedMissingResumeFromId, embedder, propositions::get)
+        attempt.resumeFromId?.let { embedMissingResumeFromId = it }
         return attempt.finish()
     }
 
@@ -90,12 +106,15 @@ class InMemoryPropositionRepository(
      * Embeds BEFORE storing, as [JsonFilePropositionRepository] does: a failing embedder throws
      * with nothing changed, rather than leaving the proposition stored beside a missing or stale
      * vector that vector search would then silently disagree with.
+     *
+     * With `keepUnembedded`, a failing embedder does not stop the save: the proposition is stored
+     * without a vector (a vector of its previous text is dropped) and [embedMissing] embeds it later.
      */
     override fun save(proposition: Proposition): Proposition {
-        val embedding = embeddingService?.embed(proposition.text)
+        val embedding = embeddingService?.vectorForSave(proposition, keepUnembedded, logger)
         synchronized(embeddings) {
-            propositions[proposition.id] = proposition
-            embedding?.let { embeddings[proposition.id] = it }
+            val previous = propositions.put(proposition.id, proposition)
+            if (embeddingService != null) embeddings.recordSaved(proposition, previous?.text, embedding)
         }
         return proposition
     }

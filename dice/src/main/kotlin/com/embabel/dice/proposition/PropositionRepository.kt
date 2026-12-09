@@ -118,6 +118,34 @@ interface PropositionRepository :
     fun reembedAll(): PropositionReembedReport = reembed(findAll(), ::save).finish()
 
     /**
+     * Embed the propositions this store holds without a vector, and only those, leaving every
+     * vector already stored alone.
+     *
+     * A proposition can be stored without a vector when a store built to keep it saved it while
+     * the embedding service failed (the in-memory, JSON and Drivine stores take a
+     * `keepUnembedded` flag), when a [reembedAll] could not embed it, or when the JSON store could
+     * not embed it on load. Such a proposition is found by every read except vector search. Call
+     * this once the embedding service works again: unlike [reembedAll] it costs one call per
+     * waiting proposition, not one per stored proposition. A second call with nothing waiting
+     * embeds nothing.
+     *
+     * Failures are handled as [reembedAll] handles them: each is recorded and the run goes on
+     * until [ConsecutiveFailureBreaker] trips, so a dead service costs a few calls, and
+     * [PropositionReembedIncompleteException] is thrown after the run, naming the propositions
+     * still waiting. They keep waiting for the next call. A proposition whose text changed while
+     * this ran is left for the save that changed it.
+     *
+     * The default embeds nothing: a store that embeds as it saves and never keeps a proposition
+     * without its vector has nothing waiting. A store that can keep one overrides this.
+     *
+     * @return how many propositions were embedded; [PropositionReembedReport.indexRecreated] is
+     * always false, since no stored vector changes shape
+     * @throws PropositionReembedIncompleteException when some waiting propositions could not be
+     * embedded; the others were
+     */
+    fun embedMissing(): PropositionReembedReport = PropositionReembedReport(propositions = 0, indexRecreated = false)
+
+    /**
      * Delete every proposition.
      * @return number deleted
      */
