@@ -28,7 +28,8 @@ classDiagram
     class PropositionRepository {
         +storeType PropositionStoreType
         +query(query, withProvenance) List
-        +reembedAll() Int
+        +reembedAll() PropositionReembedReport
+        +embedMissing() PropositionReembedReport
         +clearAll() Int
     }
     class VectorSearchCapable {
@@ -300,6 +301,7 @@ repeated here.)
 | `embabel.dice.store.decay.k` | `Double` | `2.0` | Decay-rate multiplier `k` for the staleness policy (see [proposition-lifecycle](proposition-lifecycle.md)). |
 | `embabel.dice.store.decay.prune-stale` | `Boolean` | `false` | Opt-in hard-delete of `STALE` propositions during the lifecycle sweep. Left `false`, `STALE` propositions are kept (reversible). |
 | `embabel.dice.store.vector-index.enabled` | `Boolean` | `true` | Whether the graph backend declares its vector index (graph backend only). Label, property name, and similarity metric are fixed by the `@VectorIndex` annotation on `PropositionNode.embedding`, not configurable here. |
+| `embabel.dice.store.keep-unembedded` | `Boolean` | `false` | When `true`, a save whose embed fails stores the proposition without a vector instead of throwing (graph and in-memory backends). It is found by every read except vector search until `PropositionRepository.embedMissing()` embeds it. |
 
 ### How to configure the store: a worked example
 

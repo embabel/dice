@@ -131,9 +131,13 @@ internal object SourceProvenanceQueryStatements {
  * - [findClusters] runs as a single correlated Cypher statement (one round trip) rather than the
  *   interface default's vector query per candidate.
  * - Detached re-saves with changed mentions may leave orphan Mention nodes (load-then-save avoids it).
+ *
+ * A proposition stored without an `embedding` (see `keepUnembedded`, and [reembedAll]'s failures) is
+ * absent from the vector index, which covers only nodes that carry the property, so vector search
+ * and [findClusters] never return it. Every other read finds it.
  */
 @Transactional
-class DrivinePropositionRepository(
+class DrivinePropositionRepository @JvmOverloads constructor(
     private val graphObjectManager: StatelessGraphObjectManager,
     private val persistenceManager: PersistenceManager,
     private val embeddingService: EmbeddingService,
@@ -143,6 +147,13 @@ class DrivinePropositionRepository(
      * [findClusters] Cypher. Defaults to the canonical [VECTOR_INDEX]; overridable only for tests.
      */
     private val vectorIndexName: String = VECTOR_INDEX,
+    /**
+     * When true, a save whose embed fails stores the proposition without a vector instead of
+     * throwing, and [embedMissing] embeds it later. A vector of the text it replaced is dropped; a
+     * vector of the same text is kept, since it still answers for it. False by default: the save
+     * then throws and writes nothing.
+     */
+    private val keepUnembedded: Boolean = false,
 ) : PropositionRepository, GraphQueryCapable, SourceRevisionQueryCapable, ProvenanceSubtractionCapable {
 
     private val logger = LoggerFactory.getLogger(DrivinePropositionRepository::class.java)
@@ -564,8 +575,47 @@ class DrivinePropositionRepository(
         )
     }
 
-    private fun embeddingFor(proposition: Proposition): List<Float>? =
-        proposition.text.takeIf { it.isNotBlank() }?.let { embeddingService.embed(it).toList() }
+    private fun embeddingFor(proposition: Proposition): List<Float>? {
+        val text = proposition.text.takeIf { it.isNotBlank() } ?: return null
+        if (!keepUnembedded) return embeddingService.embed(text).toList()
+        return try {
+            embeddingService.embed(text).toList()
+        } catch (e: Exception) {
+            if (e is InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
+            }
+            logger.warn(
+                "Could not embed proposition {}; it is stored without a vector until embedMissing embeds it: {}",
+                proposition.id,
+                e.toString(),
+            )
+            val kept = storedEmbeddingOfSameText(proposition)
+            if (kept == null) removeEmbedding(proposition.id)
+            kept
+        }
+    }
+
+    /**
+     * The vector already stored for [proposition], when the node holds the same text: it still
+     * answers for that text, so a save that could not embed keeps it rather than writing none.
+     */
+    private fun storedEmbeddingOfSameText(proposition: Proposition): List<Float>? =
+        graphObjectManager.load<PropositionView>(proposition.id)?.proposition
+            ?.takeIf { it.text == proposition.text }
+            ?.embedding
+
+    /**
+     * Removes the vector of the text a save is replacing. The node write leaves a property it is
+     * given no value for as it was, so without this the old text's vector would stay and answer
+     * searches for words the proposition no longer says, and [embedMissing] would never see it as
+     * waiting. The stamp is left alone: the save that follows sets it, and a checked save compares it.
+     */
+    private fun removeEmbedding(id: String) {
+        persistenceManager.execute(
+            cypherQuery("MATCH (p:Proposition {id: ${'$'}id}) REMOVE p.embedding").bind(mapOf("id" to id)),
+        )
+    }
 
     /** Append evidence, one MERGE per entry keyed by its storage identity. */
     private fun appendProvenance(propositionId: String, entries: List<ProvenanceEntry>) {
@@ -1613,11 +1663,7 @@ class DrivinePropositionRepository(
     private fun rewriteEveryEmbedding(): RewriteOutcome {
         val views = graphObjectManager.loadAll<PropositionView> {
             where { proposition.contextId.isNotNull() } // skip malformed/foreign :Proposition nodes (see findAll)
-        }.filter { it.proposition.text.isNotBlank() }.let { loaded ->
-            val resumeFrom = reembedResumeFromId ?: return@let loaded
-            val index = loaded.indexOfFirst { it.proposition.id == resumeFrom }
-            if (index <= 0) loaded else loaded.drop(index) + loaded.take(index)
-        }
+        }.filter { it.proposition.text.isNotBlank() }.startingAt(reembedResumeFromId) { it.proposition.id }
         val dimensions = embeddingService.dimensions
         // Once the service has failed too many times in a row, most of the rest are not attempted: each
         // would wait out its own timeout, and vector search is down until the index is back. A skipped
@@ -1666,6 +1712,79 @@ class DrivinePropositionRepository(
         }
         return cypherQuery(CLEAR_MISMATCHED_EMBEDDING)
             .bind(mapOf("id" to id, "dimensions" to dimensions))
+    }
+
+    /** First id the last [embedMissing] did not attempt. The next call starts there. Not kept across a restart. */
+    @Volatile
+    private var embedMissingResumeFromId: String? = null
+
+    /**
+     * Embeds the propositions stored with no `embedding`, and only those, writing each vector in
+     * batches of [REEMBED_WRITE_BATCH] as [reembedAll] does. See [PropositionRepository.embedMissing].
+     *
+     * Each vector is written only while the node still has no `embedding` and holds the text that
+     * was embedded, so a proposition saved again meanwhile keeps what that save wrote. Blank text
+     * has nothing to embed and is not waiting. No index DDL: the vectors are the model's current
+     * width, which the index already describes.
+     *
+     * NOT_SUPPORTED for the reason [reembedAll] gives: no transaction is held open across the calls
+     * to the embedding service, and each batch commits on its own.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    override fun embedMissing(): PropositionReembedReport {
+        val waiting = waitingForEmbedding().startingAt(embedMissingResumeFromId) { it.id }
+        val failures = linkedMapOf<String, Throwable>()
+        val results = ConsecutiveFailureBreaker().attemptEach(
+            waiting,
+            chunkSize = REEMBED_WRITE_BATCH,
+            onChunk = { batch ->
+                val writes = batch.mapNotNull { (proposition, result) ->
+                    result?.exceptionOrNull()?.let { failures[proposition.id] = it }
+                    result?.getOrNull()?.let { vector ->
+                        cypherQuery(SET_MISSING_EMBEDDING).bind(
+                            mapOf("id" to proposition.id, "text" to proposition.text, "embedding" to vector.toList()),
+                        )
+                    }
+                }
+                if (writes.isNotEmpty()) persistenceManager.executeBatch(writes)
+            },
+        ) { proposition -> embeddingService.embed(proposition.text) }
+        val notAttempted = results.filter { (_, result) -> result == null }.map { (proposition, _) -> proposition.id }
+        notAttempted.firstOrNull()?.let { embedMissingResumeFromId = it }
+        val report = PropositionReembedReport(
+            propositions = waiting.size - failures.size - notAttempted.size,
+            indexRecreated = false,
+        )
+        if (failures.isNotEmpty() || notAttempted.isNotEmpty()) {
+            throw PropositionReembedIncompleteException.of(report, failures, notAttempted)
+        }
+        if (report.propositions > 0) {
+            logger.info("embedMissing done: propositions={} model={}", report.propositions, embeddingService.name)
+        }
+        return report
+    }
+
+    /** The id and text of each proposition with no `embedding` and text to embed. */
+    private fun waitingForEmbedding(): List<WaitingProposition> {
+        @Suppress("UNCHECKED_CAST")
+        val rows = persistenceManager.query(cypherQuery(WAITING_FOR_EMBEDDING)) as List<Map<String, Any?>>
+        return rows.mapNotNull { row ->
+            val id = row["id"] as? String ?: return@mapNotNull null
+            val text = row["text"] as? String ?: return@mapNotNull null
+            WaitingProposition(id, text).takeIf { text.isNotBlank() }
+        }
+    }
+
+    /** A proposition [embedMissing] embeds, as it was read: the vector is written only if the text is the same. */
+    private data class WaitingProposition(val id: String, val text: String)
+
+    /**
+     * The same items, starting at [id] and wrapping around, so [reembedAll] and [embedMissing] each
+     * start where their last run stopped. An unknown or leading [id] leaves the list as it is.
+     */
+    private fun <T> List<T>.startingAt(id: String?, idOf: (T) -> String): List<T> {
+        val index = if (id == null) -1 else indexOfFirst { idOf(it) == id }
+        return if (index <= 0) this else drop(index) + take(index)
     }
 
     @Transactional
@@ -1892,6 +2011,25 @@ class DrivinePropositionRepository(
             WHERE p.embedding IS NOT NULL AND size(p.embedding) <> ${'$'}dimensions
             REMOVE p.embedding
             SET ${Stamps.setClause("p")}
+            """.trimIndent()
+
+        /**
+         * The propositions [embedMissing] embeds. `contextId` skips malformed or foreign
+         * `:Proposition` nodes, as [findAll] does.
+         */
+        private val WAITING_FOR_EMBEDDING =
+            """
+            MATCH (p:Proposition)
+            WHERE p.embedding IS NULL AND p.contextId IS NOT NULL AND p.text IS NOT NULL
+            RETURN {id: p.id, text: p.text} AS row
+            """.trimIndent()
+
+        /** Writes a vector [embedMissing] computed, unless the node got one or changed text meanwhile. */
+        private val SET_MISSING_EMBEDDING =
+            """
+            MATCH (p:Proposition {id: ${'$'}id})
+            WHERE p.embedding IS NULL AND p.text = ${'$'}text
+            SET p.embedding = ${'$'}embedding, ${Stamps.setClause("p")}
             """.trimIndent()
 
         /**

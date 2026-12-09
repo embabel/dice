@@ -120,6 +120,23 @@ for (proposition in propositions) {
 }
 ----
 
+==== Keeping propositions while the embedding model is down
+
+By default a save whose embed fails throws and stores nothing. With
+`embabel.dice.store.keep-unembedded=true` (or the `keepUnembedded` constructor argument of the
+in-memory, JSON-file and Drivine repositories) the proposition is stored without a vector instead.
+Every read finds it except vector search and `findClusters`. Once the model is back, call
+`PropositionRepository.embedMissing()`: it embeds only the propositions with no vector and returns a
+`PropositionReembedReport`. Like `reembedAll()`, it throws `PropositionReembedIncompleteException`
+naming the propositions still waiting when some could not be embedded; the exception's `report` says
+how many were embedded, and calling `embedMissing()` again retries the rest. Only a failure of the
+embedding service is absorbed: any other failure of a save, such as a database error, still throws.
+
+[source,java]
+----
+PropositionReembedReport report = propositionRepository.embedMissing();
+----
+
 ==== Example
 
 [source,java]

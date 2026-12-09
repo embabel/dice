@@ -250,6 +250,21 @@ and the consumer PRs that deliver it).
 
 ### Added
 
+- A proposition whose embedding fails can be kept instead of lost, and embedded later.
+  `InMemoryPropositionRepository`, `JsonFilePropositionRepository` and `DrivinePropositionRepository`
+  take a `keepUnembedded` constructor flag, and `embabel.dice.store.keep-unembedded=true` sets it on
+  the auto-configured graph and in-memory stores. With it, a save whose embed throws stores the
+  proposition without a vector. Every read finds it except vector search and `findClusters`, which
+  see only propositions that have a vector. A vector of the text the save replaced is dropped, and a
+  vector of the same text is kept. `PropositionRepository.embedMissing()` embeds only the
+  propositions with no vector and returns a `PropositionReembedReport`, so a caller can run it once
+  the embedding model is back. It handles failures as `reembedAll` does: a dead service costs a few
+  calls, and `PropositionReembedIncompleteException` names what still waits. A second call with
+  nothing waiting makes no call to the embedding service. The interface default embeds nothing,
+  since a store that never keeps a proposition without its vector has none waiting. The flag is off
+  by default, and a save then throws as before. (#260) **Compatibility: additive.** A Kotlin caller
+  compiled against `DiceStoreProperties`' constructor or `copy` must be recompiled.
+
 - `NameNormalizer` chooses how entity names are compared, and `PersonNameNormalizer` is the
   built-in implementation with its rules open to change: the labels that mark a person, the titles
   and suffixes removed, and whether middle initials and "Last, First" order are handled. Java

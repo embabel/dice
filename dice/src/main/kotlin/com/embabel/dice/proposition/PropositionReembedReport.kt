@@ -16,13 +16,13 @@
 package com.embabel.dice.proposition
 
 /**
- * What a [PropositionRepository.reembedAll] did.
+ * What a [PropositionRepository.reembedAll] or a [PropositionRepository.embedMissing] did.
  *
  * A count alone could not say whether the vector index had to be rebuilt, which is the one part a
  * caller wants in its log: re-embedding ten thousand propositions at the same width is routine,
  * and doing it because the model's shape changed underneath the index is an event.
  *
- * @param propositions how many propositions were re-embedded
+ * @param propositions how many propositions were re-embedded, or embedded for the first time
  * @param indexRecreated whether this backend's vector index was dropped and remade to match the
  * model's current shape. False for a same-shape re-embed, and for any backend that owns no index.
  */
