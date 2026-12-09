@@ -27,14 +27,15 @@ import org.drivine.annotation.VectorIndex as VectorIndexAnnotation
 
 /**
  * Guards the one invariant that keeps Proposition vector search working: the index the schema (DDL)
- * creates, the index `findClusters` queries, and the index the annotation-bound `loadNearest` path
- * infers must all be the same. They diverged once — a blank `vector-index.name` derived
- * `Proposition_embedding_vector` on the query side but flowed through as `""` to the DDL side, so the
- * query targeted an index the DDL never created and every search silently returned empty.
+ * creates and the index the annotation-bound `loadNearest` path infers must be the same. They
+ * diverged once — a blank `vector-index.name` derived `Proposition_embedding_vector` on the query
+ * side but flowed through as `""` to the DDL side, so the query targeted an index the DDL never
+ * created and every search silently returned empty.
  *
  * The fix made the `@VectorIndex` annotation on `PropositionNode.embedding` the single source of
  * truth and pinned the other paths to it. These tests check the canonical constants still match that
  * annotation, so a change to one without the other can't quietly reintroduce the split.
+ * `findClusters` measures candidate pairs through `loadNearestAmong` and no longer names the index.
  */
 class VectorIndexConvergenceTest {
 
@@ -56,12 +57,11 @@ class VectorIndexConvergenceTest {
     }
 
     @Test
-    fun `the schema, findClusters, and loadNearest names all agree`() {
+    fun `the schema and loadNearest names agree`() {
         val schemaName = config.propositionVectorIndexSpec(dimensions = 1536).effectiveName
-        val findClustersName = DrivinePropositionRepository.VECTOR_INDEX
         val loadNearestName = annotationName
 
-        assertThat(setOf(schemaName, findClustersName, loadNearestName))
+        assertThat(setOf(schemaName, loadNearestName))
             .containsExactly(DrivinePropositionRepository.VECTOR_INDEX)
     }
 

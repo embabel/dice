@@ -16,7 +16,7 @@ Kotlin 2.2.21 (from the build parent). Java 21.
 
 ## How it relates to the core SPI
 
-`DrivinePropositionRepository` implements every capability in `PropositionRepository` — not just basic CRUD. Filtering, ordering, limiting, vector similarity, and entity-mention predicates all push into Neo4j via the Drivine `StatelessGraphObjectManager` DSL. Hand-written Cypher is used only for a few things the DSL can't express: the `findClusters` correlated query, cascade-aware bulk clears (`queries/clear_propositions.cypher`), the dedup existence check, and the batch re-embed.
+`DrivinePropositionRepository` implements every capability in `PropositionRepository` — not just basic CRUD. Filtering, ordering, limiting, vector similarity, and entity-mention predicates all push into Neo4j via the Drivine `StatelessGraphObjectManager` DSL. `findClusters` measures candidate pairs through `loadNearestAmong`. Hand-written Cypher is used only for a few things the DSL can't express: cascade-aware bulk clears (`queries/clear_propositions.cypher`), the dedup existence check, and the batch re-embed.
 
 **Exact-text dedup.** Parallel chunk extraction can mint identical propositions. `DrivinePropositionRepository.save()` runs a stripe-locked find-then-insert to collapse exact `(contextId, text)` duplicates into a single node. There is also a Neo4j uniqueness constraint on `(contextId, text)` as a cross-instance backstop.
 
