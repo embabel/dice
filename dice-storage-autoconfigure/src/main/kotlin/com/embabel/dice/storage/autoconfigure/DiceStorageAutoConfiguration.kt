@@ -119,6 +119,7 @@ class DiceStorageAutoConfiguration {
         ai: Ai,
         transactionManager: PlatformTransactionManager,
         embeddingServices: ObjectProvider<EmbeddingService>,
+        properties: DiceStoreProperties,
     ): PropositionRepository {
         logger.info(
             "Wiring graph proposition store (Drivine/Neo4j), vector index '{}'",
@@ -126,6 +127,7 @@ class DiceStorageAutoConfiguration {
         )
         return DrivinePropositionRepository(
             graphObjectManager, persistenceManager, storeEmbeddingService("graph", ai, embeddingServices), transactionManager,
+            keepUnembedded = properties.keepUnembedded,
         )
     }
 
@@ -429,9 +431,13 @@ class DiceStorageAutoConfiguration {
     fun inMemoryPropositionRepository(
         ai: Ai,
         embeddingServices: ObjectProvider<EmbeddingService>,
+        properties: DiceStoreProperties,
     ): PropositionRepository {
         logger.info("Wiring in-memory proposition store")
-        return InMemoryPropositionRepository(storeEmbeddingService("in-memory", ai, embeddingServices))
+        return InMemoryPropositionRepository(
+            storeEmbeddingService("in-memory", ai, embeddingServices),
+            keepUnembedded = properties.keepUnembedded,
+        )
     }
 
     @Bean

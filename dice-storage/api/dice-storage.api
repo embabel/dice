@@ -157,8 +157,10 @@ public class com/embabel/dice/storage/DrivinePropositionRepository : com/embabel
 	public static final field VECTOR_INDEX Ljava/lang/String;
 	public static final field VECTOR_INDEX_LABEL Ljava/lang/String;
 	public static final field VECTOR_INDEX_PROPERTY Ljava/lang/String;
+	public fun <init> (Lorg/drivine/manager/StatelessGraphObjectManager;Lorg/drivine/manager/PersistenceManager;Lcom/embabel/common/ai/model/EmbeddingService;Lorg/springframework/transaction/PlatformTransactionManager;)V
 	public fun <init> (Lorg/drivine/manager/StatelessGraphObjectManager;Lorg/drivine/manager/PersistenceManager;Lcom/embabel/common/ai/model/EmbeddingService;Lorg/springframework/transaction/PlatformTransactionManager;Ljava/lang/String;)V
-	public synthetic fun <init> (Lorg/drivine/manager/StatelessGraphObjectManager;Lorg/drivine/manager/PersistenceManager;Lcom/embabel/common/ai/model/EmbeddingService;Lorg/springframework/transaction/PlatformTransactionManager;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lorg/drivine/manager/StatelessGraphObjectManager;Lorg/drivine/manager/PersistenceManager;Lcom/embabel/common/ai/model/EmbeddingService;Lorg/springframework/transaction/PlatformTransactionManager;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Lorg/drivine/manager/StatelessGraphObjectManager;Lorg/drivine/manager/PersistenceManager;Lcom/embabel/common/ai/model/EmbeddingService;Lorg/springframework/transaction/PlatformTransactionManager;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun auditCanonicalLookup ()Lcom/embabel/dice/audit/AuditCanonicalLookup;
 	public fun clearAll ()I
 	public fun clearByContext (Ljava/lang/String;)I
@@ -166,6 +168,7 @@ public class com/embabel/dice/storage/DrivinePropositionRepository : com/embabel
 	public fun count ()I
 	public fun count (Lcom/embabel/dice/proposition/PropositionQuery;)I
 	public fun delete (Ljava/lang/String;)Z
+	public fun embedMissing ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun findAbstractionsOf (Ljava/lang/String;)Ljava/util/List;
 	public fun findAll ()Ljava/util/List;
 	public fun findAll (Z)Ljava/util/List;
