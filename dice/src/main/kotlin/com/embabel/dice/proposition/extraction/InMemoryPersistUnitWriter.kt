@@ -99,7 +99,7 @@ internal class InMemoryPersistUnitWriter(
         val linkStore = runLinkStore
         val linkFailure = if (run != null && linkStore != null && before.runLinks != null) {
             attempt(PersistStep.RUN_LINKS) {
-                linkStore.unlink(run, unit.propositions.map { it.id } - before.runLinks)
+                linkStore.dropLinks(run, unit.propositions.map { it.id } - before.runLinks)
             }
         } else {
             null

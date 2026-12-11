@@ -1963,6 +1963,7 @@ public final class com/embabel/dice/proposition/extraction/InMemoryPropositionRu
 	public fun link (Lcom/embabel/dice/proposition/extraction/ExtractionRunKey;Ljava/util/Collection;)I
 	public fun propositionsOf (Lcom/embabel/dice/proposition/extraction/ExtractionRunKey;I)Ljava/util/List;
 	public fun runsOf (Ljava/lang/String;Ljava/lang/String;I)Ljava/util/List;
+	public fun unlink (Lcom/embabel/dice/proposition/extraction/ExtractionRunKey;Ljava/util/Collection;)I
 }
 
 public final class com/embabel/dice/proposition/extraction/LineageFailurePolicy : java/lang/Enum {
@@ -2087,6 +2088,7 @@ public abstract interface class com/embabel/dice/proposition/extraction/Proposit
 	public abstract fun propositionsOf (Lcom/embabel/dice/proposition/extraction/ExtractionRunKey;I)Ljava/util/List;
 	public abstract fun runsOf (Ljava/lang/String;Ljava/lang/String;I)Ljava/util/List;
 	public fun runsOf-TAwONI4 (Ljava/lang/String;Ljava/lang/String;I)Ljava/util/List;
+	public fun unlink (Lcom/embabel/dice/proposition/extraction/ExtractionRunKey;Ljava/util/Collection;)I
 }
 
 public abstract interface class com/embabel/dice/proposition/extraction/ProtectedContentRef {

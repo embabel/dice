@@ -55,7 +55,8 @@ import org.jetbrains.annotations.ApiStatus
  * `key.contextId` and rejects the write outright if either does not resolve there — a proposition
  * that lives in another tenant is not "missing", it is out of scope, and joining it to this
  * tenant's run would put a neighbour's claim into this tenant's audit. Nothing partial is written:
- * one out-of-scope id rejects the whole batch.
+ * one out-of-scope id rejects the whole batch. [unlink] is guarded the same way and removes nothing
+ * when either check fails.
  *
  * Both reads fail closed the same way. A read in the wrong tenant returns nothing rather than
  * crossing.
@@ -110,6 +111,35 @@ interface PropositionRunLinkStore {
     fun link(key: ExtractionRunKey, propositionId: String): Int =
         link(key, listOf(propositionId))
 
+    /**
+     * Removes the links between [key]'s run and each of [propositionIds], in that run's tenant.
+     *
+     * This is how a host takes back one run's support for a claim, for example when the source that
+     * run read is withdrawn, while the claim stays for whatever else supports it. Only the links go:
+     * the propositions, the run, and the run's links to other propositions all stay.
+     *
+     * It is scoped exactly as [link] is. The run must be one this tenant holds, and every id must
+     * name a proposition this tenant holds, or nothing is removed. A proposition that has been
+     * deleted is out of scope too; its links went with it.
+     *
+     * Idempotent: removing a link that is not there removes nothing, so a second call with the same
+     * arguments returns 0. An empty batch is a no-op and touches nothing. A run that is still running
+     * can link the proposition again.
+     *
+     * A store that does not override this method throws [UnsupportedOperationException]. Every store
+     * DICE ships overrides it.
+     *
+     * @param key The run, tenant-qualified.
+     * @param propositionIds Canonical ids of the propositions to unlink. Duplicates count once.
+     * @return How many links this call removed. An id that was not linked to the run adds nothing.
+     * @throws ExtractionRunNotFoundException if this tenant has no run under that id.
+     * @throws PropositionRunLinkScopeException if any id names a proposition this tenant does not
+     *   hold, whether it does not exist at all or belongs to a neighbour. Nothing is removed.
+     * @throws UnsupportedOperationException if this store does not support removing links.
+     */
+    fun unlink(key: ExtractionRunKey, propositionIds: Collection<String>): Int =
+        throw UnsupportedOperationException("${javaClass.name} does not support removing run links")
+
     // ---- reads ----
 
     /**
@@ -152,7 +182,7 @@ interface PropositionRunLinkStore {
 private const val MESSAGE_ID_LIMIT: Int = 5
 
 /**
- * A link named a proposition the run's tenant does not hold.
+ * A link or unlink named a proposition the run's tenant does not hold.
  *
  * Either the proposition does not exist, or it exists in another tenant. Those are the same answer
  * from inside a tenant, and they mean the same thing: this run cannot claim to have produced it.
@@ -172,7 +202,7 @@ class PropositionRunLinkScopeException(
     val propositionIds: List<String>,
 ) : RuntimeException(
     "run ${key.runRef.runId} in context ${key.contextId.value}: " +
-        "${propositionIds.size} proposition(s) are not in this context and cannot be linked — " +
+        "${propositionIds.size} proposition(s) are not in this context: " +
         propositionIds.take(MESSAGE_ID_LIMIT).joinToString(separator = ", ") +
         if (propositionIds.size > MESSAGE_ID_LIMIT) ", …" else "",
 )

@@ -104,7 +104,7 @@ class InMemoryStoreSnapshotTest {
         claims.save(proposition("Bob likes tea", "p2"))
         links.link(key, listOf("p1", "p2"))
 
-        links.unlink(key, listOf("p2"))
+        links.dropLinks(key, listOf("p2"))
 
         assertEquals(listOf("p1"), links.propositionsOf(key, 10))
         assertEquals(setOf("p1"), links.linkedTo(key))
@@ -119,7 +119,7 @@ class InMemoryStoreSnapshotTest {
         links.link(emptied, listOf("p1"))
         links.link(other, listOf("p1", "p2"))
 
-        links.unlink(emptied, listOf("p1"))
+        links.dropLinks(emptied, listOf("p1"))
 
         assertTrue(links.linkedTo(emptied).isEmpty())
         assertEquals(setOf("p1", "p2"), links.linkedTo(other))
