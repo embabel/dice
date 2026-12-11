@@ -23,6 +23,7 @@ import com.embabel.dice.proposition.PropositionQuery.OrderBy
 import com.embabel.dice.proposition.PropositionStore
 import org.jetbrains.annotations.ApiStatus
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -256,6 +257,22 @@ abstract class AbstractPropositionStoreContractTest {
         val result = store.keywordOverlap(PropositionQuery.forContextId(ctx).withMetadata("repo", "a"), listOf("deploy"), 10)
 
         assertEquals(setOf(repoA.id), result.map { it.id }.toSet())
+    }
+
+    @Test
+    @DisplayName("metadataEquals never reads an escape sequence in a key as another key")
+    open fun metadataEqualsNeverReadsAnEscapeSequenceInAKeyAsAnotherKey() {
+        val store = store()
+        store.save(propWithMetadata("key with a backtick", mapOf("a`b" to "x")))
+        store.save(propWithMetadata("key with a capital", mapOf("aAb" to "x")))
+        val base = PropositionQuery.forContextId(ctx)
+        // Each key spells a stored key's middle character as a six-character escape. A store matches
+        // nothing for it or refuses it; it never answers with the other key's proposition.
+        listOf("a\\u0060b", "a\\u0041b").forEach { escapedKey ->
+            val outcome = runCatching { store.query(base.withMetadata(escapedKey, "x")) }
+            outcome.onSuccess { assertEquals(emptyList<Proposition>(), it, "key $escapedKey") }
+            outcome.onFailure { assertTrue(it is IllegalArgumentException, "key $escapedKey threw $it") }
+        }
     }
 
     private fun propWithMetadata(text: String, metadata: Map<String, Any>, context: ContextId = ctx): Proposition =

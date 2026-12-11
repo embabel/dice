@@ -1166,7 +1166,12 @@ class DrivinePropositionRepository(
         }
         // One equality per entry, all ANDed. A stored value of another type never equals the String,
         // the same as the in-memory matcher.
-        query.metadataEquals?.forEach { (key, value) -> proposition.metadata.key(key) eq value }
+        query.metadataEquals?.forEach { (key, value) ->
+            // The graph query language reads an escape such as \u0060 inside a property name as the
+            // character it spells, so a key holding a backslash could match a different key. Refuse it.
+            require('\\' !in key) { "metadataEquals key '$key' holds a backslash, which this store cannot match exactly" }
+            proposition.metadata.key(key) eq value
+        }
         query.entityId?.let { id -> mentions.any { resolvedId eq id } }
         query.anyEntityIds?.let { ids -> mentions.any { resolvedId inList ids } }
         query.allEntityIds?.forEach { id -> mentions.any { resolvedId eq id } }

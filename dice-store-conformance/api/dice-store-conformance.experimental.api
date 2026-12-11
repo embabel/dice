@@ -241,6 +241,7 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionStoreContr
 	public fun keywordOverlapReturnsNothingForEmptyTokens ()V
 	public fun metadataEqualsComparesKeysAndStringValuesExactly ()V
 	public fun metadataEqualsKeepsOnlyPropositionsWhoseMetadataHoldsTheValue ()V
+	public fun metadataEqualsNeverReadsAnEscapeSequenceInAKeyAsAnotherKey ()V
 	public fun metadataEqualsWithTwoKeysRequiresBothToMatch ()V
 	public fun minTrustScoreExcludesLowTrustButKeepsHighTrustAndUnscored ()V
 	public fun revisedAfterFiltersOnLastTouchedSoARecentMetadataTouchKeepsAnOldContentProposition ()V
