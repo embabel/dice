@@ -82,6 +82,7 @@ var stale = PropositionQuery.againstContext(contextId)
 value in the proposition's metadata. A number or boolean stored under the key never matches, so store
 scope values as Strings. `withMetadata(key, value)` adds one entry and `withMetadataEquals(map)`
 replaces the whole filter.
+The graph-backed store refuses a key that contains a backslash with an `IllegalArgumentException`, because its query language reads escape sequences in names, so keep keys to plain names such as `repo` or `station`.
 
 [source,java]
 ----
