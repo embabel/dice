@@ -421,12 +421,14 @@ class DrivineRunLineageIntegrationTest {
     fun `an unlink rejected inside a caller's transaction leaves the link and does not condemn the caller`() {
         // The unlink half of the ambient-transaction test above: a scope rejection is thrown from
         // Kotlin after healthy statements, so the caller can catch it and still commit.
+        // The caller saves and links its proposition inside the block, so a rolled-back caller
+        // shows up in the counts after it.
         val theRun = run("unlink-in-tx")
         runStore.save(theRun)
-        val stored = repository.save(extracted("minted-unlink-in-tx", "unlink-in-tx"))
-        linkStore.link(theRun.key(), listOf(stored.id))
 
         TransactionTemplate(transactionManager).execute { status ->
+            val stored = repository.save(extracted("minted-unlink-in-tx", "unlink-in-tx"))
+            linkStore.link(theRun.key(), listOf(stored.id))
             val outcome = runCatching { linkStore.unlink(theRun.key(), listOf(stored.id, "prop-nobody-holds")) }
 
             assertTrue(
@@ -442,10 +444,18 @@ class DrivineRunLineageIntegrationTest {
         assertEquals(
             1L,
             count(
-                "MATCH (:Proposition {id: \$id})-[r:PRODUCED_BY_RUN]->() RETURN count(r) AS c",
-                mapOf("id" to stored.id),
+                "MATCH (p:Proposition {id: \$id}) RETURN count(p) AS c",
+                mapOf("id" to "minted-unlink-in-tx"),
             ),
-            "the rejected batch removed nothing",
+            "the caller's own write committed",
+        )
+        assertEquals(
+            1L,
+            count(
+                "MATCH (:Proposition {id: \$id})-[r:PRODUCED_BY_RUN]->() RETURN count(r) AS c",
+                mapOf("id" to "minted-unlink-in-tx"),
+            ),
+            "the caller's link committed and the rejected batch removed nothing",
         )
     }
 
