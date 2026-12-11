@@ -64,6 +64,16 @@
             <scope>test</scope>
         </dependency>
 
+        <!--
+            java.time support for Jackson, test only. The JSON file store registers every Jackson
+            module on the classpath, and its files hold Instant values.
+        -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- Test: runs a Java subclass through the JUnit launcher to check which case it skips -->
         <dependency>
             <groupId>org.junit.platform</groupId>
