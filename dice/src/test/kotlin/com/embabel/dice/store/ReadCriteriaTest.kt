@@ -145,7 +145,8 @@ class ReadCriteriaTest {
     fun `E5 a new query field turns this test red until the criteria account for it`() {
         // contextId is left out so criteria name no context. ReadQuery carries the order and the
         // limit. A field added to PropositionQuery joins ReadCriteria or this set, with a reason.
-        val carriedElsewhere = setOf("contextId", "orderBy", "limit")
+        // Scoped reads take no metadata filter yet, so metadataEquals stays out of the criteria.
+        val carriedElsewhere = setOf("contextId", "orderBy", "limit", "metadataEquals")
         val queryFields = fieldNames(PropositionQuery::class.java)
         val criteriaFields = fieldNames(ReadCriteria::class.java)
         assertTrue(queryFields.containsAll(carriedElsewhere))

@@ -4362,6 +4362,8 @@ public abstract interface class com/embabel/dice/proposition/PropositionExtracto
 public final class com/embabel/dice/proposition/PropositionQuery {
 	public static final field Companion Lcom/embabel/dice/proposition/PropositionQuery$Companion;
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun accessedSince (Ljava/time/Duration;)Lcom/embabel/dice/proposition/PropositionQuery;
 	public static final fun againstContext (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionQuery;
@@ -4382,6 +4384,7 @@ public final class com/embabel/dice/proposition/PropositionQuery {
 	public final fun component22 ()Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;
 	public final fun component23 ()Ljava/lang/Integer;
 	public final fun component24 ()Ljava/lang/Double;
+	public final fun component25 ()Ljava/util/Map;
 	public final fun component3 ()Ljava/util/List;
 	public final fun component4 ()Ljava/util/List;
 	public final fun component5 ()Ljava/util/Set;
@@ -4389,7 +4392,9 @@ public final class com/embabel/dice/proposition/PropositionQuery {
 	public final fun component7 ()Ljava/lang/Integer;
 	public final fun component8 ()Ljava/time/Instant;
 	public final fun component9 ()Ljava/time/Instant;
-	public final fun copy-sUir1DM (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;)Lcom/embabel/dice/proposition/PropositionQuery;
+	public final fun copy-3uO5gKQ (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;Ljava/util/Map;)Lcom/embabel/dice/proposition/PropositionQuery;
+	public static synthetic fun copy-3uO5gKQ$default (Lcom/embabel/dice/proposition/PropositionQuery;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;Ljava/util/Map;ILjava/lang/Object;)Lcom/embabel/dice/proposition/PropositionQuery;
+	public final synthetic fun copy-sUir1DM (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;)Lcom/embabel/dice/proposition/PropositionQuery;
 	public static synthetic fun copy-sUir1DM$default (Lcom/embabel/dice/proposition/PropositionQuery;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/lang/Double;Ljava/lang/Double;Ljava/time/Instant;DLjava/lang/Double;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/Boolean;Lcom/embabel/dice/proposition/PropositionQuery$OrderBy;Ljava/lang/Integer;Ljava/lang/Double;ILjava/lang/Object;)Lcom/embabel/dice/proposition/PropositionQuery;
 	public final fun createdSince (Ljava/time/Duration;)Lcom/embabel/dice/proposition/PropositionQuery;
 	public fun equals (Ljava/lang/Object;)Z
@@ -4408,6 +4413,7 @@ public final class com/embabel/dice/proposition/PropositionQuery {
 	public final fun getEntityId ()Ljava/lang/String;
 	public final fun getLimit ()Ljava/lang/Integer;
 	public final fun getMaxLevel ()Ljava/lang/Integer;
+	public final fun getMetadataEquals ()Ljava/util/Map;
 	public final fun getMinConfidence ()Ljava/lang/Double;
 	public final fun getMinEffectiveConfidence ()Ljava/lang/Double;
 	public final fun getMinImportance ()Ljava/lang/Double;
@@ -4449,6 +4455,8 @@ public final class com/embabel/dice/proposition/PropositionQuery {
 	public final fun withEntityId (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionQuery;
 	public final fun withLimit (I)Lcom/embabel/dice/proposition/PropositionQuery;
 	public final fun withMaxLevel (I)Lcom/embabel/dice/proposition/PropositionQuery;
+	public final fun withMetadata (Ljava/lang/String;Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionQuery;
+	public final fun withMetadataEquals (Ljava/util/Map;)Lcom/embabel/dice/proposition/PropositionQuery;
 	public final fun withMinConfidence (D)Lcom/embabel/dice/proposition/PropositionQuery;
 	public final fun withMinEffectiveConfidence (D)Lcom/embabel/dice/proposition/PropositionQuery;
 	public final fun withMinImportance (D)Lcom/embabel/dice/proposition/PropositionQuery;

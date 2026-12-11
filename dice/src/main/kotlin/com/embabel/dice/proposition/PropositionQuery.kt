@@ -96,7 +96,129 @@ data class PropositionQuery(
     // this (mirrors [minEffectiveConfidence]'s >= as a strict <). Decays with the same [decayK] /
     // [effectiveConfidenceAsOf]. Appended after [limit] so existing positional call sites are unaffected.
     val belowEffectiveConfidence: Double? = null,
+
+    // Metadata filter: every entry must be on the proposition as a String metadata value equal to
+    // the given value. Null or empty means no metadata filter. Appended last so existing positional
+    // call sites are unaffected.
+    val metadataEquals: Map<String, String>? = null,
 ) {
+
+    init {
+        // Java callers can pass a map holding nulls; refuse them so no store has to decide what a
+        // null comparison means.
+        (metadataEquals as Map<*, *>?)?.forEach { (key, value) ->
+            require(key != null && value != null) { "metadataEquals must not contain null keys or values" }
+        }
+    }
+
+    /** Keeps the constructor from before [metadataEquals] existed so code compiled against it still links. */
+    @Deprecated("Kept for binary compatibility only", level = DeprecationLevel.HIDDEN)
+    constructor(
+        contextId: ContextId? = null,
+        entityId: String? = null,
+        anyEntityIds: List<String>? = null,
+        allEntityIds: List<String>? = null,
+        statuses: Set<PropositionStatus>? = null,
+        minLevel: Int? = null,
+        maxLevel: Int? = null,
+        createdAfter: Instant? = null,
+        createdBefore: Instant? = null,
+        revisedAfter: Instant? = null,
+        revisedBefore: Instant? = null,
+        accessedAfter: Instant? = null,
+        accessedBefore: Instant? = null,
+        minConfidence: Double? = null,
+        minEffectiveConfidence: Double? = null,
+        effectiveConfidenceAsOf: Instant? = null,
+        decayK: Double = Proposition.DEFAULT_DECAY_K,
+        minImportance: Double? = null,
+        minReinforceCount: Int? = null,
+        minTrustScore: Double? = null,
+        pinned: Boolean? = null,
+        orderBy: OrderBy = OrderBy.NONE,
+        limit: Int? = null,
+        belowEffectiveConfidence: Double? = null,
+    ) : this(
+        contextId,
+        entityId,
+        anyEntityIds,
+        allEntityIds,
+        statuses,
+        minLevel,
+        maxLevel,
+        createdAfter,
+        createdBefore,
+        revisedAfter,
+        revisedBefore,
+        accessedAfter,
+        accessedBefore,
+        minConfidence,
+        minEffectiveConfidence,
+        effectiveConfidenceAsOf,
+        decayK,
+        minImportance,
+        minReinforceCount,
+        minTrustScore,
+        pinned,
+        orderBy,
+        limit,
+        belowEffectiveConfidence,
+        null,
+    )
+
+    /** Keeps the copy from before [metadataEquals] existed; the metadata filter carries over unchanged. */
+    @Deprecated("Kept for binary compatibility only", level = DeprecationLevel.HIDDEN)
+    fun copy(
+        contextId: ContextId? = this.contextId,
+        entityId: String? = this.entityId,
+        anyEntityIds: List<String>? = this.anyEntityIds,
+        allEntityIds: List<String>? = this.allEntityIds,
+        statuses: Set<PropositionStatus>? = this.statuses,
+        minLevel: Int? = this.minLevel,
+        maxLevel: Int? = this.maxLevel,
+        createdAfter: Instant? = this.createdAfter,
+        createdBefore: Instant? = this.createdBefore,
+        revisedAfter: Instant? = this.revisedAfter,
+        revisedBefore: Instant? = this.revisedBefore,
+        accessedAfter: Instant? = this.accessedAfter,
+        accessedBefore: Instant? = this.accessedBefore,
+        minConfidence: Double? = this.minConfidence,
+        minEffectiveConfidence: Double? = this.minEffectiveConfidence,
+        effectiveConfidenceAsOf: Instant? = this.effectiveConfidenceAsOf,
+        decayK: Double = this.decayK,
+        minImportance: Double? = this.minImportance,
+        minReinforceCount: Int? = this.minReinforceCount,
+        minTrustScore: Double? = this.minTrustScore,
+        pinned: Boolean? = this.pinned,
+        orderBy: OrderBy = this.orderBy,
+        limit: Int? = this.limit,
+        belowEffectiveConfidence: Double? = this.belowEffectiveConfidence,
+    ): PropositionQuery = copy(
+        contextId = contextId,
+        entityId = entityId,
+        anyEntityIds = anyEntityIds,
+        allEntityIds = allEntityIds,
+        statuses = statuses,
+        minLevel = minLevel,
+        maxLevel = maxLevel,
+        createdAfter = createdAfter,
+        createdBefore = createdBefore,
+        revisedAfter = revisedAfter,
+        revisedBefore = revisedBefore,
+        accessedAfter = accessedAfter,
+        accessedBefore = accessedBefore,
+        minConfidence = minConfidence,
+        minEffectiveConfidence = minEffectiveConfidence,
+        effectiveConfidenceAsOf = effectiveConfidenceAsOf,
+        decayK = decayK,
+        minImportance = minImportance,
+        minReinforceCount = minReinforceCount,
+        minTrustScore = minTrustScore,
+        pinned = pinned,
+        orderBy = orderBy,
+        limit = limit,
+        belowEffectiveConfidence = belowEffectiveConfidence,
+    )
 
     /**
      * Ordering options for query results.
@@ -217,6 +339,20 @@ data class PropositionQuery(
     /** Keep only propositions whose effective confidence is strictly below [threshold]. */
     fun withBelowEffectiveConfidence(threshold: Double): PropositionQuery =
         copy(belowEffectiveConfidence = threshold)
+
+    /**
+     * Keep only propositions whose metadata holds [value] under [key] as a String. Adds to any
+     * metadata filter already set; a second call with the same key replaces its value.
+     */
+    fun withMetadata(key: String, value: String): PropositionQuery =
+        copy(metadataEquals = (metadataEquals ?: emptyMap()) + (key to value))
+
+    /**
+     * Keep only propositions whose metadata holds every entry of [metadata], each as a String.
+     * Replaces any metadata filter already set; an empty map removes it.
+     */
+    fun withMetadataEquals(metadata: Map<String, String>): PropositionQuery =
+        copy(metadataEquals = metadata.toMap().ifEmpty { null })
 
     fun withEffectiveConfidenceAsOf(asOf: Instant): PropositionQuery =
         copy(effectiveConfidenceAsOf = asOf)

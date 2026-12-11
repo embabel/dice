@@ -452,4 +452,153 @@ class PropositionQueryTest {
             assertEquals("stale fact", results[0].text)
         }
     }
+
+    @Nested
+    inner class MetadataFilter {
+
+        private fun proposition(text: String, metadata: Map<String, Any> = emptyMap()): Proposition =
+            Proposition(
+                contextId = testContextId,
+                text = text,
+                mentions = emptyList(),
+                confidence = 0.9,
+                metadata = metadata,
+            )
+
+        private fun matching(propositions: List<Proposition>, query: PropositionQuery): Set<String> =
+            propositions.filter { query.matchesFilters(it) }.map { it.text }.toSet()
+
+        @Test
+        fun `R1 a null value or a null key is refused`() {
+            val nullValue = java.util.HashMap<String, String?>()
+            nullValue["repo"] = null
+            @Suppress("UNCHECKED_CAST")
+            val nullValueMap = nullValue as Map<String, String>
+
+            val nullKey = java.util.HashMap<String?, String>()
+            nullKey[null] = "dice"
+            @Suppress("UNCHECKED_CAST")
+            val nullKeyMap = nullKey as Map<String, String>
+
+            assertThrows(IllegalArgumentException::class.java) { PropositionQuery(metadataEquals = nullValueMap) }
+            assertThrows(IllegalArgumentException::class.java) { PropositionQuery(metadataEquals = nullKeyMap) }
+            assertThrows(IllegalArgumentException::class.java) { PropositionQuery().withMetadataEquals(nullValueMap) }
+            assertThrows(IllegalArgumentException::class.java) { PropositionQuery().withMetadataEquals(nullKeyMap) }
+        }
+
+        @Test
+        fun `E1 a proposition passes only when every entry is an equal String`() {
+            val props = listOf(
+                proposition("dice code", mapOf("repo" to "dice", "station" to "code")),
+                proposition("dice plate", mapOf("repo" to "dice", "station" to "plate")),
+                proposition("Dice code", mapOf("repo" to "Dice", "station" to "code")),
+                proposition("me code", mapOf("repo" to "me", "station" to "code")),
+            )
+
+            val query = PropositionQuery.forContextId(testContextId)
+                .withMetadata("repo", "dice")
+                .withMetadata("station", "code")
+
+            assertEquals(setOf("dice code"), matching(props, query))
+        }
+
+        @Test
+        fun `E2 a stored value of another type never matches its text`() {
+            val props = listOf(
+                proposition("int seven", mapOf("rank" to 7)),
+                proposition("long seven", mapOf("rank" to 7L)),
+                proposition("string seven", mapOf("rank" to "7")),
+            )
+
+            assertEquals(setOf("string seven"), matching(props, PropositionQuery().withMetadata("rank", "7")))
+        }
+
+        @Test
+        fun `E3 a proposition with no value under the key fails`() {
+            val props = listOf(
+                proposition("scoped", mapOf("repo" to "dice")),
+                proposition("other key only", mapOf("station" to "code")),
+                proposition("no metadata"),
+            )
+
+            assertEquals(setOf("scoped"), matching(props, PropositionQuery().withMetadata("repo", "dice")))
+        }
+
+        @Test
+        fun `E4 a null or empty filter applies no metadata filter`() {
+            val props = listOf(
+                proposition("scoped", mapOf("repo" to "dice")),
+                proposition("int valued", mapOf("repo" to 7)),
+                proposition("no metadata"),
+            )
+            val all = setOf("scoped", "int valued", "no metadata")
+
+            assertNull(PropositionQuery().metadataEquals)
+            assertEquals(all, matching(props, PropositionQuery()))
+            assertEquals(all, matching(props, PropositionQuery(metadataEquals = emptyMap())))
+        }
+
+        @Test
+        fun `E5 withMetadata adds or replaces one entry and withMetadataEquals replaces the filter with a copy`() {
+            val added = PropositionQuery.forContextId(testContextId)
+                .withMetadata("repo", "dice")
+                .withMetadata("station", "code")
+                .withMetadata("repo", "me")
+            assertEquals(mapOf("repo" to "me", "station" to "code"), added.metadataEquals)
+            assertEquals(testContextId, added.contextId)
+
+            val callerMap = mutableMapOf("repo" to "dice")
+            val replaced = added.withMetadataEquals(callerMap)
+            assertEquals(mapOf("repo" to "dice"), replaced.metadataEquals)
+
+            callerMap["repo"] = "changed"
+            callerMap["station"] = "plate"
+            assertEquals(mapOf("repo" to "dice"), replaced.metadataEquals)
+        }
+
+        @Test
+        fun `E6 withMetadataEquals of an empty map leaves the filter null`() {
+            val base = PropositionQuery.forContextId(testContextId)
+
+            val cleared = base.withMetadata("repo", "dice").withMetadataEquals(emptyMap())
+
+            assertNull(cleared.metadataEquals)
+            assertEquals(base, cleared)
+            assertNull(base.withMetadataEquals(emptyMap()).metadataEquals)
+            assertEquals(base, base.withMetadataEquals(emptyMap()))
+        }
+
+        @Test
+        fun `positional construction from before metadataEquals still compiles`() {
+            val query = PropositionQuery(
+                ContextId("c"),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                Proposition.DEFAULT_DECAY_K,
+                null,
+                null,
+                null,
+                null,
+                PropositionQuery.OrderBy.NONE,
+                5,
+                0.5,
+            )
+
+            assertEquals(5, query.limit)
+            assertNull(query.metadataEquals)
+        }
+    }
 }

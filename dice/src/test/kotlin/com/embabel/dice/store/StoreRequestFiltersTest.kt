@@ -15,6 +15,7 @@
  */
 package com.embabel.dice.store
 
+import com.embabel.agent.core.ContextId
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionStatus
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -54,6 +55,12 @@ class StoreRequestFiltersTest {
         val checked = requireNarrowingFilter(PropositionQuery.againstContext("c").withAnyEntityIds(ids))
         ids.add("b")
         assertEquals(listOf("a"), checked.anyEntityIds)
+
+        // The constructor takes the caller's map as it is, so only the check can copy it.
+        val metadata = mutableMapOf("repo" to "a")
+        val checkedMetadata = requireNarrowingFilter(PropositionQuery(contextId = ContextId("c"), metadataEquals = metadata))
+        metadata["repo"] = "b"
+        assertEquals(mapOf("repo" to "a"), checkedMetadata.metadataEquals)
     }
 
     @Test
@@ -62,7 +69,10 @@ class StoreRequestFiltersTest {
             PropositionQuery.againstContext("c")
                 .withAnyEntityIds(listOf("a", "b"))
                 .withAllEntityIds(listOf("a", "b"))
-                .withStatuses(PropositionStatus.ACTIVE, PropositionStatus.SUPERSEDED),
+                .withStatuses(PropositionStatus.ACTIVE, PropositionStatus.SUPERSEDED)
+                // Two entries, because a one-entry map from the wither is already read-only.
+                .withMetadata("repo", "a")
+                .withMetadata("branch", "main"),
         )
         assertThrows(UnsupportedOperationException::class.java) {
             (checked.anyEntityIds as MutableList<String>).clear()
@@ -72,6 +82,9 @@ class StoreRequestFiltersTest {
         }
         assertThrows(UnsupportedOperationException::class.java) {
             (checked.statuses as MutableSet<PropositionStatus>).clear()
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            (checked.metadataEquals as MutableMap<String, String>).clear()
         }
     }
 }

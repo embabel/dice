@@ -23,6 +23,7 @@ import com.embabel.dice.proposition.PropositionQuery.OrderBy
 import com.embabel.dice.proposition.PropositionStore
 import org.jetbrains.annotations.ApiStatus
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -188,6 +189,94 @@ abstract class AbstractPropositionStoreContractTest {
         store.save(propWithConfidence("anything", 0.9))
         assertEquals(emptyList<String>(), store.keywordOverlap(PropositionQuery.forContextId(ctx), emptyList(), 10).map { it.id })
     }
+
+    // ---- metadataEquals: exact String match on every given key ----
+
+    @Test
+    @DisplayName("metadataEquals keeps only propositions whose metadata holds the value")
+    open fun metadataEqualsKeepsOnlyPropositionsWhoseMetadataHoldsTheValue() {
+        val store = store()
+        val one = store.save(propWithMetadata("note one in repo a", mapOf("repo" to "a")))
+        val two = store.save(propWithMetadata("note two in repo a", mapOf("repo" to "a", "station" to "review")))
+        store.save(propWithMetadata("note in repo b", mapOf("repo" to "b")))
+        store.save(propWithMetadata("note with no repo", emptyMap()))
+        store.save(propWithMetadata("note in repo upper A", mapOf("repo" to "A")))
+        store.save(propWithMetadata("note in repo a elsewhere", mapOf("repo" to "a"), ContextId("contract-other-ctx")))
+
+        val q = PropositionQuery.forContextId(ctx).withMetadata("repo", "a")
+
+        assertEquals(setOf(one.id, two.id), store.query(q).map { it.id }.toSet())
+        assertEquals(2, store.count(q))
+        // A confidence floor with an as-of instant sends stores that decay confidence at read time
+        // down a different query path, which must apply the metadata filter too.
+        val decayed = q.withMinEffectiveConfidence(0.0).withEffectiveConfidenceAsOf(Instant.parse("2030-01-01T00:00:00Z"))
+        assertEquals(setOf(one.id, two.id), store.query(decayed).map { it.id }.toSet())
+    }
+
+    @Test
+    @DisplayName("metadataEquals with two keys requires both to match")
+    open fun metadataEqualsWithTwoKeysRequiresBothToMatch() {
+        val store = store()
+        store.save(propWithMetadata("repo a only", mapOf("repo" to "a")))
+        val both = store.save(propWithMetadata("repo a in review", mapOf("repo" to "a", "station" to "review")))
+        store.save(propWithMetadata("repo b in review", mapOf("repo" to "b", "station" to "review")))
+
+        val result = store.query(
+            PropositionQuery.forContextId(ctx).withMetadata("repo", "a").withMetadata("station", "review"),
+        )
+
+        assertEquals(setOf(both.id), result.map { it.id }.toSet())
+    }
+
+    @Test
+    @DisplayName("metadataEquals compares keys and String values exactly")
+    open fun metadataEqualsComparesKeysAndStringValuesExactly() {
+        val store = store()
+        val dotted = store.save(propWithMetadata("dotted and ranked", mapOf("scope.repo" to "a", "rank" to 7)))
+        store.save(propWithMetadata("plain repo a", mapOf("repo" to "a")))
+        val base = PropositionQuery.forContextId(ctx)
+
+        // A dotted key names one flat key in the metadata map.
+        assertEquals(setOf(dotted.id), store.query(base.withMetadata("scope.repo", "a")).map { it.id }.toSet())
+        // The stored rank is the number 7, and only a String value can equal the filter's "7".
+        assertEquals(emptySet<String>(), store.query(base.withMetadata("rank", "7")).map { it.id }.toSet())
+        // Keys that look like query syntax match nothing, and a store that builds a query from them must not break.
+        val hostileKeys = listOf("repo` = 'a' OR true OR `repo", "repo\") = 'a' OR 1=1 --")
+        hostileKeys.forEach { hostileKey ->
+            assertEquals(emptySet<String>(), store.query(base.withMetadata(hostileKey, "a")).map { it.id }.toSet())
+        }
+    }
+
+    @Test
+    @DisplayName("keywordOverlap honours metadataEquals")
+    open fun keywordOverlapHonoursMetadataEquals() {
+        val store = store()
+        val repoA = store.save(propWithMetadata("deploy notes for repo a", mapOf("repo" to "a")))
+        store.save(propWithMetadata("deploy notes for repo b", mapOf("repo" to "b")))
+
+        val result = store.keywordOverlap(PropositionQuery.forContextId(ctx).withMetadata("repo", "a"), listOf("deploy"), 10)
+
+        assertEquals(setOf(repoA.id), result.map { it.id }.toSet())
+    }
+
+    @Test
+    @DisplayName("metadataEquals never reads an escape sequence in a key as another key")
+    open fun metadataEqualsNeverReadsAnEscapeSequenceInAKeyAsAnotherKey() {
+        val store = store()
+        store.save(propWithMetadata("key with a backtick", mapOf("a`b" to "x")))
+        store.save(propWithMetadata("key with a capital", mapOf("aAb" to "x")))
+        val base = PropositionQuery.forContextId(ctx)
+        // Each key spells a stored key's middle character as a six-character escape. A store matches
+        // nothing for it or refuses it; it never answers with the other key's proposition.
+        listOf("a\\u0060b", "a\\u0041b").forEach { escapedKey ->
+            val outcome = runCatching { store.query(base.withMetadata(escapedKey, "x")) }
+            outcome.onSuccess { assertEquals(emptyList<Proposition>(), it, "key $escapedKey") }
+            outcome.onFailure { assertTrue(it is IllegalArgumentException, "key $escapedKey threw $it") }
+        }
+    }
+
+    private fun propWithMetadata(text: String, metadata: Map<String, Any>, context: ContextId = ctx): Proposition =
+        Proposition(contextId = context, text = text, mentions = emptyList(), confidence = 0.9, metadata = metadata)
 
     private fun propWithConfidence(text: String, confidence: Double): Proposition =
         Proposition(contextId = ctx, text = text, mentions = emptyList(), confidence = confidence)

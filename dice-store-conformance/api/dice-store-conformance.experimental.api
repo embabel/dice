@@ -236,8 +236,13 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionStoreContr
 	public fun belowEffectiveConfidenceKeepsOnlyPropositionsStrictlyUnderTheThreshold ()V
 	public fun countQueryEqualsTheNumberOfMatchingPropositions ()V
 	public fun countQueryIsCappedByTheQuerysLimit ()V
+	public fun keywordOverlapHonoursMetadataEquals ()V
 	public fun keywordOverlapMatchesCaseInsensitivelyAndRanksByOverlap ()V
 	public fun keywordOverlapReturnsNothingForEmptyTokens ()V
+	public fun metadataEqualsComparesKeysAndStringValuesExactly ()V
+	public fun metadataEqualsKeepsOnlyPropositionsWhoseMetadataHoldsTheValue ()V
+	public fun metadataEqualsNeverReadsAnEscapeSequenceInAKeyAsAnotherKey ()V
+	public fun metadataEqualsWithTwoKeysRequiresBothToMatch ()V
 	public fun minTrustScoreExcludesLowTrustButKeepsHighTrustAndUnscored ()V
 	public fun revisedAfterFiltersOnLastTouchedSoARecentMetadataTouchKeepsAnOldContentProposition ()V
 	public fun revisedDescOrdersByLastTouched ()V
@@ -274,4 +279,3 @@ public final class com/embabel/dice/conformance/RedirectableEventListener : com/
 	public fun onEvent (Lcom/embabel/dice/common/DiceEvent;)V
 	public final fun redirectTo (Lcom/embabel/dice/common/DiceEventListener;)V
 }
-

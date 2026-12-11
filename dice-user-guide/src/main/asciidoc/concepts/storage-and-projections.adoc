@@ -63,7 +63,7 @@ Selection is a property, not a code change — see <<features-graph-storage>>.
 
 `PropositionQuery` is a data class assembled through `with*` methods. The axes:
 
-* *Scope*: `contextId`, `entityId`, `anyEntityIds`, `allEntityIds`
+* *Scope*: `contextId`, `entityId`, `anyEntityIds`, `allEntityIds`, `metadataEquals`
 * *Lifecycle*: `statuses`, `pinned`, `minLevel`, `maxLevel`
 * *Time*: `createdAfter`/`Before`, `revisedAfter`/`Before`, `accessedAfter`/`Before`
 * *Belief*: `minConfidence`, `minEffectiveConfidence` (with `effectiveConfidenceAsOf` and `decayK`),
@@ -76,6 +76,19 @@ var stale = PropositionQuery.againstContext(contextId)
         .withBelowEffectiveConfidence(0.2)
         .withStatus(PropositionStatus.ACTIVE)
         .withLimit(100);
+----
+
+`metadataEquals` keeps a proposition only when every key in the filter holds exactly that String
+value in the proposition's metadata. A number or boolean stored under the key never matches, so store
+scope values as Strings. `withMetadata(key, value)` adds one entry and `withMetadataEquals(map)`
+replaces the whole filter.
+The graph-backed store refuses a key that contains a backslash with an `IllegalArgumentException`, because its query language reads escape sequences in names, so keep keys to plain names such as `repo` or `station`.
+
+[source,java]
+----
+var reviewNotes = PropositionQuery.againstContext(contextId)
+        .withMetadata("repo", "dice")
+        .withMetadata("station", "review");
 ----
 
 Kotlin `infix` factories have Java-friendly `withXxx` and `againstContext` equivalents throughout.
