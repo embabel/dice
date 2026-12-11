@@ -341,6 +341,23 @@ class DrivinePropositionStoreIntegrationTest {
     }
 
     @Test
+    fun `vector search applies a metadata filter`() {
+        val repoA = repository.save(
+            prop("deploy notes for the vector search in repo a", context = "ctx-vec-meta", metadata = mapOf("repo" to "a")),
+        )
+        repository.save(
+            prop("deploy notes for the vector search in repo b", context = "ctx-vec-meta", metadata = mapOf("repo" to "b")),
+        )
+
+        val hits = repository.findSimilarWithScores(
+            TextSimilaritySearchRequest(query = "deploy notes for the vector search", topK = 10, similarityThreshold = 0.0),
+            PropositionQuery.forContextId(ContextId("ctx-vec-meta")).withMetadata("repo", "a"),
+        )
+
+        assertEquals(listOf(repoA.id), hits.map { it.match.id })
+    }
+
+    @Test
     fun `findClusters groups identical-embedding propositions in one statement`() {
         // identical text in different contexts → not deduped → identical embeddings → cluster
         repository.save(prop("shared fact", context = "ctx-a"))
