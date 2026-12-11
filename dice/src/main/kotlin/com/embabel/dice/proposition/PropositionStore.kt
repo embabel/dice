@@ -85,6 +85,10 @@ internal fun PropositionQuery.matchesFilters(
     if (minImportance != null && prop.importance < minImportance) return false
     if (minReinforceCount != null && prop.reinforceCount < minReinforceCount) return false
     if (pinned != null && prop.pinned != pinned) return false
+    metadataEquals?.forEach { (key, expected) ->
+        val actual = prop.metadata[key]
+        if (actual !is String || actual != expected) return false
+    }
     return prop.passesMinTrust(minTrustScore)
 }
 

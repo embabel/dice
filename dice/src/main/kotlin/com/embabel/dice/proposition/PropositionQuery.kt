@@ -96,7 +96,20 @@ data class PropositionQuery(
     // this (mirrors [minEffectiveConfidence]'s >= as a strict <). Decays with the same [decayK] /
     // [effectiveConfidenceAsOf]. Appended after [limit] so existing positional call sites are unaffected.
     val belowEffectiveConfidence: Double? = null,
+
+    // Metadata filter: every entry must be on the proposition as a String metadata value equal to
+    // the given value. Null or empty means no metadata filter. Appended last so existing positional
+    // call sites are unaffected.
+    val metadataEquals: Map<String, String>? = null,
 ) {
+
+    init {
+        // Java callers can pass a map holding nulls; refuse them so no store has to decide what a
+        // null comparison means.
+        (metadataEquals as Map<*, *>?)?.forEach { (key, value) ->
+            require(key != null && value != null) { "metadataEquals must not contain null keys or values" }
+        }
+    }
 
     /**
      * Ordering options for query results.
@@ -217,6 +230,20 @@ data class PropositionQuery(
     /** Keep only propositions whose effective confidence is strictly below [threshold]. */
     fun withBelowEffectiveConfidence(threshold: Double): PropositionQuery =
         copy(belowEffectiveConfidence = threshold)
+
+    /**
+     * Keep only propositions whose metadata holds [value] under [key] as a String. Adds to any
+     * metadata filter already set; a second call with the same key replaces its value.
+     */
+    fun withMetadata(key: String, value: String): PropositionQuery =
+        copy(metadataEquals = (metadataEquals ?: emptyMap()) + (key to value))
+
+    /**
+     * Keep only propositions whose metadata holds every entry of [metadata], each as a String.
+     * Replaces any metadata filter already set; an empty map removes it.
+     */
+    fun withMetadataEquals(metadata: Map<String, String>): PropositionQuery =
+        copy(metadataEquals = metadata.toMap().ifEmpty { null })
 
     fun withEffectiveConfidenceAsOf(asOf: Instant): PropositionQuery =
         copy(effectiveConfidenceAsOf = asOf)
