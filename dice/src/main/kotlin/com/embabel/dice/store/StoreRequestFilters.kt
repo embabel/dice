@@ -50,5 +50,6 @@ internal fun requireNarrowingFilter(filter: PropositionQuery): PropositionQuery 
         anyEntityIds = filter.anyEntityIds?.let { Collections.unmodifiableList(ArrayList(it)) },
         allEntityIds = filter.allEntityIds?.let { Collections.unmodifiableList(ArrayList(it)) },
         statuses = filter.statuses?.let { Collections.unmodifiableSet(LinkedHashSet(it)) },
+        metadataEquals = filter.metadataEquals?.let { Collections.unmodifiableMap(LinkedHashMap(it)) },
     )
 }
