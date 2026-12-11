@@ -120,7 +120,7 @@ interface PropositionRunLinkStore {
      *
      * It is scoped exactly as [link] is. The run must be one this tenant holds, and every id must
      * name a proposition this tenant holds, or nothing is removed. A proposition that has been
-     * deleted is out of scope too; its links went with it.
+     * deleted is out of scope too, and the reads no longer return its links.
      *
      * Idempotent: removing a link that is not there removes nothing, so a second call with the same
      * arguments returns 0. An empty batch is a no-op and touches nothing. A run that is still running
