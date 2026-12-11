@@ -1164,6 +1164,9 @@ class DrivinePropositionRepository(
                 proposition.metadata.key(DiceMetadataKeys.TRUST_SCORE) gte threshold
             }
         }
+        // One equality per entry, all ANDed. A stored value of another type never equals the String,
+        // the same as the in-memory matcher.
+        query.metadataEquals?.forEach { (key, value) -> proposition.metadata.key(key) eq value }
         query.entityId?.let { id -> mentions.any { resolvedId eq id } }
         query.anyEntityIds?.let { ids -> mentions.any { resolvedId inList ids } }
         query.allEntityIds?.forEach { id -> mentions.any { resolvedId eq id } }
@@ -1481,6 +1484,7 @@ class DrivinePropositionRepository(
             base.accessedAfter == null && base.accessedBefore == null &&
             base.minReinforceCount == null && base.minTrustScore == null && base.pinned == null &&
             base.minConfidence == null && base.belowEffectiveConfidence == null &&
+            base.metadataEquals.isNullOrEmpty() &&
             base.effectiveConfidenceAsOf == null && base.decayK == DEFAULT_DECAY_K
 
     /**
