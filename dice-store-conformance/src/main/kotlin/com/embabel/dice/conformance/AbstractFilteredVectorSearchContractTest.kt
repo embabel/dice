@@ -385,6 +385,12 @@ abstract class AbstractFilteredVectorSearchContractTest {
                 { it.copy(confidence = 0.9, decay = 1.0, contentRevised = revised, lastAccessed = revised) },
                 { it.copy(confidence = 0.9, decay = 0.0, contentRevised = revised, lastAccessed = revised) },
             ),
+            fieldFailure(
+                store, search, "metadataEquals",
+                { it.withMetadata("repo", "a") },
+                { it.copy(metadata = mapOf("repo" to "b")) },
+                { it.copy(metadata = mapOf("repo" to "a")) },
+            ),
         )
 
         assertAll("Filter fields the store does not apply", failures.map { message -> Executable { fail<Unit>(message) } })
