@@ -53,7 +53,8 @@ import org.springframework.transaction.annotation.Transactional
  * neighbour's proposition" are the same silence. So [link] resolves the run and then the
  * propositions before it writes, and names what did not resolve. Both checks and the write run in
  * one transaction, and the exception rolls it back, so a batch with one out-of-scope id leaves the
- * graph exactly as it found it.
+ * graph exactly as it found it. [unlink] runs the same two checks and guards its delete the same
+ * way, so a rejected batch removes nothing.
  *
  * ## No new constraint, and why that is not an oversight
  *
@@ -152,7 +153,7 @@ open class DrivinePropositionRunLinkStore(
             // has already promised all-or-nothing, so it has to say so rather than return a count
             // that would read as success. The throw also rolls the transaction back, which covers
             // the case where the statement's own guard is not the thing that stopped it.
-            throw batchChangedUnderUs(key, ids)
+            throw batchChangedUnderUs(key, ids, "Linking {} propositions to run")
         }
         logger.debug(
             "Linked {} propositions to run {} in context {}",
@@ -162,22 +163,69 @@ open class DrivinePropositionRunLinkStore(
     }
 
     /**
+     * Removes this run's links to the given propositions after the same two checks [link] runs.
+     * The delete is guarded inside its own statement, so a batch that changes after the checks
+     * removes nothing and throws. Two calls that overlap on the same link can both count it.
+     */
+    @Transactional
+    override fun unlink(key: ExtractionRunKey, propositionIds: Collection<String>): Int {
+        val ids = propositionIds.distinct()
+        if (ids.isEmpty()) return 0
+        ExtractionRunSchema.requireStorableTenant(key.contextId)
+
+        if (!runExists(key)) throw ExtractionRunNotFoundException(key)
+
+        val inScope = propositionsInContext(key.contextId.value, ids)
+        val outOfScope = ids.filterNot { it in inScope }
+        if (outOfScope.isNotEmpty()) {
+            throw PropositionRunLinkScopeException(key, outOfScope)
+        }
+
+        val row = singleRow(
+            DELETE_LINKS,
+            mapOf(
+                "contextId" to key.contextId.value,
+                "runId" to key.runRef.runId,
+                "propositionIds" to ids,
+                "expected" to ids.size,
+            ),
+        )
+        val matched = (row?.get("matched") as? Number)?.toInt()
+        if (matched != ids.size) {
+            throw batchChangedUnderUs(key, ids, "Unlinking {} propositions from run")
+        }
+        val removed = (row?.get("removed") as? Number)?.toInt() ?: 0
+        logger.debug(
+            "Unlinked {} of {} propositions from run {} in context {}",
+            removed, ids.size, key.runRef.runId, key.contextId.value,
+        )
+        return removed
+    }
+
+    /**
      * Names what went missing during the write, by re-reading in the transaction that is about to
      * roll back.
      *
      * The second read sees the state the write saw, so it can say which ids no longer resolve —
      * which is what an operator needs and what the preflight's message would have said if the batch
      * had been broken when it ran.
+     *
+     * @param key The run the write was for.
+     * @param ids The batch the write was given, without duplicates.
+     * @param leadIn The start of the warning, naming the operation, with placeholders for the batch
+     *   size and the run id.
+     * @return The exception for the caller to throw.
      */
     private fun batchChangedUnderUs(
         key: ExtractionRunKey,
         ids: List<String>,
+        leadIn: String,
     ): RuntimeException {
         if (!runExists(key)) return ExtractionRunNotFoundException(key)
         val stillInScope = propositionsInContext(key.contextId.value, ids)
         val vanished = ids.filterNot { it in stillInScope }
         logger.warn(
-            "Linking {} propositions to run {} in context {} wrote nothing: {} still resolve",
+            "$leadIn {} in context {} changed nothing: {} still resolve",
             ids.size, key.runRef.runId, key.contextId.value, stillInScope.size,
         )
         return PropositionRunLinkScopeException(key, vanished.ifEmpty { ids })
@@ -301,6 +349,30 @@ open class DrivinePropositionRunLinkStore(
             ON CREATE SET ${Stamps.linksClause("p")}
             WITH count(r) AS linked
             RETURN {linked: linked} AS row
+        """.trimIndent()
+
+        /**
+         * The inverse of [MERGE_LINKS], with the same count guard.
+         *
+         * `WHERE size(ps) = $expected` decides in the same statement it deletes in, so a batch that
+         * lost a proposition after the preflight deletes nothing. Only a proposition whose edge this
+         * statement removes gets its links stamp marked. When the guard filters the row out, the
+         * final aggregation still returns one row with `matched: 0`, which is how [unlink] tells a
+         * changed batch from one with nothing to remove.
+         */
+        private val DELETE_LINKS = """
+            MATCH (n:ExtractionRun {contextId: ${'$'}contextId, runId: ${'$'}runId})
+            WITH n
+            MATCH (p:Proposition)
+            WHERE p.id IN ${'$'}propositionIds AND p.contextId = ${'$'}contextId
+            WITH n, collect(p) AS ps
+            WHERE size(ps) = ${'$'}expected
+            UNWIND ps AS p
+            OPTIONAL MATCH (p)-[r:PRODUCED_BY_RUN]->(n)
+            FOREACH (_ IN CASE WHEN r IS NULL THEN [] ELSE [1] END | SET ${Stamps.linksClause("p")})
+            WITH collect(DISTINCT p) AS matched, collect(r) AS doomed
+            FOREACH (rel IN doomed | DELETE rel)
+            RETURN {matched: size(matched), removed: size(doomed)} AS row
         """.trimIndent()
 
         /**

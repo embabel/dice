@@ -46,6 +46,7 @@ public class com/embabel/dice/storage/DrivinePropositionRunLinkStore : com/embab
 	protected fun propositionsInContext (Ljava/lang/String;Ljava/util/List;)Ljava/util/Set;
 	public fun propositionsOf (Lcom/embabel/dice/proposition/extraction/ExtractionRunKey;I)Ljava/util/List;
 	public fun runsOf (Ljava/lang/String;Ljava/lang/String;I)Ljava/util/List;
+	public fun unlink (Lcom/embabel/dice/proposition/extraction/ExtractionRunKey;Ljava/util/Collection;)I
 }
 
 public final class com/embabel/dice/storage/LineageSchema : com/embabel/dice/storage/DiceStorageSchema {
