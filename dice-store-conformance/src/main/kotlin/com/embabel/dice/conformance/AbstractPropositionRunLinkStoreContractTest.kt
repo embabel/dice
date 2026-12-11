@@ -37,8 +37,9 @@ import java.time.Instant
 
 /**
  * Cross-backend contract for [PropositionRunLinkStore]: the tenant guard on the write, idempotency,
- * and the two bounded reads. Each subclass supplies a store already holding the fixtures below, so a
- * backend that disagrees with the in-memory reference fails at authoring time.
+ * the two bounded reads, and removing links, which every store must support. Each subclass supplies a
+ * store already holding the fixtures below, so a backend that disagrees with the in-memory reference
+ * fails at authoring time.
  *
  * The cases here are the ones a backend gets wrong in a way a single-backend test would miss. A
  * write that upserts without resolving its endpoints accepts a cross-tenant link silently. A read
@@ -356,5 +357,126 @@ abstract class AbstractPropositionRunLinkStoreContractTest {
 
         assertTrue(store.runsOf(tenant, "prop-nowhere", 10).isEmpty())
         assertTrue(store.propositionsOf(key("link-run-absent"), 10).isEmpty())
+    }
+
+    // ---- removing links ----
+
+    @Test
+    @DisplayName("unlink removes exactly the named links")
+    open fun unlinkRemovesExactlyTheNamedLinks() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1", "prop-2", "prop-3"))
+        store.link(key("link-run-b"), listOf("prop-1"))
+
+        assertEquals(2, store.unlink(key("link-run-a"), listOf("prop-1", "prop-2")))
+
+        assertEquals(listOf("prop-3"), store.propositionsOf(key("link-run-a"), 10))
+        assertEquals(
+            listOf(ExtractionRunRef("link-run-b")),
+            store.runsOf(tenant, "prop-1", 10),
+        )
+        assertTrue(store.runsOf(tenant, "prop-2", 10).isEmpty())
+        assertEquals(listOf("prop-1"), store.propositionsOf(key("link-run-b"), 10))
+    }
+
+    @Test
+    @DisplayName("a second unlink removes nothing and answers 0")
+    open fun aSecondUnlinkRemovesNothing() {
+        // prop-2 keeps the run's links non-empty, so the second call reaches the count.
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1", "prop-2"))
+
+        assertEquals(1, store.unlink(key("link-run-a"), listOf("prop-1")))
+        assertEquals(0, store.unlink(key("link-run-a"), listOf("prop-1")))
+        assertEquals(listOf("prop-2"), store.propositionsOf(key("link-run-a"), 10))
+    }
+
+    @Test
+    @DisplayName("unlinking a proposition the run is not linked to answers 0")
+    open fun unlinkingAPropositionTheRunIsNotLinkedToAnswersZero() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1"))
+
+        assertEquals(0, store.unlink(key("link-run-a"), listOf("prop-2")))
+        assertEquals(listOf("prop-1"), store.propositionsOf(key("link-run-a"), 10))
+    }
+
+    @Test
+    @DisplayName("a repeated id in one unlink counts once")
+    open fun aRepeatedIdInOneUnlinkCountsOnce() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1", "prop-2"))
+
+        assertEquals(1, store.unlink(key("link-run-a"), listOf("prop-1", "prop-1")))
+        assertEquals(listOf("prop-2"), store.propositionsOf(key("link-run-a"), 10))
+    }
+
+    @Test
+    @DisplayName("an empty unlink is a no-op")
+    open fun anEmptyUnlinkIsANoOp() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1"))
+
+        assertEquals(0, store.unlink(key("link-run-a"), emptyList()))
+        // An empty batch runs no check, so an unknown run is not an error here.
+        assertEquals(0, store.unlink(key("link-run-absent"), emptyList()))
+        assertEquals(listOf("prop-1"), store.propositionsOf(key("link-run-a"), 10))
+    }
+
+    @Test
+    @DisplayName("an unlink against a run this tenant does not hold is rejected")
+    open fun anUnlinkAgainstARunThisTenantDoesNotHoldIsRejected() {
+        val store = store()
+
+        assertThrows(ExtractionRunNotFoundException::class.java) {
+            store.unlink(key("link-run-absent"), listOf("prop-1"))
+        }
+    }
+
+    @Test
+    @DisplayName("an unlink naming a neighbour's proposition is rejected and removes nothing")
+    open fun anUnlinkNamingANeighboursPropositionIsRejectedAndRemovesNothing() {
+        // A backend that unlinks by run id alone would reach the neighbour's `link-run-a` too.
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1"))
+        store.link(key("link-run-a", neighbour), listOf("nb-prop-1"))
+
+        val rejected = assertThrows(PropositionRunLinkScopeException::class.java) {
+            store.unlink(key("link-run-a"), listOf("prop-1", "nb-prop-1"))
+        }
+
+        assertEquals(listOf("nb-prop-1"), rejected.propositionIds)
+        assertEquals(listOf("prop-1"), store.propositionsOf(key("link-run-a"), 10))
+        assertEquals(listOf("nb-prop-1"), store.propositionsOf(key("link-run-a", neighbour), 10))
+    }
+
+    @Test
+    @DisplayName("an unlink naming a proposition nobody holds is rejected and removes nothing")
+    open fun anUnlinkNamingAPropositionNobodyHoldsIsRejectedAndRemovesNothing() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1", "prop-2"))
+
+        val rejected = assertThrows(PropositionRunLinkScopeException::class.java) {
+            store.unlink(key("link-run-a"), listOf("prop-1", "prop-nowhere"))
+        }
+
+        assertEquals(listOf("prop-nowhere"), rejected.propositionIds)
+        assertEquals(listOf("prop-1", "prop-2"), store.propositionsOf(key("link-run-a"), 10))
+    }
+
+    @Test
+    @DisplayName("an unlinked pair can be linked again")
+    open fun anUnlinkedPairCanBeLinkedAgain() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1"))
+        store.unlink(key("link-run-a"), listOf("prop-1"))
+
+        assertEquals(1, store.link(key("link-run-a"), listOf("prop-1")))
+
+        assertEquals(listOf("prop-1"), store.propositionsOf(key("link-run-a"), 10))
+        assertEquals(
+            listOf(ExtractionRunRef("link-run-a")),
+            store.runsOf(tenant, "prop-1", 10),
+        )
     }
 }
