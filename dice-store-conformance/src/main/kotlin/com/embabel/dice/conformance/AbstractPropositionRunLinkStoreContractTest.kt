@@ -469,7 +469,9 @@ abstract class AbstractPropositionRunLinkStoreContractTest {
     open fun anUnlinkedPairCanBeLinkedAgain() {
         val store = store()
         store.link(key("link-run-a"), listOf("prop-1"))
-        store.unlink(key("link-run-a"), listOf("prop-1"))
+        assertEquals(1, store.unlink(key("link-run-a"), listOf("prop-1")))
+        assertTrue(store.propositionsOf(key("link-run-a"), 10).isEmpty())
+        assertTrue(store.runsOf(tenant, "prop-1", 10).isEmpty())
 
         assertEquals(1, store.link(key("link-run-a"), listOf("prop-1")))
 
