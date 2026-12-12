@@ -203,6 +203,7 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionRunLinkSto
 	public fun aLinkIsReadableFromBothEnds ()V
 	public fun aLinkNamingAPropositionNobodyHoldsIsRejectedAndWritesNothing ()V
 	public fun aLinkToADeletedPropositionDisappearsFromBothReads ()V
+	public fun aMixedBatchCountsOnlyTheLinkItRemoved ()V
 	public fun aReadForAnUnknownPropositionOrRunIsEmptyRatherThanAnError ()V
 	public fun aRepeatedIdInOneCallIsOneLink ()V
 	public fun aRepeatedIdInOneUnlinkCountsOnce ()V
@@ -211,6 +212,7 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionRunLinkSto
 	public fun anEmptyBatchIsANoOp ()V
 	public fun anEmptyUnlinkIsANoOp ()V
 	public fun anUnlinkAgainstARunThisTenantDoesNotHoldIsRejected ()V
+	public fun anUnlinkLeavesTheNeighboursLinksUnderTheSameRunIdAlone ()V
 	public fun anUnlinkNamingANeighboursPropositionIsRejectedAndRemovesNothing ()V
 	public fun anUnlinkNamingAPropositionNobodyHoldsIsRejectedAndRemovesNothing ()V
 	public fun anUnlinkedPairCanBeLinkedAgain ()V

@@ -436,7 +436,7 @@ abstract class AbstractPropositionRunLinkStoreContractTest {
     @Test
     @DisplayName("an unlink naming a neighbour's proposition is rejected and removes nothing")
     open fun anUnlinkNamingANeighboursPropositionIsRejectedAndRemovesNothing() {
-        // A backend that unlinks by run id alone would reach the neighbour's `link-run-a` too.
+        // The neighbour's own link under the same run id must survive the rejection.
         val store = store()
         store.link(key("link-run-a"), listOf("prop-1"))
         store.link(key("link-run-a", neighbour), listOf("nb-prop-1"))
@@ -478,5 +478,32 @@ abstract class AbstractPropositionRunLinkStoreContractTest {
             listOf(ExtractionRunRef("link-run-a")),
             store.runsOf(tenant, "prop-1", 10),
         )
+    }
+
+    @Test
+    @DisplayName("an unlink leaves the neighbour's links under the same run id alone")
+    open fun anUnlinkLeavesTheNeighboursLinksUnderTheSameRunIdAlone() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1", "prop-2"))
+        store.link(key("link-run-a", neighbour), listOf("nb-prop-1", "nb-prop-2"))
+
+        assertEquals(1, store.unlink(key("link-run-a"), listOf("prop-1")))
+
+        assertEquals(listOf("prop-2"), store.propositionsOf(key("link-run-a"), 10))
+        assertEquals(listOf("nb-prop-1", "nb-prop-2"), store.propositionsOf(key("link-run-a", neighbour), 10))
+        assertEquals(listOf(ExtractionRunRef("link-run-a")), store.runsOf(neighbour, "nb-prop-1", 10))
+    }
+
+    @Test
+    @DisplayName("a batch mixing a linked and an unlinked proposition counts only the link it removed")
+    open fun aMixedBatchCountsOnlyTheLinkItRemoved() {
+        val store = store()
+        store.link(key("link-run-a"), listOf("prop-1", "prop-3"))
+
+        assertEquals(1, store.unlink(key("link-run-a"), listOf("prop-1", "prop-2")))
+
+        assertEquals(listOf("prop-3"), store.propositionsOf(key("link-run-a"), 10))
+        assertTrue(store.runsOf(tenant, "prop-1", 10).isEmpty())
+        assertTrue(store.runsOf(tenant, "prop-2", 10).isEmpty())
     }
 }
