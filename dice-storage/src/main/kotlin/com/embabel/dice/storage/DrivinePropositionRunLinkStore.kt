@@ -212,8 +212,8 @@ open class DrivinePropositionRunLinkStore(
      *
      * @param key The run the write was for.
      * @param ids The batch the write was given, without duplicates.
-     * @param leadIn The start of the warning, naming the operation, with placeholders for the batch
-     *   size and the run id.
+     * @param leadIn The start of the warning, naming the operation, with one placeholder for the
+     *   batch size. The run id follows it in the log line.
      * @return The exception for the caller to throw.
      */
     private fun batchChangedUnderUs(
