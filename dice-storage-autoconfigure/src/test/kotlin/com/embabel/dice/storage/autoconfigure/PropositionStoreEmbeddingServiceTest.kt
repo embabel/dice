@@ -18,7 +18,9 @@ package com.embabel.dice.storage.autoconfigure
 import com.embabel.agent.api.common.Ai
 import com.embabel.common.ai.model.EmbeddingService
 import com.embabel.dice.proposition.PropositionRepository
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -68,6 +70,28 @@ class PropositionStoreEmbeddingServiceTest {
             ctx.getBean(PropositionRepository::class.java).save(TestFixtures.proposition("Alice likes the Alps"))
 
             verify(platformDefault).embed("Alice likes the Alps")
+        }
+    }
+
+    @Test
+    fun `keep-unembedded makes the store keep a proposition whose embed fails`() {
+        whenever(platformDefault.embed(any<String>())).thenThrow(IllegalStateException("no model loaded"))
+        runner.withPropertyValues("embabel.dice.store.keep-unembedded=true").run { ctx ->
+            val repository = ctx.getBean(PropositionRepository::class.java)
+            val saved = repository.save(TestFixtures.proposition("Alice likes the Alps"))
+
+            assertEquals(saved, repository.findById(saved.id))
+        }
+    }
+
+    @Test
+    fun `without keep-unembedded a save whose embed fails throws`() {
+        whenever(platformDefault.embed(any<String>())).thenThrow(IllegalStateException("no model loaded"))
+        runner.run { ctx ->
+            val repository = ctx.getBean(PropositionRepository::class.java)
+
+            assertThrows<IllegalStateException> { repository.save(TestFixtures.proposition("Alice likes the Alps")) }
+            assertEquals(0, repository.count())
         }
     }
 

@@ -23,8 +23,13 @@ import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
+import com.embabel.dice.proposition.PropositionReembedIncompleteException
+import com.embabel.dice.proposition.PropositionReembedReport
+import com.embabel.common.core.types.TextSimilaritySearchRequest
 import com.embabel.dice.proposition.PropositionStore
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
+import com.embabel.dice.provenance.ProvenanceEntry
+import com.embabel.dice.provenance.UriLocator
 import com.embabel.dice.storage.model.PropositionView
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.store.ContextReadScope
@@ -369,6 +374,190 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
         assertThrows<StaleObjectException> {
             graphObjectManager.save(loaded, DrivinePropositionRepository.REPLACE_MENTIONS)
         }
+    }
+
+    /** An embedder that refuses every text while [down] is true, as a model server with no model loaded does. */
+    private class SwitchableEmbedder(private val delegate: EmbeddingService) : EmbeddingService by delegate {
+        @Volatile
+        var down = false
+        val asked: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+
+        override fun embed(text: String): FloatArray {
+            asked += text
+            if (down) throw ModelNotLoaded(text)
+            return delegate.embed(text)
+        }
+    }
+
+    private class ModelNotLoaded(text: String) : RuntimeException("no model loaded to embed '$text'")
+
+    private fun repositoryOver(embedder: EmbeddingService, keepUnembedded: Boolean) = DrivinePropositionRepository(
+        graphObjectManager, persistenceManager, embedder, transactionManager, keepUnembedded = keepUnembedded,
+    )
+
+    private fun waitingProposition(text: String) =
+        Proposition(contextId = ContextId("keep-unembedded"), text = text, mentions = emptyList(), confidence = 0.9)
+
+    /** Vector search for [text] itself, which the fake embedder scores 1.0 against a proposition saying it. */
+    private fun DrivinePropositionRepository.vectorHits(vararg texts: String): Set<String> = texts.flatMap { text ->
+        findSimilar(TextSimilaritySearchRequest(query = text, similarityThreshold = 0.0, topK = 100)).map { it.id }
+    }.toSet()
+
+    private fun storedEmbeddingWidth(id: String): Int? =
+        persistenceManager.query(
+            cypherQuery("MATCH (p:Proposition {id: ${'$'}id}) WHERE p.embedding IS NOT NULL RETURN size(p.embedding)")
+                .bind(mapOf("id" to id))
+                .transform(Long::class.java),
+        ).singleOrNull()?.toInt()
+
+    @Test
+    fun `without keepUnembedded a save whose embed fails throws and stores nothing`() {
+        val embedder = SwitchableEmbedder(embeddingService).apply { down = true }
+        val repo = repositoryOver(embedder, keepUnembedded = false)
+
+        val proposition = waitingProposition("lost without the flag")
+        assertThrows<ModelNotLoaded> { repo.save(proposition) }
+        assertEquals(null, repository.findById(proposition.id))
+    }
+
+    @Test
+    fun `with keepUnembedded a save whose embed fails keeps the proposition, and vector search does not return it`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val embedded = repo.save(waitingProposition("embedded while the model was loaded"))
+        embedder.down = true
+
+        val waiting = repo.save(waitingProposition("saved while no model is loaded"))
+        embedder.down = false
+
+        assertEquals(waiting.text, repo.findById(waiting.id)?.text)
+        assertEquals(
+            setOf(embedded.id, waiting.id),
+            repo.query(PropositionQuery.forContextId(ContextId("keep-unembedded"))).map { it.id }.toSet(),
+        )
+        assertEquals(null, storedEmbeddingWidth(waiting.id), "no vector, not an empty or zero one")
+        assertEquals(setOf(embedded.id), repo.vectorHits(embedded.text, waiting.text))
+        assertTrue(
+            repo.findClusters(similarityThreshold = 0.0, topK = 10, query = PropositionQuery()).none { cluster ->
+                cluster.anchor.id == waiting.id || cluster.similar.any { it.match.id == waiting.id }
+            },
+        )
+    }
+
+    @Test
+    fun `with keepUnembedded a failed embed of new text drops the old vector and the same text keeps its own`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val rewritten = repo.save(waitingProposition("first wording"))
+        val touched = repo.save(waitingProposition("unchanged wording"))
+        embedder.down = true
+
+        repo.save(rewritten.copy(text = "second wording"))
+        repo.save(touched.copy(confidence = 0.5))
+        embedder.down = false
+
+        assertEquals(null, storedEmbeddingWidth(rewritten.id), "the vector of the old wording no longer answers")
+        assertEquals(embeddingService.dimensions, storedEmbeddingWidth(touched.id))
+        assertEquals(1, repo.embedMissing().propositions)
+        assertEquals(setOf(rewritten.id, touched.id), repo.vectorHits("second wording", "unchanged wording"))
+    }
+
+    @Test
+    fun `embedMissing embeds only the propositions with no vector, and a second call does nothing`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val embedded = repo.save(waitingProposition("already embedded"))
+        embedder.down = true
+        val first = repo.save(waitingProposition("first waiting"))
+        val second = repo.save(waitingProposition("second waiting"))
+        embedder.down = false
+        embedder.asked.clear()
+
+        val report = repo.embedMissing()
+
+        assertEquals(PropositionReembedReport(propositions = 2, indexRecreated = false), report)
+        assertEquals(setOf(first.text, second.text), embedder.asked.toSet(), "the embedded proposition is not embedded again")
+        assertEquals(embeddingService.dimensions, storedEmbeddingWidth(first.id))
+        assertEquals(setOf(embedded.id, first.id, second.id), repo.vectorHits(embedded.text, first.text, second.text))
+
+        embedder.asked.clear()
+        assertEquals(PropositionReembedReport(propositions = 0, indexRecreated = false), repo.embedMissing())
+        assertTrue(embedder.asked.isEmpty(), "nothing waits, so the embedder is not called: ${embedder.asked}")
+    }
+
+    @Test
+    fun `embedMissing names what still waits when the model is still down, and a later call embeds it`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        embedder.down = true
+        val waiting = repo.save(waitingProposition("waits for the model"))
+
+        val thrown = assertThrows<PropositionReembedIncompleteException> { repo.embedMissing() }
+
+        assertEquals(listOf(waiting.id), thrown.failedPropositionIds)
+        assertEquals(0, thrown.reembedded)
+        assertTrue(thrown.cause is ModelNotLoaded)
+        assertEquals(null, storedEmbeddingWidth(waiting.id))
+
+        embedder.down = false
+        assertEquals(1, repo.embedMissing().propositions)
+        assertEquals(setOf(waiting.id), repo.vectorHits(waiting.text))
+    }
+
+    @Test
+    fun `with keepUnembedded a failed embed inside a caller's transaction leaves it usable, and it commits`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val rewritten = repo.save(waitingProposition("wording before the transaction"))
+        embedder.down = true
+
+        val second = TransactionTemplate(transactionManager).execute {
+            repo.save(rewritten.copy(text = "wording inside the transaction"))
+            repo.save(waitingProposition("second save in the same transaction"))
+        }!!
+        embedder.down = false
+
+        assertEquals("wording inside the transaction", repository.findById(rewritten.id)?.text)
+        assertEquals(second.text, repository.findById(second.id)?.text)
+        assertEquals(null, storedEmbeddingWidth(rewritten.id), "the vector of the old wording went with the commit")
+        assertEquals(2, repo.embedMissing().propositions)
+    }
+
+    @Test
+    fun `with keepUnembedded a caller's rollback keeps the old text and its vector`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val stored = repo.save(waitingProposition("wording that survives the rollback"))
+        embedder.down = true
+
+        TransactionTemplate(transactionManager).executeWithoutResult { status ->
+            repo.save(stored.copy(text = "wording rolled back"))
+            status.setRollbackOnly()
+        }
+        embedder.down = false
+
+        assertEquals(stored.text, repository.findById(stored.id)?.text)
+        assertEquals(embeddingService.dimensions, storedEmbeddingWidth(stored.id), "the vector's removal rolled back with the save")
+    }
+
+    @Test
+    fun `with keepUnembedded a same-text insert that cannot embed merges into the stored one, which keeps its vector`() {
+        val embedder = SwitchableEmbedder(embeddingService)
+        val repo = repositoryOver(embedder, keepUnembedded = true)
+        val stored = repo.save(waitingProposition("said in two sources"))
+        embedder.down = true
+
+        val merged = repo.save(
+            waitingProposition("said in two sources").copy(
+                provenanceEntries = listOf(ProvenanceEntry(locator = UriLocator("https://example.com/keep-unembedded/second"))),
+            ),
+        )
+        embedder.down = false
+
+        assertEquals(stored.id, merged.id)
+        assertEquals(1, repository.findById(stored.id)!!.provenanceEntries.size)
+        assertEquals(embeddingService.dimensions, storedEmbeddingWidth(stored.id))
+        assertEquals(PropositionReembedReport(propositions = 0, indexRecreated = false), repo.embedMissing())
     }
 }
 

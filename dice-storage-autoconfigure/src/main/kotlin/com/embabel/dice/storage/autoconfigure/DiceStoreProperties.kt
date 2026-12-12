@@ -52,6 +52,14 @@ data class DiceStoreProperties(
 
     @NestedConfigurationProperty
     var vectorIndex: VectorIndex = VectorIndex(),
+
+    /**
+     * When true, a proposition whose embedding fails is still saved, without a vector, rather than
+     * the save throwing. It is found by every read except vector search until
+     * `PropositionRepository.embedMissing()` embeds it. Applies to the graph and in-memory stores.
+     * Off by default: the save then throws and stores nothing.
+     */
+    var keepUnembedded: Boolean = false,
 ) {
     /** The scheduled decay tick (materialise cached confidence, then apply lifecycle transitions). */
     data class Decay(

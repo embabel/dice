@@ -366,6 +366,7 @@ public class com/embabel/dice/audit/AuditingPropositionRepository : com/embabel/
 	public fun count ()I
 	public fun count (Lcom/embabel/dice/proposition/PropositionQuery;)I
 	public fun delete (Ljava/lang/String;)Z
+	public fun embedMissing ()Lcom/embabel/dice/proposition/PropositionReembedReport;
 	public fun findAbstractionsOf (Ljava/lang/String;)Ljava/util/List;
 	public fun findAll ()Ljava/util/List;
 	public fun findAll (Z)Ljava/util/List;

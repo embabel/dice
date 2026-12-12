@@ -74,6 +74,7 @@ applying lifecycle transitions.
 | `embabel.dice.store.decay.k` | `2.0` | Decay-rate multiplier for the staleness policy |
 | `embabel.dice.store.decay.prune-stale` | `false` | Hard-delete STALE propositions during the sweep |
 | `embabel.dice.store.vector-index.enabled` | `true` | Register the vector index schema |
+| `embabel.dice.store.keep-unembedded` | `false` | Keep a proposition whose embed fails, without a vector; `embedMissing()` embeds it later |
 
 The index's label (`Proposition`), property (`embedding`), name (`Proposition_embedding_vector`), and
 similarity (cosine) aren't configurable — they're fixed by the `@VectorIndex` annotation on

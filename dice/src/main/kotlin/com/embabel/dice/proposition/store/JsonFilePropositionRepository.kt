@@ -56,10 +56,14 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * @param path the JSON file the store is persisted to and loaded from.
  * @param embeddingService optional embedder; when null, vector paths return empty results.
+ * @param keepUnembedded when true, a save whose embed fails stores the proposition without a vector
+ * instead of throwing; [embedMissing] embeds it later. False by default: the save then throws and
+ * changes nothing.
  */
 class JsonFilePropositionRepository @JvmOverloads constructor(
     private val path: Path,
     private val embeddingService: EmbeddingService? = null,
+    private val keepUnembedded: Boolean = false,
 ) : PropositionRepository, ProvenanceScanningSourceRevisionQueries {
 
     private val logger = LoggerFactory.getLogger(JsonFilePropositionRepository::class.java)
@@ -77,10 +81,28 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
     @Volatile
     private var reembedResumeFromId: String? = null
 
-    /** Starts where the last call stopped; see [PropositionRepository.reembedAll]. */
+    /**
+     * Starts where the last call stopped; see [PropositionRepository.reembedAll]. Saves without
+     * `keepUnembedded`, so a failed embed is reported rather than counted as re-embedded.
+     */
     override fun reembedAll(): PropositionReembedReport {
-        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }, ::save)
+        val attempt = reembed(findAll().startingAt(reembedResumeFromId) { it.id }) { store(it, keepUnembedded = false) }
         attempt.resumeFromId?.let { reembedResumeFromId = it }
+        return attempt.finish()
+    }
+
+    /** First id the last [embedMissing] did not attempt; the next call starts there. Not kept in the file. */
+    @Volatile
+    private var embedMissingResumeFromId: String? = null
+
+    /**
+     * Embeds the propositions with no vector; see [PropositionRepository.embedMissing]. Vectors are
+     * not kept in the file, so this writes nothing to it.
+     */
+    override fun embedMissing(): PropositionReembedReport {
+        val embedder = embeddingService ?: return PropositionReembedReport(propositions = 0, indexRecreated = false)
+        val attempt = embedWaiting(propositions.values, embeddings, writeLock, embedMissingResumeFromId, embedder, propositions::get)
+        attempt.resumeFromId?.let { embedMissingResumeFromId = it }
         return attempt.finish()
     }
 
@@ -94,9 +116,9 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
      *
      * A FAILED EMBED DOES NOT STOP THE REPOSITORY STARTING. The proposition is still loaded and
      * served by every non-vector read; it simply has no vector, so vector search does not find it.
-     * The failures are logged at WARN with their ids, and a later [reembedAll] (or re-saving the
-     * proposition) retries them. Refusing to construct over one embedding hiccup would make the
-     * whole store unreadable for the sake of one index entry.
+     * The failures are logged at WARN with their ids, and a later [embedMissing] or [reembedAll] (or
+     * re-saving the proposition) retries them. Refusing to construct over one embedding hiccup would
+     * make the whole store unreadable for the sake of one index entry.
      */
     init {
         if (Files.exists(path)) {
@@ -122,7 +144,7 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
         if (failures.isEmpty()) return
         logger.warn(
             "{} of {} proposition(s) from {} could not be embedded on load, and {} were not attempted after " +
-                "repeated failures; they are stored but absent from vector search until reembedAll retries " +
+                "repeated failures; they are stored but absent from vector search until embedMissing embeds " +
                 "them. failed ids={}: {}",
             failures.size, loaded.size, path, notAttempted, failures.map { it.first }, failures.first().second.message,
         )
@@ -150,23 +172,28 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
     /** Vector search only works when an embedder was supplied; otherwise the type claims it but can't. */
     override val supportsVector: Boolean get() = embeddingService != null
 
-    override fun save(proposition: Proposition): Proposition = synchronized(writeLock) {
+    /**
+     * Embeds first, then stores and writes the file. With `keepUnembedded`, a failing embedder does
+     * not stop the save: the proposition is stored without a vector (a vector of its previous text
+     * is dropped) and [embedMissing] embeds it later.
+     */
+    override fun save(proposition: Proposition): Proposition = store(proposition, keepUnembedded)
+
+    private fun store(proposition: Proposition, keepUnembedded: Boolean): Proposition = synchronized(writeLock) {
         // Embed first, before touching the maps: a failing embedder (remote service down, rate limit)
         // must not leave the in-memory state ahead of disk. Computing the vector up front keeps the
         // whole save all-or-nothing.
-        val newEmbedding = embeddingService?.embed(proposition.text)
+        val newEmbedding = embeddingService?.vectorForSave(proposition, keepUnembedded, logger)
         val previous = propositions.put(proposition.id, proposition)
-        val previousEmbedding = newEmbedding?.let { embeddings.put(proposition.id, it) }
+        val previousEmbedding = embeddings[proposition.id]
+        if (embeddingService != null) embeddings.recordSaved(proposition, previous?.text, newEmbedding)
         try {
             flush()
         } catch (e: Exception) {
             logger.warn("Flush failed while saving proposition {}; rolling back in-memory state", proposition.id.take(8), e)
             // Keep in-memory state consistent with disk: undo the mutation on flush failure.
             if (previous == null) propositions.remove(proposition.id) else propositions[proposition.id] = previous
-            if (embeddingService != null) {
-                if (previousEmbedding == null) embeddings.remove(proposition.id)
-                else embeddings[proposition.id] = previousEmbedding
-            }
+            if (previousEmbedding == null) embeddings.remove(proposition.id) else embeddings[proposition.id] = previousEmbedding
             throw e
         }
         proposition

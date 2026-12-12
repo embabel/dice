@@ -89,4 +89,5 @@ Other knobs:
 | `embabel.dice.store.decay.k` | `2.0` | Decay rate multiplier |
 | `embabel.dice.store.decay.prune-stale` | `false` | Hard-delete STALE propositions during sweep |
 | `embabel.dice.store.vector-index.enabled` | `true` | Whether to register the vector index schema |
+| `embabel.dice.store.keep-unembedded` | `false` | Keep a proposition whose embed fails, without a vector; `embedMissing()` embeds it later |
 | `embabel.dice.store.vector-index.similarity-function` | `cosine` | Vector similarity function |
