@@ -27,6 +27,7 @@ import org.drivine.manager.load
 import org.drivine.query.QuerySpecification
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -155,6 +156,43 @@ class DrivinePropositionRunLinkStoreContractIntegrationTest : AbstractPropositio
 
         assertThrows<StaleObjectException> {
             graphObjectManager.save(loaded, DrivinePropositionRepository.REPLACE_MENTIONS)
+        }
+    }
+
+    @Test
+    fun `unlinking removes the edge from the graph and leaves both endpoints`() {
+        val key = ExtractionRunKey(tenant, ExtractionRunRef(fixtureRunIds.first()))
+        val propositionId = fixturePropositionIds.first()
+        linkStore.link(key, listOf(propositionId))
+
+        assertEquals(1, linkStore.unlink(key, listOf(propositionId)))
+        assertEquals(0L, edgeCount(propositionId, key.runRef.runId), "the edge is gone from the graph")
+        assertEquals(0, linkStore.unlink(key, listOf(propositionId)), "a second unlink removes nothing")
+
+        assertNotNull(graphObjectManager.load<PropositionView>(propositionId), "the proposition stays")
+        assertNotNull(runStore.findRun(key), "the run stays")
+        assertEquals(emptyList<ExtractionRunRef>(), linkStore.runsOf(tenant, propositionId, 10))
+    }
+
+    /**
+     * Removing a link marks the proposition's stamp the same way creating one does, so a view loaded
+     * before the unlink cannot be saved over it. An unlink that removes nothing leaves the stamp alone.
+     */
+    @Test
+    fun `a save of a loaded proposition is refused after it is unlinked from a run`() {
+        val key = ExtractionRunKey(tenant, ExtractionRunRef(fixtureRunIds.first()))
+        val propositionId = fixturePropositionIds.first()
+
+        val beforeNoOp = requireNotNull(graphObjectManager.load<PropositionView>(propositionId))
+        assertEquals(0, linkStore.unlink(key, listOf(propositionId)))
+        graphObjectManager.save(beforeNoOp, DrivinePropositionRepository.REPLACE_MENTIONS)
+
+        linkStore.link(key, listOf(propositionId))
+        val beforeUnlink = requireNotNull(graphObjectManager.load<PropositionView>(propositionId))
+        assertEquals(1, linkStore.unlink(key, listOf(propositionId)))
+
+        assertThrows<StaleObjectException> {
+            graphObjectManager.save(beforeUnlink, DrivinePropositionRepository.REPLACE_MENTIONS)
         }
     }
 

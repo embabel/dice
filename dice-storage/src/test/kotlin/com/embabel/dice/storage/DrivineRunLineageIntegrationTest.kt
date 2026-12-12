@@ -379,6 +379,87 @@ class DrivineRunLineageIntegrationTest {
     }
 
     @Test
+    fun `an unlink whose batch changes under the delete removes nothing and says so`() {
+        // The window of the test above, on the delete. This store's preflight reports both
+        // propositions in scope and then deletes one, as a concurrent writer could between the check
+        // and the delete. Without the count guard in DELETE_LINKS the surviving proposition would
+        // lose its link even though the call throws.
+        val theRun = run("unlink-toctou")
+        runStore.save(theRun)
+        val survives = repository.save(extracted("minted-unlink-survives", "unlink-survives"))
+        val vanishes = repository.save(extracted("minted-unlink-vanishes", "unlink-vanishes"))
+        linkStore.link(theRun.key(), listOf(survives.id, vanishes.id))
+
+        val racing = object : DrivinePropositionRunLinkStore(persistenceManager) {
+            override fun propositionsInContext(contextIdValue: String, ids: List<String>): Set<String> {
+                val seen = super.propositionsInContext(contextIdValue, ids)
+                persistenceManager.execute(
+                    QuerySpecification
+                        .withStatement("MATCH (p:Proposition {id: \$id}) DETACH DELETE p")
+                        .bind(mapOf("id" to vanishes.id)),
+                )
+                return seen
+            }
+        }
+
+        val rejected = assertThrows(PropositionRunLinkScopeException::class.java) {
+            racing.unlink(theRun.key(), listOf(survives.id, vanishes.id))
+        }
+
+        assertEquals(listOf(vanishes.id), rejected.propositionIds, "the message names what vanished")
+        assertEquals(
+            1L,
+            count(
+                "MATCH (:Proposition {id: \$id})-[r:PRODUCED_BY_RUN]->() RETURN count(r) AS c",
+                mapOf("id" to survives.id),
+            ),
+            "the proposition that survived keeps its link",
+        )
+    }
+
+    @Test
+    fun `an unlink rejected inside a caller's transaction leaves the link and does not condemn the caller`() {
+        // The unlink half of the ambient-transaction test above: a scope rejection is thrown from
+        // Kotlin after healthy statements, so the caller can catch it and still commit.
+        // The caller saves and links its proposition inside the block, so a rolled-back caller
+        // shows up in the counts after it.
+        val theRun = run("unlink-in-tx")
+        runStore.save(theRun)
+
+        TransactionTemplate(transactionManager).execute { status ->
+            val stored = repository.save(extracted("minted-unlink-in-tx", "unlink-in-tx"))
+            linkStore.link(theRun.key(), listOf(stored.id))
+            val outcome = runCatching { linkStore.unlink(theRun.key(), listOf(stored.id, "prop-nobody-holds")) }
+
+            assertTrue(
+                outcome.exceptionOrNull() is PropositionRunLinkScopeException,
+                "the batch is rejected for the id nobody holds, was ${outcome.exceptionOrNull()}",
+            )
+            assertFalse(
+                status.isRollbackOnly,
+                "a rejected unlink must not have condemned the caller's transaction",
+            )
+        }
+
+        assertEquals(
+            1L,
+            count(
+                "MATCH (p:Proposition {id: \$id}) RETURN count(p) AS c",
+                mapOf("id" to "minted-unlink-in-tx"),
+            ),
+            "the caller's own write committed",
+        )
+        assertEquals(
+            1L,
+            count(
+                "MATCH (:Proposition {id: \$id})-[r:PRODUCED_BY_RUN]->() RETURN count(r) AS c",
+                mapOf("id" to "minted-unlink-in-tx"),
+            ),
+            "the caller's link committed and the rejected batch removed nothing",
+        )
+    }
+
+    @Test
     fun `deleting a proposition takes its run links with it and leaves the run standing`() {
         val theRun = run("lineage-delete")
         runStore.save(theRun)

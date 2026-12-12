@@ -49,7 +49,8 @@ import org.slf4j.LoggerFactory
  * that logs once at `warn`, not on every link. A host running this store in production is
  * accepting that the lineage of a run older than the cap is gone for good. Retention is a real,
  * durable policy on the graph-backed store; this one exists so a host can record lineage before it
- * has one of those.
+ * has one of those. A run the run store has forgotten is rejected by [unlink] even while [runsOf]
+ * still names it.
  *
  * Nothing here survives the JVM, and two instances know nothing about each other.
  *
@@ -104,6 +105,24 @@ class InMemoryPropositionRunLinkStore @JvmOverloads constructor(
         }
     }
 
+    override fun unlink(key: ExtractionRunKey, propositionIds: Collection<String>): Int {
+        val ids = propositionIds.distinct()
+        if (ids.isEmpty()) return 0
+        synchronized(lock) {
+            runStore.findRun(key) ?: throw ExtractionRunNotFoundException(key)
+            // The same scope check as link, made in full before anything is removed, so a rejected
+            // batch leaves every link where it was.
+            val outOfScope = ids.filterNot { inContext(it, key.contextId) }
+            if (outOfScope.isNotEmpty()) {
+                throw PropositionRunLinkScopeException(key, outOfScope)
+            }
+            val linked = byRun[key] ?: return 0
+            val removed = ids.count { linked.remove(it) }
+            if (linked.isEmpty()) byRun.remove(key)
+            return removed
+        }
+    }
+
     /**
      * The proposition ids linked to [key], as a copy. Empty when the run has no links.
      *
@@ -118,12 +137,13 @@ class InMemoryPropositionRunLinkStore @JvmOverloads constructor(
     /**
      * Removes the links from [key] to [propositionIds] and drops the run's entry when none are left.
      *
-     * An id the run is not linked to is ignored.
+     * An id the run is not linked to is ignored. Unlike [unlink], it checks nothing: the undo path of
+     * a failed persist unit calls it, when some of the ids may never have been stored.
      *
      * @param key The run to unlink from.
      * @param propositionIds The proposition ids to unlink.
      */
-    internal fun unlink(key: ExtractionRunKey, propositionIds: Collection<String>) {
+    internal fun dropLinks(key: ExtractionRunKey, propositionIds: Collection<String>) {
         synchronized(lock) {
             val linked = byRun[key] ?: return
             linked.removeAll(propositionIds.toSet())

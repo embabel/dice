@@ -203,10 +203,19 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionRunLinkSto
 	public fun aLinkIsReadableFromBothEnds ()V
 	public fun aLinkNamingAPropositionNobodyHoldsIsRejectedAndWritesNothing ()V
 	public fun aLinkToADeletedPropositionDisappearsFromBothReads ()V
+	public fun aMixedBatchCountsOnlyTheLinkItRemoved ()V
 	public fun aReadForAnUnknownPropositionOrRunIsEmptyRatherThanAnError ()V
 	public fun aRepeatedIdInOneCallIsOneLink ()V
+	public fun aRepeatedIdInOneUnlinkCountsOnce ()V
 	public fun aRunCannotClaimANeighboursProposition ()V
+	public fun aSecondUnlinkRemovesNothing ()V
 	public fun anEmptyBatchIsANoOp ()V
+	public fun anEmptyUnlinkIsANoOp ()V
+	public fun anUnlinkAgainstARunThisTenantDoesNotHoldIsRejected ()V
+	public fun anUnlinkLeavesTheNeighboursLinksUnderTheSameRunIdAlone ()V
+	public fun anUnlinkNamingANeighboursPropositionIsRejectedAndRemovesNothing ()V
+	public fun anUnlinkNamingAPropositionNobodyHoldsIsRejectedAndRemovesNothing ()V
+	public fun anUnlinkedPairCanBeLinkedAgain ()V
 	public fun bothReadsAreBoundedAndOrderedById ()V
 	public fun bothReadsRejectALimitThatIsNotPositive ()V
 	protected abstract fun deleteProposition (Ljava/lang/String;)V
@@ -229,6 +238,8 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionRunLinkSto
 	protected final fun runIn (Ljava/lang/String;Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/ExtractionRun;
 	protected abstract fun store ()Lcom/embabel/dice/proposition/extraction/PropositionRunLinkStore;
 	public fun theSinglePropositionConvenienceWritesTheSameLink ()V
+	public fun unlinkRemovesExactlyTheNamedLinks ()V
+	public fun unlinkingAPropositionTheRunIsNotLinkedToAnswersZero ()V
 }
 
 public abstract class com/embabel/dice/conformance/AbstractPropositionStoreContractTest {

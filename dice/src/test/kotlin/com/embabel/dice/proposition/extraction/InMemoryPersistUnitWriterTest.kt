@@ -334,7 +334,7 @@ class InMemoryPersistUnitWriterTest {
         val key = run("run-1")
         stores.claims.save(proposition("Alice was here first", "p0"))
         stores.links.link(key, listOf("p0"))
-        // p-1 exists before the unit, so after the claims are restored only the unlink removes its new link.
+        // p-1 exists before the unit, so after the claims are restored only dropLinks removes its new link.
         val oldClaim = proposition("Alice likes coffee", "p-1")
         stores.claims.save(oldClaim)
         val unit = aliceUnit().withRun(key)

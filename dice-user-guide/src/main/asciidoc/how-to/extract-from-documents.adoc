@@ -183,6 +183,28 @@ sequential writer, built from the repositories the extractor already has.
 NOTE: `PersistUnit`, `PersistUnitWriter` and `PersistOutcome` are experimental. Their API may change
 before 1.0.
 
+==== Take back one run's support for a claim
+
+`PropositionRunLinkStore.unlink` removes the links between one run and the named propositions, in that run's tenant, and leaves the propositions, the run and the run's other links in place. It returns how many links it removed, so a repeat call returns 0, and an empty list removes nothing. Use it when one run's source no longer supports a claim but other evidence still does. The in-memory and Neo4j stores support it, and a store that does not throws `UnsupportedOperationException`.
+
+[source,java]
+----
+ExtractionRunKey run = ExtractionRunKey.of(tenantId, runId);
+int removed = runLinkStore.unlink(run, List.of(propositionId));
+----
+
+The same call in Kotlin:
+
+[source,kotlin]
+----
+val removed = runLinkStore.unlink(ExtractionRunKey(contextId, ExtractionRunRef(runId)), listOf(propositionId))
+----
+
+`unlink` throws `ExtractionRunNotFoundException` when the run is not in the tenant, or `PropositionRunLinkScopeException` when an id names no proposition in the tenant, and it removes nothing when either is thrown.
+
+NOTE: `PropositionRunLinkStore` is experimental. Its API may change
+before 1.0.
+
 ==== Only process what changed
 
 For a corpus that grows, use incremental analysis rather than reprocessing. `ChunkHistoryStore`
