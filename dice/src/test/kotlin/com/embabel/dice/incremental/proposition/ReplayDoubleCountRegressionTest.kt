@@ -20,6 +20,8 @@ import com.embabel.agent.api.common.CreationExample
 import com.embabel.agent.api.common.PromptRunner
 import com.embabel.agent.core.ContextId
 import com.embabel.agent.core.DataDictionary
+import com.embabel.agent.rag.model.Chunk
+import com.embabel.agent.rag.model.SimpleNamedEntityData
 import com.embabel.agent.rag.service.NamedEntityDataRepository
 import com.embabel.agent.rag.service.RelationshipData
 import com.embabel.agent.rag.service.RetrievableIdentifier
@@ -31,6 +33,7 @@ import com.embabel.dice.common.PropositionReinforced
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
 import com.embabel.dice.common.support.Sha256ContentHasher
+import com.embabel.dice.incremental.BookmarkKey
 import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalSource
 import com.embabel.dice.incremental.IncrementalSourceFormatter
@@ -53,7 +56,6 @@ import com.embabel.dice.provenance.ContentAddressedLocator
 import com.embabel.dice.provenance.ProvenanceEntry
 import com.embabel.dice.spi.CandidatePair
 import com.embabel.dice.text2graph.builder.Person
-import com.embabel.agent.rag.model.Chunk
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -142,12 +144,14 @@ class ReplayDoubleCountRegressionTest {
             override fun getItems(start: Int, end: Int): List<String> = messages.subList(start, end).toList()
         }
 
+        private val historyStore = InMemoryChunkHistoryStore()
+
         private val analyzer = PropositionIncrementalAnalyzer(
             pipeline = PropositionPipeline
                 .withExtractor(extractor())
                 .withRevision(LlmPropositionReviser(llmOptions = mockk(), ai = mockk()), repository)
                 .withEventListener { events.add(it) },
-            historyStore = InMemoryChunkHistoryStore(),
+            historyStore = historyStore,
             formatter = object : IncrementalSourceFormatter<String> {
                 override fun format(items: List<String>): String = items.joinToString("\n")
             },
@@ -191,6 +195,12 @@ class ReplayDoubleCountRegressionTest {
             }
             return saved!!
         }
+
+        /** The source position the next window continues from, or null when no window was recorded. */
+        fun bookmark(): Int? = historyStore.getLastBookmark(BookmarkKey(contextId, "conv"))?.endIndex
+
+        /** The source item ids of the window chunk [result] came from, in label order. */
+        fun itemIdsOf(result: ChunkPropositionResult): List<String> = WindowItems.of(lastChunk(result)).map { it.itemId }
 
         /** The window chunk [result] came from. */
         fun lastChunk(result: ChunkPropositionResult): Chunk = seenChunks.getValue(result.chunkId)
@@ -265,6 +275,7 @@ class ReplayDoubleCountRegressionTest {
         conversation.reply = byItemText("Acme" to alice)
         conversation.messages += "Alice: I work at Acme."
         conversation.windowSavedThenCrashed()
+        assertEquals(null, conversation.bookmark(), "the crashed window is not recorded")
         val before = conversation.stored(alice)
         assertEquals(listOf(conversation.itemId(0)), before.grounding)
         assertEquals(listOf(conversation.itemEntry(0)), before.provenanceEntries)
@@ -273,6 +284,7 @@ class ReplayDoubleCountRegressionTest {
         conversation.messages += "Bob: Nice to hear."
         val retried = conversation.window()
 
+        assertEquals(listOf("conv#0", "conv#1"), conversation.itemIdsOf(retried), "the retry reads [m1, m2]")
         assertReplay(
             conversation, retried, alice, before,
             grounding = listOf(conversation.itemId(0)),
@@ -294,7 +306,8 @@ class ReplayDoubleCountRegressionTest {
         conversation.messages += "Bob: Good for you."
         val second = conversation.window()
 
-        assertEquals(2, WindowItems.of(conversation.lastChunk(second)).size, "the second window is [m2, m3]")
+        assertEquals(listOf("conv#1", "conv#2"), conversation.itemIdsOf(second), "the second window is [m2, m3]")
+        assertNotEquals(first.chunkId, second.chunkId)
         assertReplay(
             conversation, second, alice, before,
             grounding = listOf(conversation.itemId(1)),
@@ -402,7 +415,10 @@ class ReplayDoubleCountRegressionTest {
         assertEquals(savedInFirst, first.stored(alice))
         val savedInSecond = second.stored(alice)
         assertNotEquals(savedInFirst.id, savedInSecond.id)
+        assertEquals(listOf(first.itemId(0)), savedInFirst.grounding)
+        assertEquals(listOf(first.itemEntry(0)), savedInFirst.provenanceEntries)
         assertEquals(listOf(second.itemId(0)), savedInSecond.grounding)
+        assertNotEquals(savedInFirst.grounding, savedInSecond.grounding)
         assertEquals(listOf(second.itemEntry(0)), savedInSecond.provenanceEntries)
         assertEquals(0, savedInSecond.reinforceCount)
     }
@@ -472,10 +488,20 @@ class ReplayDoubleCountRegressionTest {
             text = "Bob met Alice",
             mentions = emptyList(),
             confidence = modelConfidence,
-            grounding = listOf("window-chunk-1"),
+            grounding = listOf("window-chunk-1", "source-document"),
+        )
+        // A node that does exist is wired, so the skips below are not the service skipping everything.
+        entities.save(
+            SimpleNamedEntityData(
+                id = "source-document",
+                name = "Source document",
+                description = "Source document",
+                labels = setOf("Person", "__Entity__"),
+                properties = emptyMap(),
+            ),
         )
         val report = GroundingWiringService(entities).wire(listOf(stored, windowGrounded))
-        assertEquals(GroundingWiringService.GroundingReport(2, 3, 0, 3, 0), report)
+        assertEquals(GroundingWiringService.GroundingReport(2, 4, 1, 3, 0), report)
     }
 
     @Test
