@@ -39,6 +39,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -313,6 +314,84 @@ class DrivineDuplicateGroundingIntegrationTest {
         assertEquals(emptyList<Proposition>(), repository.findByGrounding("g2").filter { it.text == bob })
         assertEquals(1, nodesWithText(alice), "exactly one node holds the original text")
         assertTrue("g2" in repository.findById(idOfNodeWithText(alice))!!.grounding)
+    }
+
+    /**
+     * B tries to take A's text. That is an update of B, and the `(contextId, text)` constraint
+     * refuses it. The save fails as it is: B's grounding must not be handed to A as if B had been a
+     * new copy of A's fact.
+     */
+    @Test
+    fun `E10 a refused text update of one proposition moves nothing onto the one that holds the text`() {
+        val alice = "Alice works at Acme"
+        val bob = "Bob works at Acme"
+        val a = repository.save(prop(grounding = listOf("g1"), provenance = emptyList(), text = alice))
+        val b = repository.save(prop(grounding = listOf("g2"), provenance = emptyList(), text = bob))
+        val stampOfA = stampOf(a.id)
+        val stampOfB = stampOf(b.id)
+
+        val failure = assertThrows(RuntimeException::class.java) { repository.save(b.copy(text = alice)) }
+
+        assertTrue(Neo4jErrors.isUniquenessViolation(failure), "the constraint's own failure comes back; got $failure")
+        val storedA = repository.findById(a.id)!!
+        assertEquals(listOf("g1"), storedA.grounding)
+        assertEquals(alice, storedA.text)
+        assertEquals(stampOfA, stampOf(a.id), "nothing was written to A")
+        val storedB = repository.findById(b.id)!!
+        assertEquals(bob, storedB.text)
+        assertEquals(listOf("g2"), storedB.grounding)
+        assertEquals(stampOfB, stampOf(b.id), "nothing was written to B")
+        assertEquals(1, nodesWithText(alice))
+        assertEquals(1, nodesWithText(bob))
+    }
+
+    /**
+     * Writer A finds the stored fact and sees g2 and e2 as new. Just before A loads it again to
+     * write, another writer adds both and commits. By then A has nothing left to add, so it must not
+     * embed, save the node, or write evidence again.
+     */
+    @Test
+    fun `E11 a checked reload that already holds the incoming grounding and evidence writes nothing`() {
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
+        val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+        val embeds = AtomicInteger()
+        val counting = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                embeds.incrementAndGet()
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, counting, transactionManager)
+        val loads = AtomicInteger()
+        var stampAfterOtherWriter: String? = null
+        writerA.beforeCheckedLoad = {
+            if (loads.incrementAndGet() == 1) {
+                // Commits on another thread, because on A's thread the save would join A's transaction.
+                stampAfterOtherWriter = executor.submit<String?> {
+                    val current = other.findById(stored.id)!!
+                    other.save(current.copy(grounding = current.grounding + "g2", provenanceEntries = current.provenanceEntries + e2))
+                    stampOf(stored.id)
+                }.get(60, TimeUnit.SECONDS)
+                embeds.set(0)
+            }
+        }
+        val result = try {
+            writerA.save(prop(grounding = listOf("g2"), provenance = listOf(e2)))
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(1, loads.get(), "one checked load, and no retry")
+        assertEquals(stored.id, result.id)
+        assertEquals(0, embeds.get(), "nothing new to write, so nothing to embed")
+        assertNotNull(stampAfterOtherWriter)
+        assertEquals(stampAfterOtherWriter, stampOf(stored.id), "the node's stamp moves on any write")
+        val reloaded = repository.findById(stored.id)!!
+        assertEquals(listOf("g1", "g2"), reloaded.grounding)
+        assertEquals(setOf(e1, e2), reloaded.provenanceEntries.toSet())
+        assertEquals(2L, edgeCount(stored.id, "DERIVED_FROM"))
+        assertEquals(1, nodesWithText())
     }
 
     /** Saves S (grounding g1, entry e1), then P with a new id (grounding g2, entry e2). */
