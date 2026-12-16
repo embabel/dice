@@ -299,7 +299,7 @@ class DrivinePropositionRepository(
                 "Dedup: proposition already present as {} in context {} — reusing: '{}'",
                 existingId, contextId, text,
             )
-            mergeDeduplicatedProvenance(existing, proposition.provenanceEntries)
+            mergeDeduplicatedProvenance(existing, proposition.provenanceEntries, proposition.grounding)
         } else {
             // An update lands on its own node even when a same-text sibling exists. If that sibling is
             // also ACTIVE, this mints a second live copy of the same fact (only reachable without the
@@ -320,25 +320,30 @@ class DrivinePropositionRepository(
 
     /**
      * Re-find the winner after a cross-instance uniqueness race and union the losing writer's
-     * evidence into it. The relationship MERGE is keyed by evidence identity, so a retry is a no-op.
+     * evidence and grounding ids into it. The relationship MERGE is keyed by evidence identity and a
+     * grounding id the winner holds is not added again, so a retry is a no-op.
      */
     private fun recoverDuplicate(proposition: Proposition): Proposition? {
         val winnerId = findDuplicateId(proposition) ?: return null
         val winner = findById(winnerId) ?: return null
-        return mergeDeduplicatedProvenance(winner, proposition.provenanceEntries)
+        return mergeDeduplicatedProvenance(winner, proposition.provenanceEntries, proposition.grounding)
     }
 
     /**
-     * Union evidence from a deduplicated insert into its winner.
+     * Union evidence and grounding ids from a deduplicated insert into its winner.
      *
      * Without this, a second extraction that produced identical text over a newer revision of the
      * source would be answered with the existing proposition and its evidence dropped on the floor,
-     * so the newer revision would never be queryable. A genuinely new entry is a metadata change and
-     * advances `lastTouched`; an exact replay finds nothing novel and stays a no-op.
+     * so the newer revision would never be queryable. The same holds for grounding: each incoming
+     * grounding id the winner does not hold is appended after the winner's own, in incoming order, so
+     * a later read of that grounding finds the winner. A genuinely new entry or grounding id is a
+     * metadata change and advances `lastTouched`; an exact replay finds nothing novel and stays a
+     * no-op.
      */
     private fun mergeDeduplicatedProvenance(
         winner: Proposition,
         incomingEntries: List<ProvenanceEntry>,
+        incomingGrounding: List<String>,
     ): Proposition {
         // Every incoming entry, whatever the novelty check goes on to say about it. "Already held"
         // means data-class equality, a locator's equality is its key, and a key can be ambiguous — a
@@ -350,19 +355,27 @@ class DrivinePropositionRepository(
         validateSourceIdentities(incomingEntries)
         val knownEntries = winner.provenanceEntries.toHashSet()
         val novelEntries = incomingEntries.filterNot(knownEntries::contains)
-        if (novelEntries.isEmpty()) return winner
+        val novelGrounding = incomingGrounding.distinct().filterNot(winner.grounding.toHashSet()::contains)
+        if (novelEntries.isEmpty() && novelGrounding.isEmpty()) return winner
         // Straight to the write: everything incoming was checked above, and the winner's own entries
         // riding along in the revised winner came out of the graph, so they have nothing left to
         // disagree with. Going through doPersist would re-read every source key this batch names.
         // The winner is loaded again for its stamp, so the write is refused, and tried again on what
         // is there, when another writer changed the winner in between.
+        // Grounding is unioned in the same checked write, so a concurrent writer's grounding is read
+        // again on a refused save rather than overwritten.
         val revisedWinner = reviseChecked(winner.id) { current ->
             val held = current.provenanceEntries.toHashSet()
             val novel = incomingEntries.filterNot(held::contains)
-            if (novel.isEmpty()) current else current.withProvenanceEntries(novel)
+            val grounded = incomingGrounding.distinct().filterNot(current.grounding.toHashSet()::contains)
+            var revised = current
+            if (novel.isNotEmpty()) revised = revised.withProvenanceEntries(novel)
+            if (grounded.isNotEmpty()) revised = revised.withGrounding(grounded)
+            revised
         }
-            // The winner was deleted in between: make it again, as an unchecked save does.
-            ?: return persistValidated(winner.withProvenanceEntries(novelEntries))
+            // The winner was deleted in between: make it again, as an unchecked save does, with the
+            // union of its grounding and the incoming grounding.
+            ?: return persistValidated(winner.withProvenanceEntries(novelEntries).withGrounding(novelGrounding))
         persistBeyondNode(revisedWinner)
         return findById(winner.id) ?: revisedWinner
     }
