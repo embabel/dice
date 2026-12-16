@@ -609,7 +609,8 @@ revision on its item entries. Queries match per entry. For incremental analysis,
 query finds a fact through its window entries, and a revisionless query finds it through its item
 entries. A fact that holds both kinds can be found by both, but a window entry matches a revision
 query only when it carries that revision. A source with no revision gives entries with a null
-revision, and only a revisionless query matches those (`ItemEvidenceSourceQueryTest`,
+revision. Both the source-key query and the revisionless query match those, and an exact-revision
+query leaves them out (`ItemEvidenceSourceQueryTest`,
 `DrivineItemEvidenceQueryIntegrationTest`).
 
 **REST.** Covered below.

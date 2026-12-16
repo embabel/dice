@@ -134,8 +134,9 @@ already there. So the rule does not promise exactly one entry per item.
 Attributed evidence carries no source revision. For an incremental run, an exact-revision query
 matches a fact only through its window entries. A revisionless query matches it through its item
 entries. A fact with both can match both queries, but a window entry matches a revision query only
-when it carries that revision. A source with no revision gives entries with a null revision, and
-only a revisionless query matches those. See [source-revisions.md](source-revisions.md).
+when it carries that revision. A source with no revision gives entries with a null revision. Both the
+source-key query and the revisionless query match those, and an exact-revision query leaves them
+out. See [source-revisions.md](source-revisions.md).
 
 ### Duplicates in one batch
 
