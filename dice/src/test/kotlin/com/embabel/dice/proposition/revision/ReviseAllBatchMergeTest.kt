@@ -1,0 +1,198 @@
+/*
+ * Copyright 2024-2026 Embabel Pty Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.embabel.dice.proposition.revision
+
+import com.embabel.agent.core.ContextId
+import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.provenance.ContentAddressedLocator
+import com.embabel.dice.provenance.ProvenanceEntry
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * When one batch holds the same fact twice in one context, once for each of two items,
+ * `reviseAll` merges the copies so the surviving proposition carries the evidence of both,
+ * whatever order the copies come in.
+ */
+class ReviseAllBatchMergeTest {
+
+    private val contextA = ContextId("a")
+    private val contextB = ContextId("b")
+    private val text = "Alice works at Acme"
+    private val m1 = "11111111-1111-4111-8111-111111111111"
+    private val m2 = "22222222-2222-4222-8222-222222222222"
+    private val locator = ContentAddressedLocator("source-L")
+
+    private fun entry(chunkId: String) =
+        ProvenanceEntry(locator = locator, chunkId = chunkId, contentHash = "hash-of-$chunkId")
+
+    /** The fact as stated for one item, with its own proposition id. */
+    private fun fact(item: String, context: ContextId = contextA, sentence: String = text) =
+        Proposition(
+            contextId = context,
+            text = sentence,
+            mentions = emptyList(),
+            confidence = 0.8,
+            grounding = listOf(item),
+        ).withProvenanceEntries(listOf(entry(item)))
+
+    private fun reviser() = LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk())
+
+    private fun revised(result: RevisionResult): Proposition = when (result) {
+        is RevisionResult.New -> result.proposition
+        is RevisionResult.Merged -> result.revised
+        is RevisionResult.Reinforced -> result.revised
+        else -> error("unexpected result: $result")
+    }
+
+    @Test
+    fun `E1 two copies for m1 and m2 against an empty store give one result holding both`() {
+        val first = fact(m1)
+        val second = fact(m2)
+        assertNotEquals(first.id, second.id)
+
+        val results = reviser().reviseAll(listOf(first, second), TestPropositionRepository(defaultScore = 0.97))
+
+        assertEquals(1, results.size, "results: $results")
+        val kept = revised(results.single())
+        assertEquals(listOf(m1, m2), kept.grounding)
+        assertEquals(listOf(entry(m1), entry(m2)), kept.provenanceEntries)
+        assertEquals(first.reinforceCount, kept.reinforceCount)
+    }
+
+    @Test
+    fun `E2 the copies in the other order give one result holding both in that order`() {
+        val results = reviser().reviseAll(
+            listOf(fact(m2), fact(m1)),
+            TestPropositionRepository(defaultScore = 0.97),
+        )
+
+        assertEquals(1, results.size, "results: $results")
+        val kept = revised(results.single())
+        assertEquals(listOf(m2, m1), kept.grounding)
+        assertEquals(listOf(entry(m2), entry(m1)), kept.provenanceEntries)
+    }
+
+    @Test
+    fun `E3 a stored fact on m1 is reinforced once by either order and a lone m1 is a replay`() {
+        for (batch in listOf(listOf(m1, m2), listOf(m2, m1))) {
+            val repository = TestPropositionRepository(defaultScore = 0.97)
+            val stored = fact(m1)
+            repository.save(stored)
+
+            val results = reviser().reviseAll(batch.map { fact(it) }, repository)
+
+            assertEquals(1, results.size, "batch $batch results: $results")
+            val result = results.single()
+            assertFalse(result.isReplay, "batch $batch result: $result")
+            val kept = revised(result)
+            assertEquals(stored.id, kept.id, "batch $batch")
+            assertEquals(stored.reinforceCount + 1, kept.reinforceCount, "batch $batch")
+            assertTrue(kept.grounding.containsAll(listOf(m1, m2)), "batch $batch grounding: ${kept.grounding}")
+            assertTrue(
+                kept.provenanceEntries.containsAll(listOf(entry(m1), entry(m2))),
+                "batch $batch entries: ${kept.provenanceEntries}",
+            )
+        }
+
+        val repository = TestPropositionRepository(defaultScore = 0.97)
+        val stored = fact(m1)
+        repository.save(stored)
+        val replay = reviser().reviseAll(listOf(fact(m1)), repository).single()
+        assertTrue(replay.isReplay, "result: $replay")
+        assertEquals(stored.reinforceCount, revised(replay).reinforceCount)
+    }
+
+    @Test
+    fun `E4 the same sentence in two contexts gives two results each with its own evidence`() {
+        val inA = fact(m1, context = contextA)
+        val inB = fact(m2, context = contextB)
+
+        val results = reviser().reviseAll(listOf(inA, inB), TestPropositionRepository(defaultScore = 0.97))
+
+        assertEquals(2, results.size, "results: $results")
+        val (keptA, keptB) = results.map(::revised)
+        assertEquals(contextA, keptA.contextId)
+        assertEquals(listOf(m1), keptA.grounding)
+        assertEquals(listOf(entry(m1)), keptA.provenanceEntries)
+        assertEquals(contextB, keptB.contextId)
+        assertEquals(listOf(m2), keptB.grounding)
+        assertEquals(listOf(entry(m2)), keptB.provenanceEntries)
+    }
+
+    @Test
+    fun `E5 a batch without duplicates revises each proposition as it came in`() {
+        val stored = fact(m1, sentence = "Bob lives in Paris")
+        val batch = listOf(
+            fact(m1, sentence = "Alice works at Acme"),
+            fact(m2, sentence = "Bob lives in Paris"),
+            fact(m2, sentence = "Carol owns a boat"),
+        )
+
+        fun run(): List<RevisionResult> {
+            val repository = TestPropositionRepository(defaultScore = 0.3)
+            repository.save(stored)
+            return reviser().reviseAll(batch, repository)
+        }
+
+        val results = run()
+        val again = run()
+
+        assertEquals(3, results.size, "results: $results")
+        assertEquals(results.map { it::class }, again.map { it::class })
+        assertTrue(results[0] is RevisionResult.New, "result: ${results[0]}")
+        assertTrue(results[1] is RevisionResult.Merged, "result: ${results[1]}")
+        assertTrue(results[2] is RevisionResult.New, "result: ${results[2]}")
+        for ((index, pair) in results.zip(again).withIndex()) {
+            val (one, other) = pair.first to pair.second
+            val kept = revised(one)
+            val keptAgain = revised(other)
+            assertEquals(keptAgain.id, kept.id, "result $index")
+            assertEquals(keptAgain.contextId, kept.contextId, "result $index")
+            assertEquals(keptAgain.text, kept.text, "result $index")
+            assertEquals(keptAgain.grounding, kept.grounding, "result $index")
+            assertEquals(keptAgain.provenanceEntries, kept.provenanceEntries, "result $index")
+            assertEquals(keptAgain.sourceIds, kept.sourceIds, "result $index")
+            assertEquals(keptAgain.reinforceCount, kept.reinforceCount, "result $index")
+            assertEquals(keptAgain.confidence, kept.confidence, "result $index")
+        }
+        for (index in listOf(0, 2)) {
+            val kept = revised(results[index])
+            assertEquals(batch[index].id, kept.id)
+            assertEquals(batch[index].grounding, kept.grounding)
+            assertEquals(batch[index].provenanceEntries, kept.provenanceEntries)
+            assertEquals(batch[index].reinforceCount, kept.reinforceCount)
+        }
+        assertEquals(stored.id, revised(results[1]).id)
+    }
+
+    @Test
+    fun `E6 three copies with a repeated item give one result without a repeat`() {
+        val copies = listOf(fact(m1), fact(m2), fact(m1))
+        assertEquals(3, copies.map { it.id }.distinct().size)
+
+        val results = reviser().reviseAll(copies, TestPropositionRepository(defaultScore = 0.97))
+
+        assertEquals(1, results.size, "results: $results")
+        val kept = revised(results.single())
+        assertEquals(listOf(m1, m2), kept.grounding)
+        assertEquals(listOf(entry(m1), entry(m2)), kept.provenanceEntries)
+        assertEquals(copies.first().reinforceCount, kept.reinforceCount)
+    }
+}
