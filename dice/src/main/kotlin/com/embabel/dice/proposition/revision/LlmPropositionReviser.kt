@@ -293,11 +293,12 @@ data class LlmPropositionReviser(
             byKey.merge(prop.contextId to canonicalize(prop.text), prop) { first, later ->
                 first.withGrounding(later.grounding)
                     .withProvenanceEntries(later.provenanceEntries)
+                    .let { it.copy(sourceIds = (it.sourceIds + later.sourceIds).distinct()) }
                     .let {
-                        it.copy(
-                            sourceIds = (it.sourceIds + later.sourceIds).distinct(),
-                            confidence = minOf(first.confidence, later.confidence),
-                        )
+                        // withConfidence always restarts the decay clock, so only call it when
+                        // the later copy actually lowers the confidence.
+                        val lowest = minOf(it.confidence, later.confidence)
+                        if (lowest != it.confidence) it.withConfidence(lowest) else it
                     }
             }
         }

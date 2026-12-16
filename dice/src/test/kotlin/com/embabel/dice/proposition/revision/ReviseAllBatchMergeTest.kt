@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.Instant
 
 /**
  * When one batch holds the same fact twice in one context, once for each of two items,
@@ -316,6 +317,29 @@ class ReviseAllBatchMergeTest {
             assertEquals(1, results.size, "'$one' vs '$other' results: $results")
             assertEquals(listOf(m1, m2), revised(results.single()).grounding, "'$one' vs '$other'")
         }
+    }
+
+    @Test
+    fun `R10 a merged confidence drop moves the decay anchor`() {
+        val old = Instant.parse("2020-01-01T00:00:00Z")
+
+        val dropped = reviser().reviseAll(
+            listOf(fact(m1).copy(confidence = 0.9, contentRevised = old), fact(m2).copy(confidence = 0.2)),
+            TestPropositionRepository(defaultScore = 0.3),
+        )
+        assertEquals(1, dropped.size, "results: $dropped")
+        val lowered = revised(dropped.single())
+        assertEquals(0.2, lowered.confidence)
+        assertTrue(lowered.contentRevised.isAfter(old), "contentRevised: ${lowered.contentRevised}")
+
+        val unchanged = reviser().reviseAll(
+            listOf(fact(m1).copy(confidence = 0.2, contentRevised = old), fact(m2).copy(confidence = 0.9)),
+            TestPropositionRepository(defaultScore = 0.3),
+        )
+        assertEquals(1, unchanged.size, "results: $unchanged")
+        val kept = revised(unchanged.single())
+        assertEquals(0.2, kept.confidence)
+        assertEquals(old, kept.contentRevised)
     }
 
     @Test
