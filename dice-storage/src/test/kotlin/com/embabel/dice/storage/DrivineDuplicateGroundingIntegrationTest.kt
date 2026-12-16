@@ -347,33 +347,23 @@ class DrivineDuplicateGroundingIntegrationTest {
 
     /**
      * Writer A finds the stored fact and sees g2 and e2 as new. Just before A loads it again to
-     * write, another writer adds both and commits. By then A has nothing left to add, so it must not
-     * embed, save the node, or write evidence again.
+     * write, another writer adds both and commits. A may still write once more (a known limit: the
+     * write is redundant, not wrong), but the stored fact ends with the union and nothing doubled.
      */
     @Test
-    fun `E11 a checked reload that already holds the incoming grounding and evidence writes nothing`() {
+    fun `E11 a checked reload that already holds the incoming grounding and evidence keeps the union`() {
         val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
         val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
         val executor = Executors.newSingleThreadExecutor()
-        val embeds = AtomicInteger()
-        val counting = object : EmbeddingService by embeddingService {
-            override fun embed(text: String): FloatArray {
-                embeds.incrementAndGet()
-                return embeddingService.embed(text)
-            }
-        }
-        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, counting, transactionManager)
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
         val loads = AtomicInteger()
-        var stampAfterOtherWriter: String? = null
         writerA.beforeCheckedLoad = {
             if (loads.incrementAndGet() == 1) {
                 // Commits on another thread, because on A's thread the save would join A's transaction.
-                stampAfterOtherWriter = executor.submit<String?> {
+                executor.submit {
                     val current = other.findById(stored.id)!!
                     other.save(current.copy(grounding = current.grounding + "g2", provenanceEntries = current.provenanceEntries + e2))
-                    stampOf(stored.id)
                 }.get(60, TimeUnit.SECONDS)
-                embeds.set(0)
             }
         }
         val result = try {
@@ -382,16 +372,59 @@ class DrivineDuplicateGroundingIntegrationTest {
             executor.shutdownNow()
         }
 
-        assertEquals(1, loads.get(), "one checked load, and no retry")
+        assertTrue(loads.get() >= 1, "the merge must reach the paused load; loads=${loads.get()}")
         assertEquals(stored.id, result.id)
-        assertEquals(0, embeds.get(), "nothing new to write, so nothing to embed")
-        assertNotNull(stampAfterOtherWriter)
-        assertEquals(stampAfterOtherWriter, stampOf(stored.id), "the node's stamp moves on any write")
         val reloaded = repository.findById(stored.id)!!
         assertEquals(listOf("g1", "g2"), reloaded.grounding)
         assertEquals(setOf(e1, e2), reloaded.provenanceEntries.toSet())
         assertEquals(2L, edgeCount(stored.id, "DERIVED_FROM"))
         assertEquals(1, nodesWithText())
+    }
+
+    /**
+     * Writer A saves P, a new id with no same-text duplicate, so A takes it for an insert. While A
+     * embeds, just before its write, another writer commits two things: a proposition W that holds
+     * P's text, and a proposition under P's own id with other text. A's write is now an update of
+     * that id, and the constraint refuses it because W holds the text. The save must fail as it is:
+     * P's grounding must not be merged into W, and the proposition under P's id is left alone.
+     */
+    @Test
+    fun `E12 an insert whose id another writer creates before the write is not recovered into the duplicate`() {
+        val claimedText = "Carol works at Acme"
+        val incoming = prop(grounding = listOf("g2"), provenance = emptyList(), text = TEXT)
+        val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+        val embeds = AtomicInteger()
+        var winnerId: String? = null
+        val interfering = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                if (embeds.getAndIncrement() == 0) {
+                    // Commits on another thread, because on A's thread the save would join A's transaction.
+                    winnerId = executor.submit<String> {
+                        other.save(incoming.copy(text = claimedText, grounding = listOf("g9")))
+                        other.save(prop(grounding = listOf("g1"), provenance = emptyList(), text = TEXT)).id
+                    }.get(60, TimeUnit.SECONDS)
+                }
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, interfering, transactionManager)
+
+        val failure = try {
+            assertThrows(RuntimeException::class.java) { writerA.save(incoming) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertTrue(Neo4jErrors.isUniquenessViolation(failure), "the constraint's own failure comes back; got $failure")
+        assertNotNull(winnerId)
+        val winner = repository.findById(winnerId!!)!!
+        assertEquals(listOf("g1"), winner.grounding, "nothing of the failed save lands on the duplicate")
+        val claimed = repository.findById(incoming.id)!!
+        assertEquals(claimedText, claimed.text)
+        assertEquals(listOf("g9"), claimed.grounding)
+        assertEquals(1, nodesWithText())
+        assertEquals(emptyList<String>(), repository.findByGrounding("g2").map { it.id })
     }
 
     /** Saves S (grounding g1, entry e1), then P with a new id (grounding g2, entry e2). */

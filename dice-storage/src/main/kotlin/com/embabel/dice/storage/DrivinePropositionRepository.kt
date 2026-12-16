@@ -274,13 +274,12 @@ class DrivinePropositionRepository(
         }
         val contextId = proposition.contextId.value
         return synchronized(lockFor(contextId, text)) {
-            // Decided inside the attempt and kept, not asked again after the rollback: by then the
-            // proposition could have been deleted, and its update would look like an insert.
+            // How the attempt classified the save, kept from before its write. It is not asked again
+            // after the rollback, where a deleted proposition would make an update look like an insert.
             var wasUpdate = false
             try {
                 txTemplate.execute {
-                    wasUpdate = existsById(proposition.id)
-                    findOrPersist(proposition, contextId, text, isUpdate = wasUpdate)
+                    findOrPersist(proposition, contextId, text, classified = { wasUpdate = it })
                 }!!
             } catch (e: RuntimeException) {
                 // Neo4jErrors tells this cross-instance race apart from a real failure by the
@@ -291,10 +290,14 @@ class DrivinePropositionRepository(
                 // into the other one would hand it this proposition's grounding and evidence.
                 if (wasUpdate) throw e
                 // Cross-instance race: another writer inserted the same (contextId, text) and the DB
-                // (contextId, text) uniqueness constraint rejected ours. The dupe now exists — reuse
+                // (contextId, text) uniqueness constraint rejected ours. The dupe now exists, so reuse
                 // it, in a transaction of its own so the failed attempt cannot roll this back.
-                logger.debug("Dedup constraint hit for context {} — reusing existing: '{}'", contextId, text)
-                txTemplate.execute { recoverDuplicate(proposition) } ?: throw e
+                logger.debug("Dedup constraint hit for context {}, reusing existing: '{}'", contextId, text)
+                txTemplate.execute {
+                    // Another writer can create this id between the classification and the write,
+                    // which turns the insert into an update. Then the failure is the save's own.
+                    if (existsById(proposition.id)) null else recoverDuplicate(proposition)
+                } ?: throw e
             }
         }
     }
@@ -304,10 +307,12 @@ class DrivinePropositionRepository(
         contextId: String,
         text: String,
         reselected: Boolean = false,
-        isUpdate: Boolean = existsById(proposition.id),
+        classified: (isUpdate: Boolean) -> Unit = {},
     ): Proposition {
         val existingId = findDuplicateId(proposition)
         val existing = existingId?.let(::findById)
+        val isUpdate = existsById(proposition.id)
+        classified(isUpdate)
         // A same-text sibling only collapses a brand-new insert (parallel writers minting one fact as
         // two ids). An in-place update — reinforce, status change, dedup fold — must write to its own
         // node, never redirect to the sibling and drop the update. The (contextId, text) constraint
@@ -415,26 +420,19 @@ class DrivinePropositionRepository(
         // is there, when another writer changed the winner in between.
         // Grounding is unioned in the same checked write, so a concurrent writer's grounding is read
         // again on a refused save rather than overwritten.
-        val outcome = reviseChecked(winner.id) { current ->
+        val revisedWinner = reviseChecked(winner.id) { current ->
             requireSameClaim(current)
             val held = current.provenanceEntries.toHashSet()
             val novel = incomingEntries.filterNot(held::contains)
             val grounded = incomingGrounding.distinct().filterNot(current.grounding.toHashSet()::contains)
-            // Another writer added all of it since the winner was first read: nothing to write.
-            if (novel.isEmpty() && grounded.isEmpty()) return@reviseChecked null
             var revised = current
             if (novel.isNotEmpty()) revised = revised.withProvenanceEntries(novel)
             if (grounded.isNotEmpty()) revised = revised.withGrounding(grounded)
             revised
         }
-        val revisedWinner = when (outcome) {
-            is CheckedRevision.Saved -> outcome.proposition
-            is CheckedRevision.Unchanged -> return outcome.proposition
             // The winner was deleted in between: make it again, as an unchecked save does, with the
             // union of its grounding and the incoming grounding.
-            CheckedRevision.Missing ->
-                return persistValidated(winner.withProvenanceEntries(novelEntries).withGrounding(novelGrounding))
-        }
+            ?: return persistValidated(winner.withProvenanceEntries(novelEntries).withGrounding(novelGrounding))
         persistBeyondNode(revisedWinner)
         return findById(winner.id) ?: revisedWinner
     }
@@ -558,14 +556,11 @@ class DrivinePropositionRepository(
      * stamp the load returned. When another writer changed the node in between, the save is refused
      * and the whole of it is done again on what is there now, [STALE_SAVE_ATTEMPTS] times in all.
      *
-     * [revise] returns null when the loaded proposition already has everything it would add. Then
-     * nothing is embedded or saved, and the loaded proposition comes back as unchanged.
-     *
      * The text is embedded once. A later attempt reuses the vector while the text is the same, so
      * the time between its load and its save is not spent on the embedding service again.
      *
-     * @return what happened: saved, left unchanged, or missing, which includes a proposition that
-     *   was deleted between the load and the save
+     * @return the revised proposition as saved, or null when there is no such proposition, which
+     *   includes one that was deleted between the load and the save
      * @throws StaleObjectException when the last attempt is refused too, and when the engine itself
      *   turned the save away
      */
@@ -573,37 +568,25 @@ class DrivinePropositionRepository(
         id: String,
         attemptsLeft: Int = STALE_SAVE_ATTEMPTS,
         embedded: EmbeddedText? = null,
-        revise: (Proposition) -> Proposition?,
-    ): CheckedRevision {
+        revise: (Proposition) -> Proposition,
+    ): Proposition? {
         beforeCheckedLoad?.invoke()
-        val loaded = loadStamped(id) ?: return CheckedRevision.Missing
-        val revised = revise(loaded.proposition) ?: return CheckedRevision.Unchanged(loaded.proposition)
+        val loaded = loadStamped(id) ?: return null
+        val revised = revise(loaded.proposition)
         val embedding = embedded?.takeIf { it.text == revised.text }
             ?: EmbeddedText(revised.text, embeddingFor(revised))
         return try {
             saveNode(revised, loaded.stamp, embedding.vector)
-            CheckedRevision.Saved(revised)
+            revised
         } catch (stale: StaleObjectException) {
             // Nothing is left to revise: the answer is the one a load that found no node gives.
-            if (stale.deleted) return CheckedRevision.Missing
+            if (stale.deleted) return null
             // With a cause, the engine turned the save away and the transaction has failed: loading
             // again here cannot help.
             if (attemptsLeft <= 1 || stale.cause != null) throw stale
             logger.debug("Proposition {} changed after it was loaded; loading it again: {}", id, stale.message)
             reviseChecked(id, attemptsLeft - 1, embedding, revise)
         }
-    }
-
-    /** How a checked revision ended. */
-    private sealed interface CheckedRevision {
-        /** The revised proposition was saved. */
-        data class Saved(val proposition: Proposition) : CheckedRevision
-
-        /** The loaded proposition already had everything, so nothing was written. */
-        data class Unchanged(val proposition: Proposition) : CheckedRevision
-
-        /** There was no such proposition, or it was deleted before the save. */
-        data object Missing : CheckedRevision
     }
 
     /** The vector the embedding service gave for [text]; null for a blank text, which has none. */
@@ -764,12 +747,7 @@ class DrivinePropositionRepository(
     override fun setProvenance(propositionId: String, entries: List<ProvenanceEntry>): Proposition? {
         if (!existsById(propositionId)) return null
         validateSourceIdentities(entries)
-        val updated = when (val outcome = reviseChecked(propositionId) { it.withProvenance(entries) }) {
-            is CheckedRevision.Saved -> outcome.proposition
-            // The revision always returns a proposition, so it is never left unchanged.
-            is CheckedRevision.Unchanged -> outcome.proposition
-            CheckedRevision.Missing -> return null
-        }
+        val updated = reviseChecked(propositionId) { it.withProvenance(entries) } ?: return null
         replaceProvenance(propositionId, entries)
         return updated
     }
