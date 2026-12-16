@@ -357,4 +357,37 @@ class ReviseAllBatchMergeTest {
         assertEquals(stored.reinforceCount, repository.findById(stored.id)!!.reinforceCount)
         assertFalse(kept.grounding.contains(m1), "grounding: ${kept.grounding}")
     }
+
+    @Test
+    fun `R11 grammatical punctuation next to a number still merges`() {
+        for ((one, other) in listOf(
+            "In 2024, Alice joined Acme" to "In 2024 Alice joined Acme",
+            "Bob arrived at 3. Then he left" to "Bob arrived at 3 then he left",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(1, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(listOf(m1, m2), revised(results.single()).grounding, "'$one' vs '$other'")
+        }
+    }
+
+    @Test
+    fun `R12 numeric punctuation keeps statements apart`() {
+        for ((one, other) in listOf(
+            "The low was -5 today" to "The low was 5 today",
+            "Alice owns 1.5 acres" to "Alice owns 15 acres",
+            "Acme has 1,000 staff" to "Acme has 1000 staff",
+            "The train leaves at 10:30 today" to "The train leaves at 1030 today",
+            "Growth was 5% this year" to "Growth was 5 this year",
+            "The ticket costs \$5 now" to "The ticket costs 5 now",
+            "The ticket costs 5€ now" to "The ticket costs 5 now",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(2, results.size, "'$one' vs '$other' results: $results")
+            val (first, second) = results.map(::revised)
+            assertEquals(listOf(m1), first.grounding, "'$one'")
+            assertEquals(listOf(m2), second.grounding, "'$other'")
+        }
+    }
 }

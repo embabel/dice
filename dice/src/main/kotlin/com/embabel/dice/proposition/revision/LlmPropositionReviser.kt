@@ -138,19 +138,46 @@ data class LlmPropositionReviser(
      * Turns proposition text into a key for cheap string comparison, so two copies of the
      * same sentence match without an LLM call.
      *
-     * Case, extra whitespace and sentence-ending punctuation are ignored, so "Alice works at
-     * Acme!" matches "alice works at acme". Punctuation or a symbol touching a digit is part of
-     * the number and is kept, so "-5", "1.5", "5%" and "$5" stay apart from "5" and "15". Other
-     * punctuation is dropped. Letters, combining marks and digits from any script are kept, so
-     * statements in Japanese or Hindi never shrink to the same key.
+     * Case and extra whitespace are ignored, and so is punctuation, unless it changes what a
+     * number means. Only these are kept:
+     * - `.`, `,` or `:` between two digits, as in "1.5", "1,000" and "10:30";
+     * - `+`, `-` or `−` right before a digit, at the start of the text or after whitespace, as in "-5";
+     * - `%` right after a digit, as in "5%";
+     * - a currency symbol right before or after a digit, as in "$5" and "5€".
+     *
+     * So "Alice works at Acme!" matches "alice works at acme", and "In 2024, Alice joined Acme"
+     * matches "In 2024 Alice joined Acme", while "-5", "1.5", "5%" and "$5" stay apart from "5"
+     * and "15". Letters, combining marks and digits from any script are kept, so statements in
+     * Japanese or Hindi never shrink to the same key.
      */
-    private fun canonicalize(text: String): String =
-        text.lowercase(Locale.ROOT)
+    private fun canonicalize(text: String): String {
+        val lower = text.lowercase(Locale.ROOT)
+        fun digitBefore(index: Int) = index > 0 && Character.isDigit(lower.codePointBefore(index))
+        fun digitAt(index: Int) = index < lower.length && Character.isDigit(lower.codePointAt(index))
+        return symbolOrPunctuation.replace(lower) { match ->
+            val start = match.range.first
+            val end = match.range.last + 1
+            val symbol = match.value.codePointAt(0)
+            val keep = when {
+                symbol == '.'.code || symbol == ','.code || symbol == ':'.code ->
+                    digitBefore(start) && digitAt(end)
+                symbol == '+'.code || symbol == '-'.code || symbol == '−'.code ->
+                    digitAt(end) && (start == 0 || Character.isWhitespace(lower.codePointBefore(start)))
+                symbol == '%'.code -> digitBefore(start)
+                Character.getType(symbol) == Character.CURRENCY_SYMBOL.toInt() ->
+                    digitBefore(start) || digitAt(end)
+                else -> false
+            }
+            if (keep) match.value else ""
+        }
+            .replace(whitespaceRun, " ")
             .trim()
-            .replace(Regex("[.!?;:]+$"), "")
-            .replace(Regex("(?<!\\p{N})[^\\p{L}\\p{M}\\p{N}\\s](?!\\p{N})"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+    }
+
+    /** Any one character that is not a letter, combining mark, digit or whitespace. */
+    private val symbolOrPunctuation = Regex("[^\\p{L}\\p{M}\\p{N}\\s]")
+
+    private val whitespaceRun = Regex("\\s+")
 
     /**
      * Set the number of similar propositions to retrieve for classification.
