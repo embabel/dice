@@ -138,11 +138,13 @@ data class LlmPropositionReviser(
      * Turns proposition text into a key for cheap string comparison, so two copies of the
      * same sentence match without an LLM call.
      *
-     * Case and extra whitespace are ignored. Every other character is kept, except punctuation
+     * Case and extra whitespace are ignored, and any Unicode space, such as a non-breaking
+     * space, counts as a plain space. Every other character is kept, except punctuation
      * at the edge of a word, which is dropped in two cases:
      * - closing or clause punctuation right before whitespace or the end of the text: closing
      *   brackets and quotes, `.`, `,`, `;`, `:`, `!`, `?`, `"`, `'`, and the full-width marks
-     *   `。`, `、`, `，`, `！`, `？`, `：` and `；`. The one exception is a `'`, `"` or `!`
+     *   `。`, `、`, `，`, `！`, `？`, `：` and `；`. The clause marks of Arabic (`،` `؛` `؟` `۔`),
+     *   Devanagari (`।` `॥`) and Ethiopic (`።` `፣` `፤`) are dropped the same way. The one exception is a `'`, `"` or `!`
      *   right after a digit, which is kept because it is a unit or a factorial, as in "6'",
      *   "5\"" and "5!". The rest of that run is still dropped;
      * - opening punctuation right after whitespace or the start of the text: opening brackets
@@ -155,7 +157,8 @@ data class LlmPropositionReviser(
      * spacing or punctuation at the edge of a word.
      */
     private fun canonicalize(text: String): String {
-        val lower = text.lowercase(Locale.ROOT)
+        // Turn every kind of space into a plain one first, so the edge checks below see real spaces.
+        val lower = text.lowercase(Locale.ROOT).replace(anySpaceRun, " ")
         return closingPunctuation.replace(lower) { run ->
             // Only the first mark of a run can sit right after a digit.
             val start = run.range.first
@@ -168,7 +171,11 @@ data class LlmPropositionReviser(
     }
 
     /** A run of closing or clause punctuation with whitespace or the end of the text after it. */
-    private val closingPunctuation = Regex("[\\p{Pe}\\p{Pf}.,;:!?\"'。、，！？：；]+(?!\\S)")
+    private val closingPunctuation =
+        Regex("[\\p{Pe}\\p{Pf}.,;:!?\"'。、，！？：；،؛؟۔।॥።፣፤]+(?!\\S)")
+
+    /** A run of any whitespace or Unicode space separator, such as a non-breaking space. */
+    private val anySpaceRun = Regex("[\\s\\p{Z}]+")
 
     /** A run of opening punctuation with whitespace or the start of the text before it. */
     private val openingPunctuation = Regex("(?<!\\S)[\\p{Ps}\\p{Pi}\"'¿¡]+")

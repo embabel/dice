@@ -483,4 +483,44 @@ class ReviseAllBatchMergeTest {
             assertEquals(listOf(m2), second.grounding, "'$other'")
         }
     }
+
+    @Test
+    fun `R18 a non-breaking space counts as a space`() {
+        for ((one, other) in listOf(
+            "Alice works at Acme" to "Alice works at Acme",
+            "Alice  works at Acme" to "Alice works at Acme",
+            "Alice works at Acme. " to "Alice works at Acme",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(1, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(listOf(m1, m2), revised(results.single()).grounding, "'$one' vs '$other'")
+        }
+    }
+
+    @Test
+    fun `R19 clause punctuation from other scripts is dropped at a word edge`() {
+        for ((one, other) in listOf(
+            "قالت ليلى، نعم" to "قالت ليلى نعم",
+            "هل هي هنا؟" to "هل هي هنا",
+            "राम घर गया।" to "राम घर गया",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(1, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(listOf(m1, m2), revised(results.single()).grounding, "'$one' vs '$other'")
+        }
+    }
+
+    @Test
+    fun `R20 a unit mark before a non-breaking space still keeps statements apart`() {
+        val one = "Bob  is 6' tall"
+        val other = "Bob is 6 tall"
+        val results = reviseTwo(one, other)
+
+        assertEquals(2, results.size, "'$one' vs '$other' results: $results")
+        val (first, second) = results.map(::revised)
+        assertEquals(listOf(m1), first.grounding, "'$one'")
+        assertEquals(listOf(m2), second.grounding, "'$other'")
+    }
 }
