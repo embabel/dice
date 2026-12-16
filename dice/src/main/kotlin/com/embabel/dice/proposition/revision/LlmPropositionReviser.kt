@@ -148,26 +148,6 @@ data class LlmPropositionReviser(
             .trim()
 
     /**
-     * The key [reviseAll] uses to tell whether two copies that main's key groups together are the
-     * same text, so they pool evidence instead of one being dropped. It ignores case, spacing and
-     * one trailing full stop. A trailing "!" or "?" is kept because it can change the meaning, and
-     * so is a run of full stops such as an ellipsis. A non-breaking space is not an exception:
-     * main's key deletes it, so it is never treated as a plain space here.
-     */
-    private fun batchKey(text: String): String =
-        text.lowercase(Locale.ROOT)
-            .replace(batchSpaceRun, " ")
-            .trim()
-            .replace(sentenceEnd, "")
-            .trim()
-
-    /** A run of any whitespace or Unicode space, including NEXT LINE. */
-    private val batchSpaceRun = Regex("[\\s\\p{Z}\\u0085]+")
-
-    /** A single full stop at the end of the text, ASCII or ideographic, not part of a longer run. */
-    private val sentenceEnd = Regex("(?<![.。])[.。]$")
-
-    /**
      * Set the number of similar propositions to retrieve for classification.
      */
     fun withTopK(topK: Int): LlmPropositionReviser =
@@ -285,65 +265,20 @@ data class LlmPropositionReviser(
         if (revised === original) revised else scoreAndCache(revised)
 
     /**
-     * Revise a batch of propositions, using the fast paths (canonical match and auto-merge)
-     * where possible and batching the rest into as few LLM calls as possible.
-     *
-     * The batch is reduced the way main reduces it: copies with the same context id and the same
-     * [canonicalize] text key count as one, and the first copy leads its group. A later copy at the
-     * lead's level whose batch key also matches, meaning the same text up to case, spacing and one
-     * trailing full stop, pools its evidence into the lead instead of being dropped. The merged
-     * proposition gains the grounding and provenance entries of the copies, in first-seen order, and
-     * keeps exactly its own source ids, because a copy's source ids could cite the wrong fact or
-     * close a cycle. It is revised in the position of the lead. It takes the lowest confidence among
-     * the copies, so its confidence does not depend on their order, and a high-confidence replay copy
-     * can never raise what a low-confidence new copy earns. The merge does not count as a
-     * reinforcement. Any other later copy in the group, such as a copy at another level or one that
-     * differs by more than the batch key ignores, is dropped without a result, exactly as main drops
-     * it. Propositions from different contexts are never grouped. There is one result per group, in
-     * the order each group first appears.
+     * Deduplicate a batch of propositions by canonical text, then use fast-path
+     * (canonical match + auto-merge) where possible and batch the rest into
+     * as few LLM calls as possible.
      */
     override fun reviseAll(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
-        // 1. Group by main's key (context and canonical text), in input order. A later copy of the
-        // lead's own level and batch key pools its evidence into the lead. Any other later copy is
-        // dropped, as main's batch dedup drops it.
-        val byKey = LinkedHashMap<Pair<com.embabel.agent.core.ContextId, String>, Proposition>()
-        var dropped = 0
-        for (prop in propositions) {
-            val key = prop.contextId to canonicalize(prop.text)
-            val lead = byKey[key]
-            if (lead == null) {
-                byKey[key] = prop
-                continue
-            }
-            if (lead.level != prop.level || batchKey(lead.text) != batchKey(prop.text)) {
-                dropped++
-                continue
-            }
-            val later = prop
-            // Reinforcement skips evidence that carries the stored id, so new evidence must travel under a new id.
-            // Only an ACTIVE stored copy gets reinforced; any other keeps its id so it is not saved twice.
-            val takesLaterId = repository.findById(lead.id)?.status == PropositionStatus.ACTIVE &&
-                repository.findById(later.id) == null
-            byKey[key] = (if (takesLaterId) lead.copy(id = later.id) else lead)
-                .withGrounding(later.grounding)
-                .withProvenanceEntries(later.provenanceEntries)
-                .let {
-                    // withConfidence always restarts the decay clock, so only call it when
-                    // the later copy actually lowers the confidence.
-                    val lowest = minOf(it.confidence, later.confidence)
-                    if (lowest != it.confidence) it.withConfidence(lowest) else it
-                }
-        }
-        val deduped = byKey.values.toList()
-        val merged = propositions.size - deduped.size - dropped
-        if (merged > 0 || dropped > 0) {
-            logger.info(
-                "Batch dedup: merged {} and dropped {} of {} propositions into an earlier one with the same context and canonical text",
-                merged, dropped, propositions.size,
-            )
+        // 1. Canonical text dedup within the batch
+        val seen = mutableSetOf<String>()
+        val deduped = propositions.filter { seen.add(canonicalize(it.text)) }
+        val dropped = propositions.size - deduped.size
+        if (dropped > 0) {
+            logger.info("Batch dedup: dropped {} of {} propositions with identical canonical text", dropped, propositions.size)
         }
 
         // 2. For each proposition: embedding search + fast paths. Each result is revised against

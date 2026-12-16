@@ -14,7 +14,7 @@ confidence rise with each window instead of with each new piece of evidence.
 | The prompt for a labelled window | `existing_propositions.jinja:1-10`, `PropositionExtractionTemplateTest` |
 | Provenance of an attributed fact | `PropositionPipeline.kt:611-645` (`stampProvenance`), `ItemProvenanceStampTest` |
 | Replay through the reviser | `ItemAttributionReplayContractTest` |
-| Duplicates in one batch | `LlmPropositionReviser.kt:279-296` (`reviseAll`), `ReviseAllBatchMergeTest` |
+| Duplicates in one batch | `LlmPropositionReviser.kt:272-282` (`reviseAll`), `ReviseAllBatchMergeTest` |
 | Same-text collapse in the Drivine store | `DrivinePropositionRepository.kt:333-380`, `DrivineDuplicateGroundingIntegrationTest` |
 | Revision queries | `ItemEvidenceSourceQueryTest`, `DrivineItemEvidenceQueryIntegrationTest` |
 | End to end, graph edges, residual cases | `ReplayDoubleCountRegressionTest` |
@@ -127,8 +127,10 @@ entries. A fact with both matches both. See [source-revisions.md](source-revisio
 
 ### Duplicates in one batch
 
-When one batch holds the same statement twice in the same context, for example once for each of
-two messages, revision merges their grounding and provenance into the one fact it keeps.
+When one batch holds the same statement more than once, for example once for each of two
+messages, revision keeps the first copy and drops the later ones, as it did before this change.
+Two copies count as the same statement when their canonical text matches. A later copy's extra
+grounding and provenance are not merged into the copy that is kept, so that evidence is lost.
 
 ### Graph edges and lookups
 
@@ -141,6 +143,9 @@ window, because the history store keeps only the end bookmark and the window has
 
 - A fact attributed to different items in two windows counts twice.
 - A fallback fact counts as before.
+- When one batch holds the same statement twice, the later copy is dropped, so its extra
+  grounding is not merged into the fact that is kept. If the first copy replays a stored fact
+  on m1 and the later one cites m2, the batch is a replay and m2 is lost.
 - A message body that contains a line like `--- item 3 ---` can mislead attribution. If that
   label keeps misleading the model, it can add or miss a count in each overlapping window that
   repeats it. For example, with `WindowConfig(3,2,1)`, a `--- item 3 ---` line inside m3 and a
