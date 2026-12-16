@@ -244,6 +244,20 @@ class ReviseAllBatchMergeTest {
     }
 
     @Test
+    fun `R4 the merged copy takes the lowest confidence in either order`() {
+        val high = fact(m1).copy(confidence = 0.9)
+        val low = fact(m2).copy(confidence = 0.2)
+
+        for (batch in listOf(listOf(high, low), listOf(low, high))) {
+            val results = reviser().reviseAll(batch, TestPropositionRepository(defaultScore = 0.3))
+
+            assertEquals(1, results.size, "batch ${batch.map { it.confidence }} results: $results")
+            val kept = revised(results.single())
+            assertEquals(0.2, kept.confidence, "batch ${batch.map { it.confidence }}")
+        }
+    }
+
+    @Test
     fun `R5 a stored statement is not matched by a different number`() {
         val repository = TestPropositionRepository(defaultScore = 0.3)
         val stored = fact(m1, sentence = "Alice owns 1.5 acres")

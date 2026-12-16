@@ -274,8 +274,10 @@ data class LlmPropositionReviser(
      * A proposition with the same context id and the same canonical text as an earlier one in
      * the batch is merged into the earlier one before revision. The merged proposition keeps
      * the grounding, provenance entries and source ids of both, in first-seen order, and is
-     * revised in the position of the earlier one. The merge does not count as a reinforcement,
-     * so the result does not depend on the order of the copies. Propositions from different
+     * revised in the position of the earlier one. It takes the lowest confidence among the
+     * copies, so its confidence does not depend on their order, and a high-confidence replay
+     * copy can never raise what a low-confidence new copy earns. The merge does not count as
+     * a reinforcement. Propositions from different
      * contexts are never merged. There is one result per distinct pair of context id and
      * canonical text, in the order each pair first appears.
      */
@@ -289,7 +291,12 @@ data class LlmPropositionReviser(
             byKey.merge(prop.contextId to canonicalize(prop.text), prop) { first, later ->
                 first.withGrounding(later.grounding)
                     .withProvenanceEntries(later.provenanceEntries)
-                    .let { it.copy(sourceIds = (it.sourceIds + later.sourceIds).distinct()) }
+                    .let {
+                        it.copy(
+                            sourceIds = (it.sourceIds + later.sourceIds).distinct(),
+                            confidence = minOf(first.confidence, later.confidence),
+                        )
+                    }
             }
         }
         val deduped = byKey.values.toList()
