@@ -135,52 +135,37 @@ data class LlmPropositionReviser(
     private val effectiveClassifyLlm: LlmOptions get() = classifyLlmOptions ?: llmOptions
 
     /**
-     * Turns proposition text into a key for cheap string comparison, so two copies of the
-     * same sentence match without an LLM call.
-     *
-     * Case and extra whitespace are ignored, and any Unicode space, such as a non-breaking
-     * space, counts as a plain space. Every other character is kept, except punctuation
-     * at the edge of a word, which is dropped in two cases:
-     * - closing or clause punctuation right before whitespace or the end of the text: closing
-     *   brackets and quotes, `.`, `,`, `;`, `:`, `!`, `?`, `"`, `'`, and the full-width marks
-     *   `。`, `、`, `，`, `！`, `？`, `：` and `；`. The clause marks of Arabic (`،` `؛` `؟` `۔`),
-     *   Devanagari (`।` `॥`) and Ethiopic (`።` `፣` `፤`) are dropped the same way. The one exception is a `'`, `"` or `!`
-     *   right after a digit, which is kept because it is a unit or a factorial, as in "6'",
-     *   "5\"" and "5!". The rest of that run is still dropped;
-     * - opening punctuation right after whitespace or the start of the text: opening brackets
-     *   and quotes, `"`, `'`, `¿` and `¡`.
-     *
-     * So "Alice works at Acme!", "(Alice works at Acme)" and "In 2024, Alice joined Acme" match
-     * their plain versions. Punctuation inside a word stays, so signs, `%`, currency symbols,
-     * `/`, `-`, `=` and the `.` or `,` in a number keep "-5", "1.5", "5-6", "1/2" and "$5" apart
-     * from "5", "15", "56" and "12". Two texts can only share a key when they differ in case,
-     * spacing or punctuation at the edge of a word.
+     * Canonicalize proposition text for cheap string comparison.
+     * Strips case, punctuation, and extra whitespace so that
+     * "Claudia Carter has been at Meridian Labs for about 3 years."
+     * matches "Claudia Carter has been at Meridian Labs for about 3 years"
+     * without an LLM call.
      */
-    private fun canonicalize(text: String): String {
-        // Turn every kind of space into a plain one first, so the edge checks below see real spaces.
-        val lower = text.lowercase(Locale.ROOT).replace(anySpaceRun, " ")
-        return closingPunctuation.replace(lower) { run ->
-            // Only the first mark of a run can sit right after a digit.
-            val start = run.range.first
-            val afterDigit = start > 0 && Character.isDigit(lower.codePointBefore(start))
-            if (afterDigit && run.value[0] in "'\"!") run.value.substring(0, 1) else ""
-        }
-            .replace(openingPunctuation, "")
-            .replace(whitespaceRun, " ")
+    private fun canonicalize(text: String): String =
+        text.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\s]"), "")
+            .replace(Regex("\\s+"), " ")
             .trim()
-    }
 
-    /** A run of closing or clause punctuation with whitespace or the end of the text after it. */
-    private val closingPunctuation =
-        Regex("[\\p{Pe}\\p{Pf}.,;:!?\"'。、，！？：；،؛؟۔।॥።፣፤]+(?!\\S)")
+    /**
+     * The key the batch merge in [reviseAll] groups copies by. It is stricter than
+     * [canonicalize] on purpose: the merge pools the evidence of every copy, so it only joins
+     * copies that differ in case, spacing or a sentence-ending mark. Any space character,
+     * such as a non-breaking space, counts as a plain space. A near match, like "1.5 acres"
+     * and "15 acres", is left to the reviser's own checks, as on main.
+     */
+    private fun batchKey(text: String): String =
+        text.lowercase(Locale.ROOT)
+            .replace(batchSpaceRun, " ")
+            .trim()
+            .replace(sentenceEnd, "")
+            .trim()
 
-    /** A run of any whitespace or Unicode space separator, such as a non-breaking space. */
-    private val anySpaceRun = Regex("[\\s\\p{Z}]+")
+    /** A run of any whitespace or Unicode space, including NEXT LINE. */
+    private val batchSpaceRun = Regex("[\\s\\p{Z}\\u0085]+")
 
-    /** A run of opening punctuation with whitespace or the start of the text before it. */
-    private val openingPunctuation = Regex("(?<!\\S)[\\p{Ps}\\p{Pi}\"'¿¡]+")
-
-    private val whitespaceRun = Regex("\\s+")
+    /** One run of sentence-ending marks at the end of the text, ASCII or full-width. */
+    private val sentenceEnd = Regex("[.!?。！？]+$")
 
     /**
      * Set the number of similar propositions to retrieve for classification.
@@ -303,7 +288,7 @@ data class LlmPropositionReviser(
      * Revise a batch of propositions, using the fast paths (canonical match and auto-merge)
      * where possible and batching the rest into as few LLM calls as possible.
      *
-     * A proposition with the same context id and the same canonical text as an earlier one in
+     * A proposition with the same context id and the same batch key as an earlier one in
      * the batch is merged into the earlier one before revision. The merged proposition keeps
      * the grounding, provenance entries and source ids of both, in first-seen order, and is
      * revised in the position of the earlier one. It takes the lowest confidence among the
@@ -311,16 +296,17 @@ data class LlmPropositionReviser(
      * copy can never raise what a low-confidence new copy earns. The merge does not count as
      * a reinforcement. Propositions from different
      * contexts are never merged. There is one result per distinct pair of context id and
-     * canonical text, in the order each pair first appears.
+     * batch key, in the order each pair first appears. The batch key ignores only case,
+     * spacing and a sentence-ending mark.
      */
     override fun reviseAll(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
-        // 1. Merge copies with the same context and canonical text, keeping the evidence of each
+        // 1. Merge copies with the same context and batch key, keeping the evidence of each
         val byKey = LinkedHashMap<Pair<com.embabel.agent.core.ContextId, String>, Proposition>()
         for (prop in propositions) {
-            byKey.merge(prop.contextId to canonicalize(prop.text), prop) { first, later ->
+            byKey.merge(prop.contextId to batchKey(prop.text), prop) { first, later ->
                 // Reinforcement skips evidence that carries the stored id, so new evidence must travel under a new id.
                 // Only an ACTIVE stored copy gets reinforced; any other keeps its id so it is not saved twice.
                 val takesLaterId = repository.findById(first.id)?.status == PropositionStatus.ACTIVE &&
@@ -340,7 +326,7 @@ data class LlmPropositionReviser(
         val deduped = byKey.values.toList()
         val merged = propositions.size - deduped.size
         if (merged > 0) {
-            logger.info("Batch dedup: merged {} of {} propositions into an earlier one with the same context and canonical text", merged, propositions.size)
+            logger.info("Batch dedup: merged {} of {} propositions into an earlier one with the same context and batch key", merged, propositions.size)
         }
 
         // 2. For each proposition: embedding search + fast paths. Each result is revised against
