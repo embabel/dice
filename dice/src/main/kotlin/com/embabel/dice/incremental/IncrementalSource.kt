@@ -54,6 +54,10 @@ interface IncrementalSource<T> {
      * ids, so an item keeps its id even if the source is rebuilt in another order. The id must
      * not be blank and must differ from every other item id in the same window.
      *
+     * The item at an index must not change during one analysis call. A source that can reorder its
+     * items has to keep the order stable while it is being read, or an id can end up paired with
+     * the wrong message.
+     *
      * @param index Position of the item in the source, starting at 0.
      * @return The item's id. The default is the source id, `#`, and [index].
      */

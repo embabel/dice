@@ -1,9 +1,12 @@
 # Source item attribution: counting a fact once per item
 
-The attribution rule counts a fact extracted from a growing conversation once per source item that
-supports it, however many windows contain that item. It addresses issue 185: an overlapping window
-re-extracts a fact from messages it already saw, and the stored proposition's reinforce count and
-confidence rise with each window instead of with each new piece of evidence.
+The attribution rule stops a fact extracted from a growing conversation from counting again when a
+window repeats items it already saw. Evidence the stored fact already holds does not reinforce it.
+Each incoming proposition that brings new evidence reinforces the stored fact once, even when it
+cites several new items. For example, one suggestion citing two new messages adds both ids but
+reinforces once. This addresses issue 185: an overlapping window re-extracts a fact from messages
+it already saw, and the stored proposition's reinforce count and confidence rise with each window
+instead of with each new piece of evidence.
 
 ## What the code enforces
 
@@ -116,8 +119,10 @@ An attributed fact carries one provenance entry per item:
 The fact holds no window chunk id. A window id, window offsets, or a growing conversation's
 revision would make the same item look new in every window.
 
-The replay holds while the host passes the same source locator for a source on every run. A host
-that changes the locator makes the same item count again.
+A replay needs the same item id, the same formatted item text and the same source locator, with no
+other new evidence. A host that changes the locator makes the same item count again. So does an
+edited message, even one with only a full stop added, because its text hash changes and the edit is
+new evidence that counts once.
 
 ### Revisions
 
@@ -146,6 +151,10 @@ window, because the history store keeps only the end bookmark and the window has
 - When one batch holds the same statement twice, the later copy is dropped, so its extra
   grounding is not merged into the fact that is kept. If the first copy replays a stored fact
   on m1 and the later one cites m2, the batch is a replay and m2 is lost.
+- A source that can reorder its items must keep the order stable while the analyzer reads it. The
+  analyzer asks for the items and then for each item id, so if the order changes in between, an id
+  can be paired with the wrong message. The new evidence then lands on the wrong item and can
+  reinforce a fact that was only a replay.
 - A message body that contains a line like `--- item 3 ---` can mislead attribution. If that
   label keeps misleading the model, it can add or miss a count in each overlapping window that
   repeats it. For example, with `WindowConfig(3,2,1)`, a `--- item 3 ---` line inside m3 and a
