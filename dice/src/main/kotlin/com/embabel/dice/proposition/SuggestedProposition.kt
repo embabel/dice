@@ -90,6 +90,9 @@ data class SuggestedProposition(
      * The model fills it when the text carries `--- item <n> ---` labels, and leaves it empty
      * otherwise. [toProposition] takes its grounding as a parameter, so a caller that builds a
      * suggestion before grounding is known can leave this empty.
+     *
+     * The extractor converts those numbers to the items' grounding ids before it returns
+     * suggestions, so a caller reading `grounding` from `extract` gets ids, not numbers.
      */
     @param:JsonPropertyDescription("Numbers of the labelled source items (lines like '--- item 2 ---') this statement was drawn from, for example [\"2\"]. Leave empty when the text has no such labels.")
     override val grounding: List<String> = emptyList(),

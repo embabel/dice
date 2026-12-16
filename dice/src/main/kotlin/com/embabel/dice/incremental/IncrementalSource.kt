@@ -52,7 +52,9 @@ interface IncrementalSource<T> {
      * The analyzer labels each window item with this id, so the same item gets the same id in
      * every window that holds it. Override it when items carry their own ids, such as message
      * ids, so an item keeps its id even if the source is rebuilt in another order. The id must
-     * not be blank and must differ from every other item id in the same window.
+     * not be blank. It must differ from every other item's id in the whole source, not only in
+     * the same window, and it must stay the same for the same item over time. If a later item
+     * reuses an earlier item's id, their evidence is silently merged.
      *
      * The item at an index must not change during one analysis call. A source that can reorder its
      * items has to keep the order stable while it is being read, or an id can end up paired with

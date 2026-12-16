@@ -55,8 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A proposition with a new id whose context and text match a stored one collapses onto the stored
- * node. These tests pin that the collapse keeps the incoming grounding ids as well as the incoming
- * evidence, on the plain save path and on the path that recovers from a uniqueness race.
+ * node. A normal duplicate save merges both the incoming grounding ids and the incoming evidence.
+ * Race recovery, after a uniqueness clash, returns the winner and merges the incoming evidence
+ * only, with no incoming grounding, and only while the winner still holds the same claim.
  *
  * Not `@Transactional`: dedup commits through its own transaction template, so isolation is by
  * `clearAll()` after each test, as in [DrivinePropositionStoreIntegrationTest].

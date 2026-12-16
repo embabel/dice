@@ -607,7 +607,9 @@ the base constructor descriptor is still `(Object, NamedEntity)`.
 [source-item-attribution.md](source-item-attribution.md) gives a fact attributed to source items no
 revision on its item entries. Queries match per entry. For incremental analysis, an exact-revision
 query finds a fact through its window entries, and a revisionless query finds it through its item
-entries. A fact that holds both kinds is found by both (`ItemEvidenceSourceQueryTest`,
+entries. A fact that holds both kinds can be found by both, but a window entry matches a revision
+query only when it carries that revision. A source with no revision gives entries with a null
+revision, and only a revisionless query matches those (`ItemEvidenceSourceQueryTest`,
 `DrivineItemEvidenceQueryIntegrationTest`).
 
 **REST.** Covered below.
