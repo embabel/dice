@@ -148,12 +148,13 @@ data class LlmPropositionReviser(
             .trim()
 
     /**
-     * The key the batch merge in [reviseAll] groups copies by. It is stricter than
-     * [canonicalize] on purpose: the merge pools the evidence of every copy, so it only joins
-     * copies that differ in case, spacing or a trailing full stop. A trailing "!" or "?" is
-     * kept because it can change the meaning. Any space character,
-     * such as a non-breaking space, counts as a plain space. A near match, like "1.5 acres"
-     * and "15 acres", is left to the reviser's own checks, as on main.
+     * Part of the key the batch merge in [reviseAll] groups copies by. The merge also requires
+     * the same [canonicalize] key, so this one only narrows it: two copies join only when
+     * main's text key joins them too. This key ignores case, spacing and one trailing full
+     * stop. A trailing "!" or "?" is kept because it can change the meaning, and so is a run
+     * of full stops such as an ellipsis. A non-breaking space is not an exception: main's key
+     * deletes it, so the merge does not treat it as a plain space. A near match, like
+     * "1.5 acres" and "15 acres", is left to the reviser's own checks, as on main.
      */
     private fun batchKey(text: String): String =
         text.lowercase(Locale.ROOT)
@@ -165,8 +166,16 @@ data class LlmPropositionReviser(
     /** A run of any whitespace or Unicode space, including NEXT LINE. */
     private val batchSpaceRun = Regex("[\\s\\p{Z}\\u0085]+")
 
-    /** One run of full stops at the end of the text, ASCII or ideographic. */
-    private val sentenceEnd = Regex("[.。]+$")
+    /** A single full stop at the end of the text, ASCII or ideographic, not part of a longer run. */
+    private val sentenceEnd = Regex("(?<![.。])[.。]$")
+
+    /** What the batch merge in [reviseAll] groups by: copies join only when every part matches. */
+    private data class BatchMergeKey(
+        val contextId: com.embabel.agent.core.ContextId,
+        val level: Int,
+        val batchKey: String,
+        val canonicalKey: String,
+    )
 
     /**
      * Set the number of similar propositions to retrieve for classification.
@@ -289,25 +298,30 @@ data class LlmPropositionReviser(
      * Revise a batch of propositions, using the fast paths (canonical match and auto-merge)
      * where possible and batching the rest into as few LLM calls as possible.
      *
-     * A proposition with the same context id and the same batch key as an earlier one in
-     * the batch is merged into the earlier one before revision. The merged proposition keeps
-     * the grounding, provenance entries and source ids of both, in first-seen order, and is
+     * A proposition with the same context id, abstraction level, batch key and canonical text
+     * key as an earlier one in the batch is merged into the earlier one before revision, so the
+     * merge never joins copies that main's text key keeps apart. Copies at different levels are
+     * never merged. The merged proposition keeps the grounding, provenance entries and source
+     * ids of both, in first-seen order, without listing its own id as a source, and is
      * revised in the position of the earlier one. It takes the lowest confidence among the
      * copies, so its confidence does not depend on their order, and a high-confidence replay
      * copy can never raise what a low-confidence new copy earns. The merge does not count as
      * a reinforcement. Propositions from different
-     * contexts are never merged. There is one result per distinct pair of context id and
-     * batch key, in the order each pair first appears. The batch key ignores only case,
-     * spacing and a trailing full stop.
+     * contexts are never merged. There is one result per distinct key, in the order each
+     * first appears. The batch key ignores only case, spacing and one trailing full stop, so
+     * a run such as an ellipsis is kept.
      */
     override fun reviseAll(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
         // 1. Merge copies with the same context and batch key, keeping the evidence of each
-        val byKey = LinkedHashMap<Pair<com.embabel.agent.core.ContextId, String>, Proposition>()
+        val byKey = LinkedHashMap<BatchMergeKey, Proposition>()
         for (prop in propositions) {
-            byKey.merge(prop.contextId to batchKey(prop.text), prop) { first, later ->
+            byKey.merge(
+                BatchMergeKey(prop.contextId, prop.level, batchKey(prop.text), canonicalize(prop.text)),
+                prop,
+            ) { first, later ->
                 // Reinforcement skips evidence that carries the stored id, so new evidence must travel under a new id.
                 // Only an ACTIVE stored copy gets reinforced; any other keeps its id so it is not saved twice.
                 val takesLaterId = repository.findById(first.id)?.status == PropositionStatus.ACTIVE &&
@@ -315,7 +329,8 @@ data class LlmPropositionReviser(
                 (if (takesLaterId) first.copy(id = later.id) else first)
                     .withGrounding(later.grounding)
                     .withProvenanceEntries(later.provenanceEntries)
-                    .let { it.copy(sourceIds = (it.sourceIds + later.sourceIds).distinct()) }
+                    // A merged copy must not list itself as a source.
+                    .let { it.copy(sourceIds = (it.sourceIds + later.sourceIds).distinct().filter { id -> id != it.id }) }
                     .let {
                         // withConfidence always restarts the decay clock, so only call it when
                         // the later copy actually lowers the confidence.

@@ -285,8 +285,6 @@ class ReviseAllBatchMergeTest {
         for ((one, other) in listOf(
             "Alice works at Acme." to "alice works at acme",
             "Alice  works at Acme." to "Alice works at Acme",
-            "Alice works at Acme" to "Alice works at Acme",
-            "Alice\u0085works at Acme" to "Alice works at Acme",
             "アリスはアクメで働いている。" to "アリスはアクメで働いている",
         )) {
             val results = reviseTwo(one, other)
@@ -309,6 +307,10 @@ class ReviseAllBatchMergeTest {
             "Is Alice at Acme?" to "Is Alice at Acme",
             "アリスはアクメで働いている？" to "アリスはアクメで働いている",
             "アリスはアクメで働いている！" to "アリスはアクメで働いている",
+            "Alice works at Acme" to "Alice\u00A0works at Acme",
+            "Alice\u0085works at Acme" to "Alice works at Acme",
+            "The value is 0.333..." to "The value is 0.333",
+            "The value is 0.333。。" to "The value is 0.333",
         )) {
             val results = reviseTwo(one, other)
 
@@ -334,5 +336,48 @@ class ReviseAllBatchMergeTest {
         assertEquals(stored.id, kept.id)
         assertTrue(kept.grounding.containsAll(listOf(m1, m2, m3)), "grounding: ${kept.grounding}")
         assertEquals(2, kept.reinforceCount)
+    }
+
+    @Test
+    fun `S4 two stored spellings that main keeps apart stay replays together`() {
+        val spaced = "Alice\u00A0works at Acme"
+        for (order in listOf(listOf(m1, m2), listOf(m2, m1))) {
+            val repository = TestPropositionRepository(defaultScore = 0.3)
+            repository.save(fact(m1))
+            repository.save(fact(m2, sentence = spaced))
+            val copies = order.map { fact(it, sentence = if (it == m1) text else spaced) }
+
+            val results = reviser().reviseAll(copies, repository)
+
+            assertEquals(2, results.size, "order $order results: $results")
+            for (result in results) {
+                val kept = revised(result)
+                assertEquals(0, kept.reinforceCount, "order $order result: $result")
+                assertEquals(0.8, kept.confidence, "order $order result: $result")
+                assertEquals(1, kept.grounding.size, "order $order grounding: ${kept.grounding}")
+            }
+        }
+    }
+
+    @Test
+    fun `S5 copies at different levels are not merged and no copy lists itself as a source`() {
+        val raw = fact(m1)
+        val abstraction = fact(m2).copy(level = 1, sourceIds = listOf(raw.id))
+
+        val results = reviser().reviseAll(listOf(raw, abstraction), TestPropositionRepository(defaultScore = 0.3))
+        assertEquals(2, results.size, "results: $results")
+        for (result in results) {
+            val kept = revised(result)
+            assertFalse(kept.id in kept.sourceIds, "result: $result")
+        }
+
+        val repository = TestPropositionRepository(defaultScore = 0.3)
+        repository.save(abstraction)
+        val again = reviser().reviseAll(listOf(abstraction, raw), repository)
+        assertEquals(2, again.size, "results: $again")
+        for (result in again) {
+            val kept = revised(result)
+            assertFalse(kept.id in kept.sourceIds, "result: $result")
+        }
     }
 }
