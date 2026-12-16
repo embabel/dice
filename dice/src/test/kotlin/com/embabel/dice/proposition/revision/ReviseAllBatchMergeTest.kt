@@ -195,4 +195,67 @@ class ReviseAllBatchMergeTest {
         assertEquals(listOf(entry(m1), entry(m2)), kept.provenanceEntries)
         assertEquals(copies.first().reinforceCount, kept.reinforceCount)
     }
+
+    @Test
+    fun `R1 statements differing only in a decimal point are not merged`() {
+        val batch = listOf(
+            fact(m1, sentence = "Alice owns 1.5 acres"),
+            fact(m2, sentence = "Alice owns 15 acres"),
+        )
+
+        val results = reviser().reviseAll(batch, TestPropositionRepository(defaultScore = 0.3))
+
+        assertEquals(2, results.size, "results: $results")
+        val (first, second) = results.map(::revised)
+        assertEquals("Alice owns 1.5 acres", first.text)
+        assertEquals(listOf(m1), first.grounding)
+        assertEquals("Alice owns 15 acres", second.text)
+        assertEquals(listOf(m2), second.grounding)
+    }
+
+    @Test
+    fun `R2 two different non-ASCII statements are not merged`() {
+        val batch = listOf(
+            fact(m1, sentence = "アリスはアクメで働いている"),
+            fact(m2, sentence = "ボブはアクメで働いている"),
+        )
+
+        val results = reviser().reviseAll(batch, TestPropositionRepository(defaultScore = 0.3))
+
+        assertEquals(2, results.size, "results: $results")
+        val (first, second) = results.map(::revised)
+        assertEquals(listOf(m1), first.grounding)
+        assertEquals(listOf(m2), second.grounding)
+    }
+
+    @Test
+    fun `R3 punctuation and case differences still merge`() {
+        val batch = listOf(
+            fact(m1, sentence = "Alice works at Acme."),
+            fact(m2, sentence = "alice works at acme"),
+        )
+
+        val results = reviser().reviseAll(batch, TestPropositionRepository(defaultScore = 0.3))
+
+        assertEquals(1, results.size, "results: $results")
+        val kept = revised(results.single())
+        assertEquals(listOf(m1, m2), kept.grounding)
+        assertEquals(listOf(entry(m1), entry(m2)), kept.provenanceEntries)
+    }
+
+    @Test
+    fun `R5 a stored statement is not matched by a different number`() {
+        val repository = TestPropositionRepository(defaultScore = 0.3)
+        val stored = fact(m1, sentence = "Alice owns 1.5 acres")
+        repository.save(stored)
+        val incoming = fact(m2, sentence = "Alice owns 15 acres")
+
+        val result = reviser().reviseAll(listOf(incoming), repository).single()
+
+        assertTrue(result is RevisionResult.New, "result: $result")
+        val kept = revised(result)
+        assertEquals(incoming.id, kept.id)
+        assertEquals(stored.reinforceCount, repository.findById(stored.id)!!.reinforceCount)
+        assertFalse(kept.grounding.contains(m1), "grounding: ${kept.grounding}")
+    }
 }

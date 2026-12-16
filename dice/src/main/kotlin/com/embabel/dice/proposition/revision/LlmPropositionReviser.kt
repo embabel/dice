@@ -136,14 +136,17 @@ data class LlmPropositionReviser(
 
     /**
      * Canonicalize proposition text for cheap string comparison.
-     * Strips case, punctuation, and extra whitespace so that
+     * Drops case, punctuation and extra whitespace so that
      * "Claudia Carter has been at Meridian Labs for about 3 years."
      * matches "Claudia Carter has been at Meridian Labs for about 3 years"
-     * without an LLM call.
+     * without an LLM call. Letters and digits from any script are kept, and so is a
+     * point or comma between two digits, so "1.5 acres" and "15 acres" stay different
+     * and two statements in Japanese or Russian never shrink to the same empty key.
      */
     private fun canonicalize(text: String): String =
         text.lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9\\s]"), "")
+            .replace(Regex("[^\\p{L}\\p{N}\\s.,]"), "")
+            .replace(Regex("(?<!\\p{N})[.,]|[.,](?!\\p{N})"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
 
