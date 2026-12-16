@@ -464,4 +464,23 @@ class ReviseAllBatchMergeTest {
         assertEquals(1, results.size, "results: $results")
         assertEquals(stored.id, revised(results.single()).id)
     }
+
+    @Test
+    fun `R17 unit and factorial marks after a digit keep statements apart`() {
+        for ((one, other) in listOf(
+            "Bob is 6' tall" to "Bob is 6 tall",
+            "Bob is 6'" to "Bob is 6",
+            "The pipe is 5\" wide" to "The pipe is 5 wide",
+            "The pipe is 5\"" to "The pipe is 5",
+            "The answer is 5! today" to "The answer is 5 today",
+            "The answer is 5!" to "The answer is 5",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(2, results.size, "'$one' vs '$other' results: $results")
+            val (first, second) = results.map(::revised)
+            assertEquals(listOf(m1), first.grounding, "'$one'")
+            assertEquals(listOf(m2), second.grounding, "'$other'")
+        }
+    }
 }

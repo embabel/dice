@@ -142,7 +142,9 @@ data class LlmPropositionReviser(
      * at the edge of a word, which is dropped in two cases:
      * - closing or clause punctuation right before whitespace or the end of the text: closing
      *   brackets and quotes, `.`, `,`, `;`, `:`, `!`, `?`, `"`, `'`, and the full-width marks
-     *   `。`, `、`, `，`, `！`, `？`, `：` and `；`;
+     *   `。`, `、`, `，`, `！`, `？`, `：` and `；`. The one exception is a `'`, `"` or `!`
+     *   right after a digit, which is kept because it is a unit or a factorial, as in "6'",
+     *   "5\"" and "5!". The rest of that run is still dropped;
      * - opening punctuation right after whitespace or the start of the text: opening brackets
      *   and quotes, `"`, `'`, `¿` and `¡`.
      *
@@ -152,12 +154,18 @@ data class LlmPropositionReviser(
      * from "5", "15", "56" and "12". Two texts can only share a key when they differ in case,
      * spacing or punctuation at the edge of a word.
      */
-    private fun canonicalize(text: String): String =
-        text.lowercase(Locale.ROOT)
-            .replace(closingPunctuation, "")
+    private fun canonicalize(text: String): String {
+        val lower = text.lowercase(Locale.ROOT)
+        return closingPunctuation.replace(lower) { run ->
+            // Only the first mark of a run can sit right after a digit.
+            val start = run.range.first
+            val afterDigit = start > 0 && Character.isDigit(lower.codePointBefore(start))
+            if (afterDigit && run.value[0] in "'\"!") run.value.substring(0, 1) else ""
+        }
             .replace(openingPunctuation, "")
             .replace(whitespaceRun, " ")
             .trim()
+    }
 
     /** A run of closing or clause punctuation with whitespace or the end of the text after it. */
     private val closingPunctuation = Regex("[\\p{Pe}\\p{Pf}.,;:!?\"'。、，！？：；]+(?!\\S)")
