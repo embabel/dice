@@ -1,0 +1,174 @@
+/*
+ * Copyright 2024-2026 Embabel Pty Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.embabel.dice.incremental
+
+import com.embabel.agent.rag.model.Chunk
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * One item of an incremental window: the id facts are grounded on, the source's own id for it,
+ * and where its formatted text sits in the window text.
+ *
+ * It is a plain class so fields can be added later without breaking callers that construct or
+ * destructure it.
+ *
+ * @property id The grounding id from [WindowItems.groundingId]. It is the same in every window
+ * that holds the item, within one context.
+ * @property itemId The id the source gave the item through [IncrementalSource.itemId].
+ * @property startOffset Index in the window text where the item's formatted text starts.
+ * @property endOffset Index in the window text just past the item's formatted text.
+ */
+class WindowItem(
+    val id: String,
+    val itemId: String,
+    val startOffset: Int,
+    val endOffset: Int,
+) {
+
+    init {
+        require(startOffset in 0..endOffset) {
+            "A window item needs 0 <= startOffset <= endOffset, got startOffset=$startOffset, endOffset=$endOffset"
+        }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is WindowItem &&
+            id == other.id &&
+            itemId == other.itemId &&
+            startOffset == other.startOffset &&
+            endOffset == other.endOffset
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + itemId.hashCode()
+        result = 31 * result + startOffset
+        result = 31 * result + endOffset
+        return result
+    }
+
+    override fun toString(): String =
+        "WindowItem(id=$id, itemId=$itemId, startOffset=$startOffset, endOffset=$endOffset)"
+}
+
+/**
+ * Reads the items of an incremental window back from its chunk, and derives the id each item's
+ * facts are grounded on.
+ */
+object WindowItems {
+
+    /** Chunk metadata key under which the analyzer stores the window's items. */
+    const val METADATA_KEY: String = "window_items"
+
+    /**
+     * The items of [chunk] in window order, or an empty list when it did not come from an
+     * incremental window or its metadata is malformed.
+     *
+     * Spans come only from the metadata, never from the text, because an item's own text can
+     * contain a line that looks like an item label. Any entry that does not fit the window (a
+     * wrong type, a span outside the text or overlapping the one before, an id that is not a
+     * UUID, a blank or repeated id) makes the whole list unusable, so this returns an empty list
+     * and the caller treats the chunk as one undivided text.
+     *
+     * @param chunk A chunk, usually one an incremental analyzer built.
+     * @return The window's items, or an empty list.
+     */
+    @JvmStatic
+    fun of(chunk: Chunk): List<WindowItem> {
+        val entries = chunk.metadata[METADATA_KEY] as? List<*> ?: return emptyList()
+        val items = ArrayList<WindowItem>(entries.size)
+        val ids = HashSet<String>()
+        val itemIds = HashSet<String>()
+        var previousEnd = 0
+        for (entry in entries) {
+            val map = entry as? Map<*, *> ?: return emptyList()
+            val id = map["id"] as? String ?: return emptyList()
+            val itemId = map["itemId"] as? String ?: return emptyList()
+            val start = map["start"] as? Int ?: return emptyList()
+            val end = map["end"] as? Int ?: return emptyList()
+            if (start < previousEnd || start > end || end > chunk.text.length) return emptyList()
+            if (itemId.isBlank() || !isUuid(id)) return emptyList()
+            if (!ids.add(id) || !itemIds.add(itemId)) return emptyList()
+            items += WindowItem(id, itemId, start, end)
+            previousEnd = end
+        }
+        return items
+    }
+
+    /**
+     * The id a fact drawn from item [itemId] of source [sourceId] is grounded on, scoped to
+     * [contextId].
+     *
+     * It is a SHA-256 of the three values, shaped as a version 8 UUID, so the same item in the
+     * same context always gets the same id and two contexts never share one. Each field is
+     * length-prefixed so different values cannot run together into the same input, and strings
+     * are hashed as UTF-16 code units so a lone surrogate does not collapse into `?`.
+     *
+     * @param contextId The context's id value.
+     * @param sourceId The id of the source the item comes from.
+     * @param itemId The item's id from [IncrementalSource.itemId].
+     * @return The grounding id as a UUID string.
+     */
+    @JvmStatic
+    fun groundingId(contextId: String, sourceId: String, itemId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        // A small buffer, flushed as it fills, so hashing a long id does not copy it whole.
+        val buffer = ByteBuffer.allocate(GROUNDING_ID_BUFFER_BYTES)
+        fun flush() {
+            digest.update(buffer.array(), 0, buffer.position())
+            buffer.clear()
+        }
+        fun field(value: String) {
+            buffer.putInt(value.length)
+            value.forEach {
+                if (buffer.remaining() < Char.SIZE_BYTES) flush()
+                buffer.putChar(it)
+            }
+            flush()
+        }
+        field(GROUNDING_ID_VERSION)
+        field(contextId)
+        field(sourceId)
+        field(itemId)
+        val hash = ByteBuffer.wrap(digest.digest())
+        val most = (hash.long and GROUNDING_VERSION_MASK.inv()) or GROUNDING_VERSION_8
+        val least = (hash.long and GROUNDING_VARIANT_MASK.inv()) or GROUNDING_VARIANT_RFC
+        return UUID(most, least).toString()
+    }
+
+    /**
+     * Whether [value] parses as a UUID.
+     *
+     * @param value The text to check.
+     * @return True when [UUID.fromString] accepts it.
+     */
+    private fun isUuid(value: String): Boolean =
+        try {
+            UUID.fromString(value)
+            true
+        } catch (e: IllegalArgumentException) {
+            false
+        }
+}
+
+/** Bumped if the inputs to the grounding id ever change, so old and new ids cannot clash. */
+private const val GROUNDING_ID_VERSION = "dice-incremental-item-v1"
+private const val GROUNDING_ID_BUFFER_BYTES = 8192
+private const val GROUNDING_VERSION_MASK = 0xF000L
+private const val GROUNDING_VERSION_8 = 0x8000L
+private const val GROUNDING_VARIANT_MASK = -0x4000000000000000L
+private const val GROUNDING_VARIANT_RFC = Long.MIN_VALUE

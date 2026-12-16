@@ -29,6 +29,7 @@ import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalSource
 import com.embabel.dice.incremental.IncrementalSourceFormatter
 import com.embabel.dice.incremental.WindowConfig
+import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.pipeline.PropositionPipeline
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionExtractor
@@ -54,14 +55,17 @@ class RetriedWindowReplayTest {
     private val contextId = ContextId("retried-window")
     private val schema = DataDictionary.fromClasses("retried-window", Person::class.java)
 
-    /** Turns each `|`-separated part of a chunk into one claim grounded in that chunk. */
+    /**
+     * Turns each `|`-separated part of every window item into one claim grounded in the chunk.
+     * Item bodies are read through their spans, so the label lines never become claims.
+     */
     private object OneClaimPerPart : PropositionExtractor {
         override fun extract(chunk: Chunk, context: SourceAnalysisContext): SuggestedPropositions =
             SuggestedPropositions(
                 chunkId = chunk.id,
-                propositions = chunk.text.split("|").map {
-                    SuggestedProposition(text = it, mentions = emptyList(), confidence = 0.9)
-                },
+                propositions = WindowItems.of(chunk)
+                    .flatMap { chunk.text.substring(it.startOffset, it.endOffset).split("|") }
+                    .map { SuggestedProposition(text = it, mentions = emptyList(), confidence = 0.9) },
             )
 
         override fun toSuggestedEntities(

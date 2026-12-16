@@ -45,6 +45,19 @@ interface IncrementalSource<T> {
      * @return List of items in the range
      */
     fun getItems(start: Int, end: Int): List<T>
+
+    /**
+     * Stable id of the item at [index], counted from the start of the source.
+     *
+     * The analyzer labels each window item with this id, so the same item gets the same id in
+     * every window that holds it. Override it when items carry their own ids, such as message
+     * ids, so an item keeps its id even if the source is rebuilt in another order. The id must
+     * not be blank and must differ from every other item id in the same window.
+     *
+     * @param index Position of the item in the source, starting at 0.
+     * @return The item's id. The default is the source id, `#`, and [index].
+     */
+    fun itemId(index: Int): String = "$id#$index"
 }
 
 /**

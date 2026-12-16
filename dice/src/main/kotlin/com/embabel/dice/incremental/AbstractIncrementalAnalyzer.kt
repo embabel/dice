@@ -181,10 +181,25 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
 
     /**
      * Works out the window that starts [WindowConfig.overlapSize] items before [lastIndex], formats
-     * it, and builds its chunk. Returns null when the same text was already processed.
+     * it, and builds its chunk. Returns null when the same window was already processed.
+     *
+     * Each item is formatted on its own under a `--- item N ---` label line, numbered from 1
+     * within the window, and items are separated by a blank line. The chunk metadata lists every
+     * item under [WindowItems.METADATA_KEY] with its grounding id, its source item id and the span
+     * of its formatted text, so readers never have to find items by parsing the labels.
+     *
+     * The already-processed check hashes the grounding ids together with the text. A retry of the
+     * same window is skipped, while a window whose items repeat earlier text at other positions
+     * is still analysed.
      *
      * The chunk id comes from [windowChunkId], so analysing the same window again after a failed
      * store gives the same id, and revision treats claims already stored from it as a replay.
+     *
+     * @param source The source to read the window from.
+     * @param context The context the window is analysed in.
+     * @param lastIndex The bookmark position the window continues from.
+     * @return The prepared window, or null when it was already processed.
+     * @throws IllegalArgumentException when an item id is blank or repeats within the window.
      */
     private fun prepareWindow(
         source: IncrementalSource<T>,
@@ -200,12 +215,43 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
             source.id, startIndex, endIndex, source.size
         )
 
-        // Get items and format
         val items = source.getItems(startIndex, endIndex)
-        val text = formatter.format(items)
+        val textBuilder = StringBuilder()
+        val windowItems = ArrayList<Map<String, Any>>(items.size)
+        val positionOfItemId = HashMap<String, Int>()
+        items.forEachIndexed { position, item ->
+            val index = startIndex + position
+            val itemId = source.itemId(index)
+            require(itemId.isNotBlank()) {
+                "Item $index of source ${source.id} has an id that cannot name a window item: the id is blank"
+            }
+            positionOfItemId.put(itemId, index)?.let { earlier ->
+                throw IllegalArgumentException(
+                    "Item $index of source ${source.id} has an id that cannot name a window item: " +
+                        "item $earlier in the same window has the id \"$itemId\""
+                )
+            }
+            if (position > 0) textBuilder.append("\n\n")
+            textBuilder.append("--- item ").append(position + 1).append(" ---\n")
+            val start = textBuilder.length
+            textBuilder.append(formatter.format(listOf(item)))
+            windowItems += mapOf(
+                "id" to WindowItems.groundingId(context.contextId.value, source.id, itemId),
+                "itemId" to itemId,
+                "start" to start,
+                "end" to textBuilder.length,
+            )
+        }
+        val text = textBuilder.toString()
 
-        // Check if already processed (hash dedup)
-        val contentHash = contentHasher.hash(text)
+        // The grounding ids go into the hash so equal text at other positions is not a repeat.
+        val hashKey = StringBuilder()
+        windowItems.forEach {
+            val id = it.getValue("id") as String
+            hashKey.append(id.length).append(':').append(id).append('\n')
+        }
+        hashKey.append(text)
+        val contentHash = contentHasher.hash(hashKey.toString())
         if (historyStore.isProcessed(HashKey(context.contextId, contentHash))) {
             logger.debug("Content already processed (hash: {})", contentHash.take(8))
             return null
@@ -220,6 +266,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
                 "source_id" to source.id,
                 "start_index" to startIndex,
                 "end_index" to endIndex,
+                WindowItems.METADATA_KEY to windowItems,
             )
         )
         return PreparedWindow(startIndex, endIndex, contentHash, chunk)

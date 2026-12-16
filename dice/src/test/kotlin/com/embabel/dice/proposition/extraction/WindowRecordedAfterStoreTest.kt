@@ -199,6 +199,7 @@ class WindowRecordedAfterStoreTest {
         val incremental = mockk<IncrementalSource<Message>>(relaxed = true)
         every { incremental.id } returns source
         every { incremental.size } returns size
+        every { incremental.itemId(any()) } answers { "m${firstArg<Int>()}" }
         // Each source gets its own text, so the history store's hash check tells sources apart.
         every { incremental.getItems(any(), any()) } returns listOf(UserMessage("Alice writes in $source"))
         return object : SourceAnalysisRequestEvent(this, user()) {

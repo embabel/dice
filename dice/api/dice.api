@@ -1888,6 +1888,7 @@ public abstract interface class com/embabel/dice/incremental/IncrementalSource {
 	public abstract fun getId ()Ljava/lang/String;
 	public abstract fun getItems (II)Ljava/util/List;
 	public abstract fun getSize ()I
+	public fun itemId (I)Ljava/lang/String;
 }
 
 public abstract interface class com/embabel/dice/incremental/IncrementalSourceFormatter {
@@ -1942,6 +1943,24 @@ public final class com/embabel/dice/incremental/WindowConfig {
 	public final fun getWindowSize ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/incremental/WindowItem {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;II)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndOffset ()I
+	public final fun getId ()Ljava/lang/String;
+	public final fun getItemId ()Ljava/lang/String;
+	public final fun getStartOffset ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/incremental/WindowItems {
+	public static final field INSTANCE Lcom/embabel/dice/incremental/WindowItems;
+	public static final field METADATA_KEY Ljava/lang/String;
+	public static final fun groundingId (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static final fun of (Lcom/embabel/agent/rag/model/Chunk;)Ljava/util/List;
 }
 
 public final class com/embabel/dice/incremental/proposition/PropositionIncrementalAnalyzer : com/embabel/dice/incremental/AbstractIncrementalAnalyzer {

@@ -111,7 +111,22 @@ class AnalyzeThenRecordTest {
         HashKey(contextId, Sha256ContentHasher.hash(text))
 
     private val fourItems = listOf("a", "b", "c", "d")
-    private val fourItemText = fourItems.joinToString("\n")
+    private val fourItemText = "--- item 1 ---\na\n\n--- item 2 ---\nb\n\n--- item 3 ---\nc\n\n--- item 4 ---\nd"
+
+    /**
+     * The hash the analyzer records for the four-item window of source `src`: each item's grounding
+     * id, length-prefixed, then the window text.
+     *
+     * @return The recorded hash key.
+     */
+    private fun recordedFourItemHash(): HashKey {
+        val key = StringBuilder()
+        fourItems.indices.forEach {
+            val id = WindowItems.groundingId(contextId.value, "src", "src#$it")
+            key.append("${id.length}:$id\n")
+        }
+        return hashOf(key.append(fourItemText).toString())
+    }
 
     // R1, E5: too few new items -> null, no processChunk, no store call.
     @Test
@@ -154,7 +169,7 @@ class AnalyzeThenRecordTest {
         }
 
         assertNull(store.getLastBookmark(BookmarkKey(contextId, "src")))
-        assertEquals(false, store.isProcessed(hashOf(fourItemText)))
+        assertEquals(false, store.isProcessed(recordedFourItemHash()))
         assertEquals(emptyList<String>(), analyzer.events)
     }
 
@@ -191,7 +206,7 @@ class AnalyzeThenRecordTest {
         assertEquals(listOf<Any?>(null), bookmarkSeenByStore)
         assertEquals(listOf("store:result-1", "onProcessed:result-1"), analyzer.events)
         assertEquals(4, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
-        assertEquals(true, store.isProcessed(hashOf(fourItemText)))
+        assertEquals(true, store.isProcessed(recordedFourItemHash()))
     }
 
     // E1, L1: after success, a second call on the same source returns null and does not
@@ -253,7 +268,7 @@ class AnalyzeThenRecordTest {
 
         assertEquals("result-1", result)
         assertEquals(4, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
-        assertEquals(true, store.isProcessed(hashOf(fourItemText)))
+        assertEquals(true, store.isProcessed(recordedFourItemHash()))
         assertEquals(listOf("onProcessed:result-1"), analyzer.events)
     }
 
@@ -351,6 +366,6 @@ class AnalyzeThenRecordTest {
 
         assertEquals(8, id.version())
         assertEquals(2, id.variant())
-        assertEquals("e7b9969f-fb8f-828f-ae3b-95756deca1d0", id.toString())
+        assertEquals("6accb973-ee48-88ca-9321-b6586d114761", id.toString())
     }
 }
