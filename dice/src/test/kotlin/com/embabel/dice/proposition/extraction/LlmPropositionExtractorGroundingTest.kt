@@ -146,6 +146,29 @@ class LlmPropositionExtractorGroundingTest {
         )
     }
 
+    // Jackson can put nulls into a Kotlin List<String>, so these use an unchecked cast.
+    @Suppress("UNCHECKED_CAST")
+    private fun withNulls(vararg values: String?): List<String> = listOf(*values) as List<String>
+
+    @Test
+    fun `E8 a null value in grounding is skipped`() {
+        val chunk = labelledChunk(2)
+        val ids = itemIds(2)
+
+        assertEquals(listOf(listOf(ids[1])), groundings(chunk, withNulls(null, "2")))
+    }
+
+    @Test
+    fun `E9 a grounding list of only nulls falls back like an empty one`() {
+        val chunk = labelledChunk(2)
+
+        assertEquals(
+            groundings(chunk, emptyList()),
+            groundings(chunk, withNulls(null)),
+        )
+        assertEquals(listOf(listOf(chunk.id)), groundings(chunk, withNulls(null)))
+    }
+
     @Test
     fun `E4 ordinary chunk ignores the model grounding`() {
         val chunk = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src")

@@ -310,7 +310,7 @@ data class LlmPropositionExtractor(
      *
      * A value counts only when, once trimmed, it equals one of the label numbers `"1"` to `"n"`
      * exactly, so text such as `"01"`, `"+2"` or an echoed id is ignored. Repeated numbers keep
-     * the first one seen.
+     * the first one seen. Null values from a malformed reply are skipped.
      *
      * @param numbers The values the model put in the statement's grounding.
      * @param items The window's items in label order, empty for a chunk that is not a window.
@@ -319,7 +319,9 @@ data class LlmPropositionExtractor(
     private fun itemGroundingIds(numbers: List<String>, items: List<WindowItem>): List<String> {
         if (items.isEmpty()) return emptyList()
         val labels = (1..items.size).map { it.toString() }
-        return numbers.asSequence()
+        @Suppress("UNCHECKED_CAST")
+        return (numbers as List<String?>).asSequence()
+            .filterNotNull()
             .map { it.trim() }
             .map { labels.indexOf(it) }
             .filter { it >= 0 }
