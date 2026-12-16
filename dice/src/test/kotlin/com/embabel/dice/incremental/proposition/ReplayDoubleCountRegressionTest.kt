@@ -396,6 +396,80 @@ class ReplayDoubleCountRegressionTest {
         assertEquals(reinforcedConfidence, stored.confidence, 1e-9)
     }
 
+    /**
+     * The first attempt grounds the fact on the whole window and crashes after saving. The retry
+     * over the same messages names the item instead, and that counts the fact once more.
+     */
+    @Test
+    fun `i - the stated residual - a retry that names the item after a window grounding counts again`() {
+        val conversation = Conversation()
+        conversation.reply = namingNoItem("Acme" to alice)
+        conversation.messages += "Alice: I work at Acme."
+        val first = conversation.windowSavedThenCrashed()
+        val firstChunkId = conversation.lastChunk(first).id
+        assertEquals(listOf(firstChunkId), conversation.stored(alice).grounding)
+
+        conversation.reply = byItemText("Acme" to alice)
+        val retried = conversation.window()
+
+        // Pins the documented mixed-grounding limit (analyze-conversations.adoc, and source-item-attribution.md "Residual cases"): update this test when that limit is fixed.
+        assertFalse(retried.resultFor(alice).isReplay)
+        val stored = conversation.stored(alice)
+        assertEquals(listOf(firstChunkId, conversation.itemId(0)), stored.grounding)
+        assertEquals(1, stored.reinforceCount)
+        assertEquals(reinforcedConfidence, stored.confidence, 1e-9)
+    }
+
+    /**
+     * The first window grounds the fact on its message. The next window shares that message but
+     * the model names no item, so the fact is grounded on the window and counts once more.
+     */
+    @Test
+    fun `k - the stated residual - an overlapping window that names no item after item grounding counts again`() {
+        val conversation = Conversation(overlapSize = 1)
+        conversation.reply = byItemText("Acme" to alice)
+        conversation.messages += listOf("Bob: How is work?", "Alice: I work at Acme.")
+        conversation.window()
+        assertEquals(listOf(conversation.itemId(1)), conversation.stored(alice).grounding)
+
+        conversation.messages += "Bob: Good for you."
+        conversation.reply = namingNoItem("Acme" to alice)
+        val second = conversation.window()
+
+        assertEquals(listOf("conv#1", "conv#2"), conversation.itemIdsOf(second), "the second window is [m2, m3]")
+        // Pins the documented mixed-grounding limit (analyze-conversations.adoc, and source-item-attribution.md "Residual cases"): update this test when that limit is fixed.
+        assertFalse(second.resultFor(alice).isReplay)
+        val stored = conversation.stored(alice)
+        assertEquals(listOf(conversation.itemId(1), second.chunkId), stored.grounding)
+        assertEquals(1, stored.reinforceCount)
+        assertEquals(reinforcedConfidence, stored.confidence, 1e-9)
+    }
+
+    /**
+     * The first window grounds the fact on the whole window. The next window shares the message
+     * and the model names the item this time, so the fact counts once more.
+     */
+    @Test
+    fun `l - the stated residual - an overlapping window that names the item after window grounding counts again`() {
+        val conversation = Conversation(overlapSize = 1)
+        conversation.reply = namingNoItem("Acme" to alice)
+        conversation.messages += listOf("Bob: How is work?", "Alice: I work at Acme.")
+        val first = conversation.window()
+        assertEquals(listOf(first.chunkId), conversation.stored(alice).grounding)
+
+        conversation.messages += "Bob: Good for you."
+        conversation.reply = byItemText("Acme" to alice)
+        val second = conversation.window()
+
+        assertEquals(listOf("conv#1", "conv#2"), conversation.itemIdsOf(second), "the second window is [m2, m3]")
+        // Pins the documented mixed-grounding limit (analyze-conversations.adoc, and source-item-attribution.md "Residual cases"): update this test when that limit is fixed.
+        assertFalse(second.resultFor(alice).isReplay)
+        val stored = conversation.stored(alice)
+        assertEquals(listOf(first.chunkId, conversation.itemId(1)), stored.grounding)
+        assertEquals(1, stored.reinforceCount)
+        assertEquals(reinforcedConfidence, stored.confidence, 1e-9)
+    }
+
     @Test
     fun `f - two contexts reading the same source never share an item grounding id`() {
         val repository = InMemoryPropositionRepository()
