@@ -295,7 +295,7 @@ class ReviseAllBatchMergeTest {
     }
 
     @Test
-    fun `S2 the batch key keeps any other difference apart`() {
+    fun `S2 copies main's key joins but the batch key does not are dropped as main drops them`() {
         for ((one, other) in listOf(
             "Alice owns 1.5 acres" to "Alice owns 15 acres",
             "The temperature is -5 degrees" to "The temperature is 5 degrees",
@@ -307,20 +307,32 @@ class ReviseAllBatchMergeTest {
             "Is Alice at Acme?" to "Is Alice at Acme",
             "アリスはアクメで働いている？" to "アリスはアクメで働いている",
             "アリスはアクメで働いている！" to "アリスはアクメで働いている",
-            "Alice works at Acme" to "Alice\u00A0works at Acme",
-            "Alice\u0085works at Acme" to "Alice works at Acme",
             "The value is 0.333..." to "The value is 0.333",
             "The value is 0.333。。" to "The value is 0.333",
         )) {
             val results = reviseTwo(one, other)
 
-            assertEquals(2, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(1, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(listOf(m1), revised(results.single()).grounding, "'$one' vs '$other'")
         }
     }
 
     @Test
-    fun `S3 copies the batch key splits each reach a stored fact through the main fast path`() {
-        // This follows main's fuzzy fast path; its key collisions are tracked in a separate issue, so update this test when that is fixed.
+    fun `S2b copies main's key keeps apart are both revised and never pooled`() {
+        for ((one, other) in listOf(
+            "Alice works at Acme" to "Alice\u00A0works at Acme",
+            "Alice\u0085works at Acme" to "Alice works at Acme",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(2, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(listOf(listOf(m1), listOf(m2)), results.map { revised(it).grounding })
+        }
+    }
+
+    @Test
+    fun `S3 a copy the batch key splits is dropped as main drops it and the stored fact is reinforced once`() {
+        // The "15 acres" copy has the same main key as "1.5 acres", so it is dropped as main drops it.
         val m3 = "33333333-3333-4333-8333-333333333333"
         val repository = TestPropositionRepository(defaultScore = 0.3)
         val stored = fact(m1, sentence = "Alice owns 1.5 acres")
@@ -331,11 +343,12 @@ class ReviseAllBatchMergeTest {
             repository,
         )
 
-        assertEquals(2, results.size, "results: $results")
-        val kept = revised(results.last())
+        assertEquals(1, results.size, "results: $results")
+        val kept = revised(results.single())
         assertEquals(stored.id, kept.id)
-        assertTrue(kept.grounding.containsAll(listOf(m1, m2, m3)), "grounding: ${kept.grounding}")
-        assertEquals(2, kept.reinforceCount)
+        assertTrue(kept.grounding.containsAll(listOf(m1, m2)), "grounding: ${kept.grounding}")
+        assertFalse(m3 in kept.grounding, "grounding: ${kept.grounding}")
+        assertEquals(1, kept.reinforceCount)
     }
 
     @Test
@@ -365,7 +378,8 @@ class ReviseAllBatchMergeTest {
         val abstraction = fact(m2).copy(level = 1, sourceIds = listOf(raw.id))
 
         val results = reviser().reviseAll(listOf(raw, abstraction), TestPropositionRepository(defaultScore = 0.3))
-        assertEquals(2, results.size, "results: $results")
+        assertEquals(1, results.size, "results: $results")
+        assertEquals(listOf(m1), revised(results.single()).grounding)
         for (result in results) {
             val kept = revised(result)
             assertFalse(kept.id in kept.sourceIds, "result: $result")
@@ -374,10 +388,65 @@ class ReviseAllBatchMergeTest {
         val repository = TestPropositionRepository(defaultScore = 0.3)
         repository.save(abstraction)
         val again = reviser().reviseAll(listOf(abstraction, raw), repository)
-        assertEquals(2, again.size, "results: $again")
+        assertEquals(1, again.size, "results: $again")
+        assertEquals(abstraction.id, revised(again.single()).id)
         for (result in again) {
             val kept = revised(result)
             assertFalse(kept.id in kept.sourceIds, "result: $result")
         }
+    }
+
+    @Test
+    fun `S7 a same-text abstraction in a replay batch is dropped and adds nothing`() {
+        // Lineage cycle: stored A, an abstraction X citing A, and a level-2 C citing X with A's text.
+        val repository = TestPropositionRepository(defaultScore = 0.3)
+        val a = fact(m1)
+        val x = fact(m1, sentence = "Alice is employed").copy(level = 1, sourceIds = listOf(a.id))
+        val c = fact(m2).copy(level = 2, sourceIds = listOf(x.id))
+        repository.save(a)
+        repository.save(x)
+
+        val results = reviser().reviseAll(listOf(a, c), repository)
+
+        assertEquals(1, results.size, "results: $results")
+        val kept = revised(results.single())
+        assertEquals(a.id, kept.id)
+        assertEquals(a.reinforceCount, kept.reinforceCount)
+        assertEquals(a.confidence, kept.confidence)
+        assertEquals(a.sourceIds, kept.sourceIds)
+        assertFalse(x.id in kept.sourceIds, "sourceIds: ${kept.sourceIds}")
+
+        // Repeated count: a fresh raw replay on m1 plus an abstraction of that copy.
+        val repo2 = TestPropositionRepository(defaultScore = 0.3)
+        val stored = fact(m1)
+        repo2.save(stored)
+        val replay = fact(m1)
+        val abstraction = fact(m1).copy(level = 1, sourceIds = listOf(replay.id))
+
+        val again = reviser().reviseAll(listOf(replay, abstraction), repo2)
+
+        assertEquals(1, again.size, "results: $again")
+        val keptAgain = revised(again.single())
+        assertEquals(stored.id, keptAgain.id)
+        assertEquals(stored.reinforceCount, keptAgain.reinforceCount)
+        assertEquals(stored.confidence, keptAgain.confidence)
+        assertEquals(stored.sourceIds, keptAgain.sourceIds)
+        assertFalse(keptAgain.id in keptAgain.sourceIds)
+    }
+
+    @Test
+    fun `S8 a dropped copy's id is not left behind`() {
+        val p = fact(m1)
+        val a = fact(m2)
+        val b = fact(m2).copy(level = 1, sourceIds = listOf(a.id))
+
+        val results = reviser().reviseAll(listOf(p, a, b), TestPropositionRepository(defaultScore = 0.3))
+
+        assertEquals(1, results.size, "results: $results")
+        val kept = revised(results.single())
+        assertEquals(listOf(m1, m2), kept.grounding)
+        assertFalse(a.id in kept.sourceIds, "sourceIds: ${kept.sourceIds}")
+        assertFalse(b.id in kept.sourceIds, "sourceIds: ${kept.sourceIds}")
+        assertTrue(kept.sourceIds.isEmpty(), "sourceIds: ${kept.sourceIds}")
     }
 }
