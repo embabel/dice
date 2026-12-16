@@ -110,6 +110,28 @@ object WindowItems {
     }
 
     /**
+     * The items of [chunk], but only when the window was built for the context [contextId].
+     *
+     * A window carries the grounding ids of the context it was built in. Read under any other
+     * context, those ids would ground facts on items that context never saw, so this checks that
+     * the chunk names its source under `source_id` and that every item's id is the one
+     * [groundingId] gives for this context, that source and the item. If any check fails it
+     * returns an empty list, and the caller treats the chunk as one undivided text, just as
+     * [of] does for bad metadata.
+     *
+     * @param chunk A chunk, usually one an incremental analyzer built.
+     * @param contextId The id value of the context the chunk is being read in.
+     * @return The window's items, or an empty list.
+     */
+    @JvmStatic
+    fun of(chunk: Chunk, contextId: String): List<WindowItem> {
+        val sourceId = chunk.metadata[SOURCE_ID_KEY] as? String
+        if (sourceId.isNullOrBlank()) return emptyList()
+        val items = of(chunk)
+        return if (items.all { it.id == groundingId(contextId, sourceId, it.itemId) }) items else emptyList()
+    }
+
+    /**
      * The id a fact drawn from item [itemId] of source [sourceId] is grounded on, scoped to
      * [contextId].
      *
@@ -156,7 +178,7 @@ object WindowItems {
      * @param value The text to check.
      * @return True when [UUID.fromString] accepts it.
      */
-    private fun isUuid(value: String): Boolean =
+    internal fun isUuid(value: String): Boolean =
         try {
             UUID.fromString(value)
             true
@@ -164,6 +186,9 @@ object WindowItems {
             false
         }
 }
+
+/** Chunk metadata key under which the analyzer stores the id of the window's source. */
+private const val SOURCE_ID_KEY = "source_id"
 
 /** Bumped if the inputs to the grounding id ever change, so old and new ids cannot clash. */
 private const val GROUNDING_ID_VERSION = "dice-incremental-item-v1"

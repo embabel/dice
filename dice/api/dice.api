@@ -1961,6 +1961,7 @@ public final class com/embabel/dice/incremental/WindowItems {
 	public static final field METADATA_KEY Ljava/lang/String;
 	public static final fun groundingId (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	public static final fun of (Lcom/embabel/agent/rag/model/Chunk;)Ljava/util/List;
+	public static final fun of (Lcom/embabel/agent/rag/model/Chunk;Ljava/lang/String;)Ljava/util/List;
 }
 
 public final class com/embabel/dice/incremental/proposition/PropositionIncrementalAnalyzer : com/embabel/dice/incremental/AbstractIncrementalAnalyzer {

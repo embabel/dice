@@ -15,21 +15,32 @@
  */
 package com.embabel.dice.pipeline
 
+import com.embabel.agent.api.common.Ai
+import com.embabel.agent.api.common.CreationExample
+import com.embabel.agent.api.common.PromptRunner
 import com.embabel.agent.core.ContextId
 import com.embabel.agent.core.DataDictionary
 import com.embabel.agent.rag.model.Chunk
+import com.embabel.common.ai.model.LlmOptions
 import com.embabel.dice.common.EntityResolver
 import com.embabel.dice.common.SourceAnalysisContext
+import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
 import com.embabel.dice.common.support.Sha256ContentHasher
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionExtractor
+import com.embabel.dice.proposition.SuggestedProposition
+import com.embabel.dice.proposition.extraction.LlmPropositionExtractor
+import com.embabel.dice.proposition.extraction.PropositionsResult
 import com.embabel.dice.provenance.ContentAddressedLocator
 import com.embabel.dice.provenance.ProvenanceEntry
 import com.embabel.dice.provenance.SourceLocator
 import com.embabel.dice.provenance.SourceRevisionRef
 import com.embabel.dice.provenance.UriLocator
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
@@ -66,7 +77,7 @@ class ItemProvenanceStampTest {
             text = text.toString(),
             parentId = sourceId,
             id = chunkId,
-            metadata = mapOf(WindowItems.METADATA_KEY to entries),
+            metadata = mapOf("source_id" to sourceId, WindowItems.METADATA_KEY to entries),
         )
     }
 
@@ -232,5 +243,33 @@ class ItemProvenanceStampTest {
             without.provenanceEntries.map { it.locator },
         )
         assertNotEquals(without.provenanceEntries[0].locator, without.provenanceEntries[1].locator)
+    }
+
+    @Test
+    fun `E8 a window built for one context and processed under another keeps no grounding from the first`() {
+        val chunk = window("window-1", first, second)
+        val otherContext = SourceAnalysisContext(
+            schema = DataDictionary.fromClasses("test"),
+            entityResolver = AlwaysCreateEntityResolver,
+            contextId = ContextId("other-context"),
+        )
+        val ai = mockk<Ai>()
+        val runner = mockk<PromptRunner>()
+        val creating = mockk<PromptRunner.Creating<PropositionsResult>>()
+        every { ai.withLlm(any<LlmOptions>()) } returns runner
+        every { runner.withId(any()) } returns runner
+        every { runner.creating(PropositionsResult::class.java) } returns creating
+        every { creating.withExamples(any<Iterable<CreationExample<PropositionsResult>>>()) } returns creating
+        every { creating.fromTemplate(any(), any()) } returns PropositionsResult(
+            listOf(SuggestedProposition(text = "The user lives in Lisbon", confidence = 0.9, grounding = listOf("1"))),
+        )
+        val pipeline = PropositionPipeline.withExtractor(LlmPropositionExtractor.withLlm(LlmOptions()).withAi(ai))
+
+        val proposition = pipeline.processChunk(chunk, otherContext).propositions.single()
+
+        assertFalse(firstId in proposition.grounding, "grounding ${proposition.grounding}")
+        assertEquals(listOf(chunk.id), proposition.grounding)
+        assertFalse(proposition.provenanceEntries.any { it.chunkId == firstId }, "provenance ${proposition.provenanceEntries}")
+        assertEquals(listOf(windowEntry(chunk, otherContext)), proposition.provenanceEntries)
     }
 }

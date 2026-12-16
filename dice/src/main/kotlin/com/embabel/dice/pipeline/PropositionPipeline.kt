@@ -590,7 +590,7 @@ class PropositionPipeline private constructor(
      *
      * A proposition grounded on the items of an incremental window gets one [ProvenanceEntry] per
      * grounding id, in grounding order. It counts as grounded on items when its grounding is not
-     * empty and every id in it is the id of one of [WindowItems.of] for this chunk. Each such entry
+     * empty and every id in it is the id of one of [WindowItems.of] for this chunk in this context. Each such entry
      * is built only from values that stay the same in every window holding the item: the chunk id
      * is the item's grounding id, the content hash is a hash of the item's own text (its label left
      * out), and the locator is the caller's [SourceAnalysisContext.sourceLocator] or else a
@@ -621,7 +621,7 @@ class PropositionPipeline private constructor(
             contentHash = contentHash,
             sourceRevision = context.sourceRevision?.sourceRevision,
         )
-        val itemsById = WindowItems.of(chunk).associateBy { it.id }
+        val itemsById = WindowItems.of(chunk, context.contextId.value).associateBy { it.id }
         if (itemsById.isEmpty()) return propositions.map { it.withProvenanceEntries(listOf(entry)) }
         return propositions.map { proposition ->
             val grounding = proposition.grounding

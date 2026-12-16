@@ -70,7 +70,7 @@ class LlmPropositionExtractorGroundingTest {
         val chunk = Chunk.create(
             text = text.toString(),
             parentId = "src",
-            metadata = mapOf(WindowItems.METADATA_KEY to entries),
+            metadata = mapOf("source_id" to "src", WindowItems.METADATA_KEY to entries),
         )
         assertEquals(count, WindowItems.of(chunk).size, "fixture must be a valid window")
         return chunk

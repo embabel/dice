@@ -273,7 +273,7 @@ data class LlmPropositionExtractor(
         logger.debug("Extracting propositions from chunk {}", chunk.id)
 
         val existingPropositions = extractExistingPropositions(context)
-        val items = WindowItems.of(chunk)
+        val items = WindowItems.of(chunk, context.contextId.value)
 
         val result = ai
             .withLlm(llmOptions)
@@ -402,8 +402,13 @@ data class LlmPropositionExtractor(
                 mention.toEntityMention(resolvedId)
             }
 
-            // A suggestion from a labelled window arrives with item grounding ids; any other keeps the chunk id.
-            val chunkIds = if (suggested.grounding.isNotEmpty()) suggested.grounding else listOf(suggestedPropositions.chunkId)
+            // A suggestion from a labelled window arrives with item grounding ids, which are UUIDs.
+            // Anything else, such as a raw item label the model wrote, falls back to the chunk id.
+            // Jackson can leave a null in the list, so each value is checked before parsing.
+            @Suppress("UNCHECKED_CAST")
+            val grounding = suggested.grounding as List<String?>
+            val chunkIds = if (grounding.isNotEmpty() && grounding.all { it != null && WindowItems.isUuid(it) }) suggested.grounding
+            else listOf(suggestedPropositions.chunkId)
             suggested.toProposition(chunkIds = chunkIds, contextId = context.contextId)
                 .copy(mentions = resolvedMentions)
         }
