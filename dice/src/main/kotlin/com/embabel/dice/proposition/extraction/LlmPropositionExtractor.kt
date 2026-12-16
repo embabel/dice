@@ -292,8 +292,10 @@ data class LlmPropositionExtractor(
                         // extractor's instance default; otherwise unchanged.
                         perspective = context.perspective ?: perspective,
                     ),
-                    "labelledWindow" to items.isNotEmpty(),
-                ) + context.promptVariables,
+                ) + context.promptVariables +
+                    // Applied last so a caller variable of the same name cannot switch the
+                    // item instructions off while the extractor still maps item labels.
+                    ("labelledWindow" to items.isNotEmpty()),
             )
 
         logger.debug("Extracted {} propositions from chunk {}", result.propositions.size, chunk.id)

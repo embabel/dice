@@ -187,6 +187,30 @@ class LlmPropositionExtractorGroundingTest {
     }
 
     @Test
+    fun `caller prompt variables cannot turn the labelled window flag off`() {
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+
+        stub.extractor.extract(
+            labelledChunk(2),
+            context.withPromptVariables(mapOf("labelledWindow" to false)),
+        )
+
+        assertEquals(true, stub.model.captured["labelledWindow"])
+    }
+
+    @Test
+    fun `caller prompt variables cannot turn the labelled window flag on`() {
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+
+        stub.extractor.extract(
+            Chunk.create(text = "Alice joined Acme Corp.", parentId = "src"),
+            context.withPromptVariables(mapOf("labelledWindow" to true)),
+        )
+
+        assertEquals(false, stub.model.captured["labelledWindow"])
+    }
+
+    @Test
     fun `E5 malformed window metadata keeps the chunk id`() {
         val chunk = Chunk.create(
             text = "--- item 1 ---\nAlice joined Acme Corp.\n",
