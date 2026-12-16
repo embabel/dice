@@ -273,6 +273,51 @@ class ReviseAllBatchMergeTest {
         assertEquals(listOf(m2), second.grounding)
     }
 
+    /** Revises the two sentences as one batch against an empty store. */
+    private fun reviseTwo(one: String, other: String): List<RevisionResult> =
+        reviser().reviseAll(
+            listOf(fact(m1, sentence = one), fact(m2, sentence = other)),
+            TestPropositionRepository(defaultScore = 0.3),
+        )
+
+    @Test
+    fun `R7 a sign on a number keeps statements apart`() {
+        val results = reviseTwo("The temperature is -5 degrees", "The temperature is 5 degrees")
+
+        assertEquals(2, results.size, "results: $results")
+        val (first, second) = results.map(::revised)
+        assertEquals(listOf(m1), first.grounding)
+        assertEquals(listOf(m2), second.grounding)
+    }
+
+    @Test
+    fun `R8 a percent or currency sign keeps statements apart`() {
+        for ((one, other) in listOf(
+            "Growth was 5% this year" to "Growth was 5 this year",
+            "It costs \$5" to "It costs 5",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(2, results.size, "'$one' vs '$other' results: $results")
+            val (first, second) = results.map(::revised)
+            assertEquals(listOf(m1), first.grounding, "'$one'")
+            assertEquals(listOf(m2), second.grounding, "'$other'")
+        }
+    }
+
+    @Test
+    fun `R9 sentence punctuation still merges`() {
+        for ((one, other) in listOf(
+            "Alice joined in version 2.0." to "alice joined in version 2.0",
+            "Alice works at Acme!" to "Alice works at Acme",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(1, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(listOf(m1, m2), revised(results.single()).grounding, "'$one' vs '$other'")
+        }
+    }
+
     @Test
     fun `R5 a stored statement is not matched by a different number`() {
         val repository = TestPropositionRepository(defaultScore = 0.3)

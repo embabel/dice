@@ -135,19 +135,20 @@ data class LlmPropositionReviser(
     private val effectiveClassifyLlm: LlmOptions get() = classifyLlmOptions ?: llmOptions
 
     /**
-     * Canonicalize proposition text for cheap string comparison.
-     * Drops case, punctuation and extra whitespace so that
-     * "Claudia Carter has been at Meridian Labs for about 3 years."
-     * matches "Claudia Carter has been at Meridian Labs for about 3 years"
-     * without an LLM call. Letters, combining marks and digits from any script are kept,
-     * and so is a point or comma between two digits, so "1.5 acres" and "15 acres" stay
-     * different, two statements in Japanese or Russian never shrink to the same empty key,
-     * and Hindi words that differ only in a vowel sign stay apart.
+     * Turns proposition text into a key for cheap string comparison, so two copies of the
+     * same sentence match without an LLM call.
+     *
+     * Case, extra whitespace and sentence-ending punctuation are ignored, so "Alice works at
+     * Acme!" matches "alice works at acme". Punctuation or a symbol touching a digit is part of
+     * the number and is kept, so "-5", "1.5", "5%" and "$5" stay apart from "5" and "15". Other
+     * punctuation is dropped. Letters, combining marks and digits from any script are kept, so
+     * statements in Japanese or Hindi never shrink to the same key.
      */
     private fun canonicalize(text: String): String =
         text.lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{M}\\p{N}\\s.,]"), "")
-            .replace(Regex("(?<!\\p{N})[.,]|[.,](?!\\p{N})"), "")
+            .trim()
+            .replace(Regex("[.!?;:]+$"), "")
+            .replace(Regex("(?<!\\p{N})[^\\p{L}\\p{M}\\p{N}\\s](?!\\p{N})"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
 
