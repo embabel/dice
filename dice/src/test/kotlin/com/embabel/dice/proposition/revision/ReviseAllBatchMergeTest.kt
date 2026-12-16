@@ -449,4 +449,69 @@ class ReviseAllBatchMergeTest {
         assertFalse(b.id in kept.sourceIds, "sourceIds: ${kept.sourceIds}")
         assertTrue(kept.sourceIds.isEmpty(), "sourceIds: ${kept.sourceIds}")
     }
+
+    @Test
+    fun `S9 pooling never adds source ids`() {
+        // Repeated count: stored raw P and an abstraction B citing it, replayed with same-text
+        // duplicates A and C, where C cites A. Main leaves every stored fact unchanged.
+        val repository0 = TestPropositionRepository(defaultScore = 0.3)
+        val p = fact(m1)
+        val b = fact(m1).copy(level = 1, sourceIds = listOf(p.id))
+        repository0.save(p)
+        repository0.save(b)
+        val a = fact(m1)
+        val c = fact(m1).copy(sourceIds = listOf(a.id))
+
+        val results0 = reviser().reviseAll(listOf(p, b, a, c), repository0)
+
+        assertTrue(results0.isNotEmpty(), "results: $results0")
+        for (result in results0) {
+            val kept = revised(result)
+            val original = listOf(p, b).single { it.id == kept.id }
+            assertEquals(original.reinforceCount, kept.reinforceCount, "result: $result")
+            assertEquals(original.confidence, kept.confidence, "result: $result")
+            assertEquals(original.sourceIds, kept.sourceIds, "result: $result")
+        }
+
+        // Reversed, C leads and A pools into it. Main keeps C untouched as the lead, and C names a
+        // source the stored P lacks, so main reinforces P once too. Pooling adds nothing to that.
+        val repository1 = TestPropositionRepository(defaultScore = 0.3)
+        repository1.save(p)
+        repository1.save(b)
+        val results1 = reviser().reviseAll(listOf(c, a, b, p), repository1)
+        assertEquals(1, results1.size, "results: $results1")
+        assertTrue(revised(results1.single()).id in setOf(p.id, b.id), "results: $results1")
+        assertEquals(1, revised(results1.single()).reinforceCount, "results: $results1")
+
+        // Lineage cycle: stored level-2 A, a level-1 X citing A, and a same-text level-2 copy citing X.
+        val repository = TestPropositionRepository(defaultScore = 0.3)
+        val base = "55555555-5555-4555-8555-555555555555"
+        val top = fact(m1).copy(level = 2, sourceIds = listOf(base))
+        val x = fact(m1, sentence = "Alice is employed").copy(level = 1, sourceIds = listOf(top.id))
+        repository.save(top)
+        repository.save(x)
+        val copy = fact(m1).copy(level = 2, sourceIds = listOf(x.id))
+
+        val cycle = reviser().reviseAll(listOf(top, copy), repository)
+
+        assertEquals(1, cycle.size, "results: $cycle")
+        val keptTop = revised(cycle.single())
+        assertEquals(top.id, keptTop.id)
+        assertEquals(top.reinforceCount, keptTop.reinforceCount)
+        assertEquals(top.sourceIds, keptTop.sourceIds)
+        assertFalse(x.id in keptTop.sourceIds, "sourceIds: ${keptTop.sourceIds}")
+
+        // Self-link: K cites Z, and a same-text L cites K. K keeps exactly [Z].
+        val z = "44444444-4444-4444-8444-444444444444"
+        val k = fact(m1).copy(level = 1, sourceIds = listOf(z))
+        val l = fact(m2).copy(level = 1, sourceIds = listOf(k.id))
+
+        val link = reviser().reviseAll(listOf(k, l), TestPropositionRepository(defaultScore = 0.3))
+
+        assertEquals(1, link.size, "results: $link")
+        val keptK = revised(link.single())
+        assertEquals(listOf(z), keptK.sourceIds)
+        assertFalse(keptK.id in keptK.sourceIds)
+        assertEquals(listOf(m1, m2), keptK.grounding)
+    }
 }

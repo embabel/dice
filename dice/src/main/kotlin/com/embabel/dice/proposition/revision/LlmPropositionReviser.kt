@@ -292,9 +292,10 @@ data class LlmPropositionReviser(
      * [canonicalize] text key count as one, and the first copy leads its group. A later copy at the
      * lead's level whose batch key also matches, meaning the same text up to case, spacing and one
      * trailing full stop, pools its evidence into the lead instead of being dropped. The merged
-     * proposition keeps the grounding, provenance entries and source ids of both, in first-seen
-     * order, and is revised in the position of the lead. It takes the lowest confidence among the
-     * copies, so its confidence does not depend on their order, and a high-confidence replay copy
+     * proposition gains the grounding and provenance entries of the copies, in first-seen order, and
+     * keeps exactly its own source ids, because a copy's source ids could cite the wrong fact or
+     * close a cycle. It is revised in the position of the lead. It takes the lowest confidence among
+     * the copies, so its confidence does not depend on their order, and a high-confidence replay copy
      * can never raise what a low-confidence new copy earns. The merge does not count as a
      * reinforcement. Any other later copy in the group, such as a copy at another level or one that
      * differs by more than the batch key ignores, is dropped without a result, exactly as main drops
@@ -329,7 +330,6 @@ data class LlmPropositionReviser(
             byKey[key] = (if (takesLaterId) lead.copy(id = later.id) else lead)
                 .withGrounding(later.grounding)
                 .withProvenanceEntries(later.provenanceEntries)
-                .let { it.copy(sourceIds = (it.sourceIds + later.sourceIds).distinct()) }
                 .let {
                     // withConfidence always restarts the decay clock, so only call it when
                     // the later copy actually lowers the confidence.
