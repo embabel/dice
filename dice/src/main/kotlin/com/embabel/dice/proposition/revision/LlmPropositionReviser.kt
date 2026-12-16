@@ -307,7 +307,9 @@ data class LlmPropositionReviser(
         for (prop in propositions) {
             byKey.merge(prop.contextId to canonicalize(prop.text), prop) { first, later ->
                 // Reinforcement skips evidence that carries the stored id, so new evidence must travel under a new id.
-                val takesLaterId = repository.findById(first.id) != null && repository.findById(later.id) == null
+                // Only an ACTIVE stored copy gets reinforced; any other keeps its id so it is not saved twice.
+                val takesLaterId = repository.findById(first.id)?.status == PropositionStatus.ACTIVE &&
+                    repository.findById(later.id) == null
                 (if (takesLaterId) first.copy(id = later.id) else first)
                     .withGrounding(later.grounding)
                     .withProvenanceEntries(later.provenanceEntries)

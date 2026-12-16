@@ -17,6 +17,7 @@ package com.embabel.dice.proposition.revision
 
 import com.embabel.agent.core.ContextId
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.provenance.ContentAddressedLocator
 import com.embabel.dice.provenance.ProvenanceEntry
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -448,5 +449,19 @@ class ReviseAllBatchMergeTest {
             assertEquals(1, results.size, "'$one' vs '$other' results: $results")
             assertEquals(listOf(m1, m2), revised(results.single()).grounding, "'$one' vs '$other'")
         }
+    }
+
+    @Test
+    fun `R16 a non-ACTIVE stored copy first keeps its own id`() {
+        val repository = TestPropositionRepository(defaultScore = 0.3)
+        val stored = fact(m1).withStatus(PropositionStatus.CONTRADICTED)
+        repository.save(stored)
+        val incoming = fact(m2)
+        assertNotEquals(stored.id, incoming.id)
+
+        val results = reviser().reviseAll(listOf(stored, incoming), repository)
+
+        assertEquals(1, results.size, "results: $results")
+        assertEquals(stored.id, revised(results.single()).id)
     }
 }
