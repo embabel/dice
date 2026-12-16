@@ -243,9 +243,7 @@ class DrivineDuplicateGroundingIntegrationTest {
         println("E8 writers=$writers raceRecoveries=$raceRecoveries retriedSaves=${retries.get()}")
 
         assertEquals(1, nodesWithText(), "exactly one node holds the text")
-        val survivorId = repository.findByGrounding("g0").single().id
-        // A grounding read carries no evidence, so the survivor is read again by id.
-        val survivor = repository.findById(survivorId)!!
+        val survivor = repository.findById(idOfNodeWithText())!!
         assertEquals((0 until writers).map { "g$it" }.toSet(), survivor.grounding.toSet())
         assertEquals(writers, survivor.grounding.size)
         assertEquals(incoming.flatMap { it.provenanceEntries }.toSet(), survivor.provenanceEntries.toSet())
@@ -287,6 +285,16 @@ class DrivineDuplicateGroundingIntegrationTest {
                 .bind(mapOf("contextId" to CONTEXT, "text" to TEXT))
                 .transform(Long::class.java),
         ).toInt()
+
+    private fun idOfNodeWithText(): String =
+        persistenceManager.getOne(
+            QuerySpecification
+                .withStatement(
+                    "MATCH (p:Proposition {contextId: \$contextId}) WHERE p.text = \$text RETURN p.id AS id",
+                )
+                .bind(mapOf("contextId" to CONTEXT, "text" to TEXT))
+                .transform(String::class.java),
+        )
 
     private fun nodesWithId(id: String): Long =
         persistenceManager.getOne(
