@@ -1,0 +1,317 @@
+/*
+ * Copyright 2024-2026 Embabel Pty Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.embabel.dice.storage
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import com.embabel.agent.api.common.Ai
+import com.embabel.agent.core.ContextId
+import com.embabel.common.ai.model.EmbeddingService
+import com.embabel.common.ai.model.LlmOptions
+import com.embabel.dice.proposition.EntityMention
+import com.embabel.dice.proposition.MentionRole
+import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.revision.LlmPropositionReviser
+import com.embabel.dice.proposition.revision.RevisionResult
+import com.embabel.dice.provenance.ProvenanceEntry
+import com.embabel.dice.provenance.UriLocator
+import com.embabel.dice.storage.model.PropositionView
+import org.drivine.manager.PersistenceManager
+import org.drivine.manager.StatelessGraphObjectManager
+import org.drivine.manager.load
+import org.drivine.query.QuerySpecification
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * A proposition with a new id whose context and text match a stored one collapses onto the stored
+ * node. These tests pin that the collapse keeps the incoming grounding ids as well as the incoming
+ * evidence, on the plain save path and on the path that recovers from a uniqueness race.
+ *
+ * Not `@Transactional`: dedup commits through its own transaction template, so isolation is by
+ * `clearAll()` after each test, as in [DrivinePropositionStoreIntegrationTest].
+ */
+@SpringBootTest(classes = [TestApplication::class])
+class DrivineDuplicateGroundingIntegrationTest {
+
+    companion object {
+        @JvmStatic
+        @DynamicPropertySource
+        fun neo4jProperties(registry: DynamicPropertyRegistry) = Neo4jTestContainer.registerProperties(registry)
+
+        private const val CONTEXT = "ctx-dup-grounding"
+        private const val TEXT = "the same item grounded fact"
+    }
+
+    @Autowired
+    private lateinit var repository: DrivinePropositionRepository
+
+    @Autowired
+    private lateinit var persistenceManager: PersistenceManager
+
+    @Autowired
+    private lateinit var graphObjectManager: StatelessGraphObjectManager
+
+    @Autowired
+    private lateinit var embeddingService: EmbeddingService
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
+
+    private val e1 = evidence("https://example.com/dup-grounding/one")
+    private val e2 = evidence("https://example.com/dup-grounding/two")
+
+    @AfterEach
+    fun cleanUp() {
+        repository.clearAll()
+        persistenceManager.execute(QuerySpecification.withStatement("MATCH (s:Source) DETACH DELETE s"))
+    }
+
+    @Test
+    fun `E1 a collapsed save appends the incoming grounding after the stored grounding`() {
+        val (stored, incoming) = collapseSecondOntoFirst()
+
+        val reloaded = repository.findById(stored.id)!!
+        assertEquals(listOf("g1", "g2"), reloaded.grounding)
+        assertEquals(setOf(e1, e2), reloaded.provenanceEntries.toSet())
+        assertEquals(2, reloaded.provenanceEntries.size)
+        assertNull(repository.findById(incoming.id), "the incoming id is not stored")
+    }
+
+    @Test
+    fun `E2 findByGrounding finds the stored node by either grounding id`() {
+        val (stored, _) = collapseSecondOntoFirst()
+
+        assertEquals(listOf(stored.id), repository.findByGrounding("g1").map { it.id })
+        assertEquals(listOf(stored.id), repository.findByGrounding("g2").map { it.id })
+    }
+
+    @Test
+    fun `E3 a collapsed save with nothing new writes nothing`() {
+        val (stored, _) = collapseSecondOntoFirst()
+        val before = repository.findById(stored.id)!!
+        val stampBefore = stampOf(stored.id)
+
+        repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
+
+        val after = repository.findById(stored.id)!!
+        assertEquals(before.grounding, after.grounding)
+        assertEquals(before.provenanceEntries.toSet(), after.provenanceEntries.toSet())
+        assertEquals(before.metadataRevised, after.metadataRevised)
+        assertEquals(stampBefore, stampOf(stored.id), "the node's stamp moves on any write")
+        assertEquals(1, nodesWithText())
+    }
+
+    @Test
+    fun `E4 a collapsed save that adds only a grounding id is not skipped`() {
+        val (stored, _) = collapseSecondOntoFirst()
+
+        repository.save(prop(grounding = listOf("g3"), provenance = listOf(e1)))
+
+        val reloaded = repository.findById(stored.id)!!
+        assertEquals(listOf("g1", "g2", "g3"), reloaded.grounding)
+        assertEquals(setOf(e1, e2), reloaded.provenanceEntries.toSet())
+        assertEquals(listOf(stored.id), repository.findByGrounding("g3").map { it.id })
+    }
+
+    @Test
+    fun `E5 a collapsed save leaves one evidence edge per entry and the mention edges as they were`() {
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
+        val mentionsBefore = edgeCount(stored.id, "HAS_MENTION")
+        assertEquals(1L, mentionsBefore)
+
+        val incoming = prop(grounding = listOf("g2"), provenance = listOf(e2))
+        assertEquals(stored.id, repository.save(incoming).id)
+
+        assertEquals(2L, edgeCount(stored.id, "DERIVED_FROM"))
+        assertEquals(mentionsBefore, edgeCount(stored.id, "HAS_MENTION"))
+        assertEquals(1, nodesWithText())
+        assertEquals(0L, nodesWithId(incoming.id), "the incoming id has no node")
+    }
+
+    @Test
+    fun `E6 revising the incoming fact again against the collapsed node is a replay`() {
+        val (stored, _) = collapseSecondOntoFirst()
+        val before = repository.findById(stored.id)!!
+        val reviser = LlmPropositionReviser(llmOptions = LlmOptions(), ai = unusedAi())
+
+        val results = reviser.reviseAll(listOf(prop(grounding = listOf("g2"), provenance = listOf(e2))), repository)
+
+        val result = results.single()
+        assertTrue(result is RevisionResult.Merged, "an exact text match merges; got $result")
+        assertTrue(result.isReplay, "the stored node already holds g2 and e2; got $result")
+        val revised = (result as RevisionResult.Merged).revised
+        assertEquals(before.reinforceCount, revised.reinforceCount)
+        assertEquals(before.confidence, revised.confidence)
+    }
+
+    @Test
+    fun `E7 a save of the stored id overwrites grounding with the incoming list`() {
+        val (stored, _) = collapseSecondOntoFirst()
+        val current = repository.findById(stored.id)!!
+
+        repository.save(current.copy(grounding = listOf("g1")))
+
+        assertEquals(listOf("g1"), repository.findById(stored.id)!!.grounding)
+    }
+
+    @Test
+    fun `E8 racing inserts of one fact from 8 writers keep every grounding id`() = racingInserts(8)
+
+    @Test
+    fun `E8 racing inserts of one fact from 80 writers keep every grounding id`() = racingInserts(80)
+
+    /**
+     * Each writer is its own repository instance, so each holds its own lock stripes, as separate
+     * application instances do. Writers then meet at the `(contextId, text)` constraint, and a loser
+     * recovers by merging into the winner. A save refused because the winner kept changing under it
+     * is the caller's to retry, and the test retries it.
+     */
+    private fun racingInserts(writers: Int) {
+        val logger = LoggerFactory.getLogger(DrivinePropositionRepository::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val previousLevel = logger.level
+        val previousAdditive = logger.isAdditive
+        logger.level = Level.DEBUG
+        logger.isAdditive = false
+        logger.addAppender(appender)
+        val retries = AtomicInteger()
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(writers)
+        val incoming = (0 until writers).map { i ->
+            prop(grounding = listOf("g$i"), provenance = listOf(evidence("https://example.com/dup-grounding/race/$i")))
+        }
+        try {
+            val saves = incoming.map { proposition ->
+                val writer = DrivinePropositionRepository(
+                    graphObjectManager, persistenceManager, embeddingService, transactionManager,
+                )
+                executor.submit {
+                    assertTrue(start.await(30, TimeUnit.SECONDS), "every writer must start together")
+                    var attempt = 0
+                    while (true) {
+                        try {
+                            writer.save(proposition)
+                            break
+                        } catch (e: RuntimeException) {
+                            attempt++
+                            if (attempt >= 10) throw e
+                            retries.incrementAndGet()
+                        }
+                    }
+                }
+            }
+            start.countDown()
+            saves.forEach { it.get(180, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+            logger.isAdditive = previousAdditive
+        }
+        val raceRecoveries = appender.list.count { it.formattedMessage.startsWith("Dedup constraint hit") }
+        println("E8 writers=$writers raceRecoveries=$raceRecoveries retriedSaves=${retries.get()}")
+
+        assertEquals(1, nodesWithText(), "exactly one node holds the text")
+        val survivorId = repository.findByGrounding("g0").single().id
+        // A grounding read carries no evidence, so the survivor is read again by id.
+        val survivor = repository.findById(survivorId)!!
+        assertEquals((0 until writers).map { "g$it" }.toSet(), survivor.grounding.toSet())
+        assertEquals(writers, survivor.grounding.size)
+        assertEquals(incoming.flatMap { it.provenanceEntries }.toSet(), survivor.provenanceEntries.toSet())
+    }
+
+    /** Saves S (grounding g1, entry e1), then P with a new id (grounding g2, entry e2). */
+    private fun collapseSecondOntoFirst(): Pair<Proposition, Proposition> {
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
+        val incoming = prop(grounding = listOf("g2"), provenance = listOf(e2))
+        val saved = repository.save(incoming)
+        assertEquals(stored.id, saved.id, "the incoming proposition collapses onto the stored one")
+        return stored to incoming
+    }
+
+    private fun prop(grounding: List<String>, provenance: List<ProvenanceEntry>): Proposition = Proposition(
+        contextId = ContextId(CONTEXT),
+        text = TEXT,
+        mentions = listOf(EntityMention("span", "Person", "person-1", MentionRole.SUBJECT)),
+        confidence = 0.8,
+        grounding = grounding,
+        provenanceEntries = provenance,
+    )
+
+    private fun evidence(uri: String): ProvenanceEntry =
+        ProvenanceEntry(locator = UriLocator(uri), sourceRevision = "r1")
+
+    private fun stampOf(id: String): String? {
+        val loaded = graphObjectManager.load<PropositionView>(id)
+        assertNotNull(loaded)
+        return loaded!!.proposition.stamp
+    }
+
+    private fun nodesWithText(): Int =
+        persistenceManager.getOne(
+            QuerySpecification
+                .withStatement(
+                    "MATCH (p:Proposition {contextId: \$contextId}) WHERE p.text = \$text RETURN count(p) AS c",
+                )
+                .bind(mapOf("contextId" to CONTEXT, "text" to TEXT))
+                .transform(Long::class.java),
+        ).toInt()
+
+    private fun nodesWithId(id: String): Long =
+        persistenceManager.getOne(
+            QuerySpecification
+                .withStatement("MATCH (p:Proposition {id: \$id}) RETURN count(p) AS c")
+                .bind(mapOf("id" to id))
+                .transform(Long::class.java),
+        )
+
+    private fun edgeCount(propositionId: String, type: String): Long =
+        persistenceManager.getOne(
+            QuerySpecification
+                .withStatement("MATCH (:Proposition {id: \$id})-[r]->() WHERE type(r) = \$type RETURN count(r) AS c")
+                .bind(mapOf("id" to propositionId, "type" to type))
+                .transform(Long::class.java),
+        )
+
+    /** The exact-text path never asks the model, so any call to this fails the test. */
+    private fun unusedAi(): Ai =
+        Proxy.newProxyInstance(Ai::class.java.classLoader, arrayOf(Ai::class.java)) { proxy, method, args ->
+            when (method.name) {
+                "toString" -> "unused Ai"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+                else -> throw UnsupportedOperationException("the model must not be called: ${method.name}")
+            }
+        } as Ai
+}
