@@ -29,8 +29,10 @@ import com.embabel.dice.common.Relations
 import com.embabel.dice.common.SchemaAdherence
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.Proposition
 import com.fasterxml.jackson.annotation.JsonClassDescription
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -330,6 +332,120 @@ class PropositionExtractionTemplateTest {
             )
 
             assertTrue(result.contains("NO propositions have been extracted yet"))
+        }
+
+        private val labelledInstruction =
+            "The text is split into numbered items under lines like `--- item 2 ---`."
+
+        private fun existingProps(context: SourceAnalysisContext) = listOf(
+            Proposition(
+                contextId = context.contextId,
+                text = "Alice works at Acme Corp",
+                mentions = emptyList(),
+                confidence = 0.9,
+            ),
+            Proposition(
+                contextId = context.contextId,
+                text = "Bob knows Alice",
+                mentions = emptyList(),
+                confidence = 0.8,
+            ),
+        )
+
+        /** A two item window chunk whose metadata spans fit its text, as the analyzer writes it. */
+        private fun labelledChunk(): Chunk {
+            val first = "--- item 1 ---\nAlice joined Acme Corp.\n"
+            val second = "--- item 2 ---\nBob met Alice.\n"
+            return Chunk.create(
+                text = first + second,
+                parentId = "src",
+                metadata = mapOf(
+                    WindowItems.METADATA_KEY to listOf(
+                        mapOf(
+                            "id" to WindowItems.groundingId("ctx", "src", "src#0"),
+                            "itemId" to "src#0",
+                            "start" to 0,
+                            "end" to first.length,
+                        ),
+                        mapOf(
+                            "id" to WindowItems.groundingId("ctx", "src", "src#1"),
+                            "itemId" to "src#1",
+                            "start" to first.length,
+                            "end" to first.length + second.length,
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        /** Renders the template the way the extractor does, with the case decided from the chunk. */
+        private fun renderFor(chunk: Chunk, model: TemplateModel): String =
+            renderer.renderLoadedTemplate(
+                "dice/existing_propositions",
+                mapOf("model" to model.copy(chunk = chunk), "labelledWindow" to WindowItems.of(chunk).isNotEmpty()),
+            )
+
+        @Test
+        fun `E6 labelled chunk lists existing propositions and asks for item numbers`() {
+            val context = createTestContext()
+            val chunk = labelledChunk()
+            assertEquals(2, WindowItems.of(chunk).size)
+            val result = renderFor(chunk, createTemplateModel(context, existingPropositions = existingProps(context)))
+
+            assertTrue(result.contains(labelledInstruction), result)
+            assertTrue(result.contains("put in `grounding` the numbers of the items"), result)
+            assertTrue(result.contains("Never repeat a fact from that list without an item number."), result)
+            assertTrue(result.contains("    - Alice works at Acme Corp"), result)
+            assertTrue(result.contains("    - Bob knows Alice"), result)
+            assertFalse(result.contains("DO NOT duplicate"), result)
+        }
+
+        @Test
+        fun `E6 labelled chunk with no existing propositions still asks for item numbers`() {
+            val context = createTestContext()
+            val result = renderFor(labelledChunk(), createTemplateModel(context))
+
+            assertTrue(result.contains(labelledInstruction), result)
+            assertTrue(result.contains("NO propositions have been extracted yet"), result)
+        }
+
+        @Test
+        fun `E6 ordinary chunk renders exactly the unlabelled text`() {
+            val context = createTestContext()
+            val withProps = createTemplateModel(context, existingPropositions = existingProps(context))
+            val withoutProps = createTemplateModel(context)
+
+            assertEquals(
+                "Existing propositions (DO NOT duplicate these):\n    - Alice works at Acme Corp\n    - Bob knows Alice\n",
+                renderFor(withProps.chunk, withProps),
+            )
+            assertEquals("NO propositions have been extracted yet\n", renderFor(withoutProps.chunk, withoutProps))
+        }
+
+        @Test
+        fun `E6 ordinary chunk renders the unlabelled text when the flag is absent`() {
+            val context = createTestContext()
+            val model = createTemplateModel(context, existingPropositions = existingProps(context))
+
+            val result = renderer.renderLoadedTemplate("dice/existing_propositions", mapOf("model" to model))
+
+            assertEquals(
+                "Existing propositions (DO NOT duplicate these):\n    - Alice works at Acme Corp\n    - Bob knows Alice\n",
+                result,
+            )
+        }
+
+        @Test
+        fun `E6 chunk with malformed window metadata renders the unlabelled text`() {
+            val context = createTestContext()
+            val chunk = Chunk.create(
+                text = "--- item 1 ---\nAlice joined Acme Corp.\n",
+                parentId = "src",
+                metadata = mapOf(WindowItems.METADATA_KEY to listOf(mapOf("id" to "not-a-uuid"))),
+            )
+            val result = renderFor(chunk, createTemplateModel(context))
+
+            assertEquals("NO propositions have been extracted yet\n", result)
         }
     }
 

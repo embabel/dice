@@ -1,4 +1,14 @@
+{% if labelledWindow %}
 {% if model.existingPropositions %}
+Existing propositions (already stored):
+{% for prop in model.existingPropositions %}
+    - {{ prop.text }}
+{% endfor %}
+{% else %}
+NO propositions have been extracted yet
+{% endif %}
+The text is split into numbered items under lines like `--- item 2 ---`. For each statement, put in `grounding` the numbers of the items it was drawn from. If an item states a fact that is already in the list of existing propositions, you may extract it again, but only with that item's number in `grounding`. Never repeat a fact from that list without an item number.
+{% elif model.existingPropositions %}
 Existing propositions (DO NOT duplicate these):
 {% for prop in model.existingPropositions %}
     - {{ prop.text }}

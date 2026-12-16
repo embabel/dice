@@ -1,0 +1,213 @@
+/*
+ * Copyright 2024-2026 Embabel Pty Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.embabel.dice.proposition.extraction
+
+import com.embabel.agent.api.common.Ai
+import com.embabel.agent.api.common.CreationExample
+import com.embabel.agent.api.common.PromptRunner
+import com.embabel.agent.core.ContextId
+import com.embabel.agent.core.DataDictionary
+import com.embabel.agent.rag.model.Chunk
+import com.embabel.common.ai.model.LlmOptions
+import com.embabel.common.textio.template.JinjaProperties
+import com.embabel.common.textio.template.JinjavaTemplateRenderer
+import com.embabel.dice.common.Resolutions
+import com.embabel.dice.common.SourceAnalysisContext
+import com.embabel.dice.common.SuggestedEntityResolution
+import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.incremental.WindowItems
+import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.SuggestedProposition
+import com.embabel.dice.proposition.store.InMemoryPropositionRepository
+import io.mockk.CapturingSlot
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.springframework.core.io.DefaultResourceLoader
+
+/**
+ * Grounding of extracted statements on the window items the model names, through the real
+ * [LlmPropositionExtractor.extract] and [LlmPropositionExtractor.resolvePropositions] with a
+ * stubbed model.
+ */
+class LlmPropositionExtractorGroundingTest {
+
+    private val context = SourceAnalysisContext(
+        schema = DataDictionary.fromClasses("test"),
+        entityResolver = AlwaysCreateEntityResolver,
+        contextId = ContextId("ctx"),
+    )
+
+    /** Grounding ids of the items `src#0` to `src#<count - 1>`, in window order. */
+    private fun itemIds(count: Int): List<String> =
+        (0 until count).map { WindowItems.groundingId("ctx", "src", "src#$it") }
+
+    /** A window chunk with [count] labelled items whose metadata spans fit its text. */
+    private fun labelledChunk(count: Int): Chunk {
+        val ids = itemIds(count)
+        val text = StringBuilder()
+        val entries = (0 until count).map { i ->
+            val start = text.length
+            text.append("--- item ${i + 1} ---\nMessage number $i.\n")
+            mapOf("id" to ids[i], "itemId" to "src#$i", "start" to start, "end" to text.length)
+        }
+        val chunk = Chunk.create(
+            text = text.toString(),
+            parentId = "src",
+            metadata = mapOf(WindowItems.METADATA_KEY to entries),
+        )
+        assertEquals(count, WindowItems.of(chunk).size, "fixture must be a valid window")
+        return chunk
+    }
+
+    private class Stub(val extractor: LlmPropositionExtractor, val model: CapturingSlot<Map<String, Any>>)
+
+    /** A real extractor whose model call answers with [statements] and records the template model. */
+    private fun stub(
+        statements: List<SuggestedProposition>,
+        repository: InMemoryPropositionRepository? = null,
+    ): Stub {
+        val ai = mockk<Ai>()
+        val runner = mockk<PromptRunner>()
+        val creating = mockk<PromptRunner.Creating<PropositionsResult>>()
+        val model = slot<Map<String, Any>>()
+        every { ai.withLlm(any<LlmOptions>()) } returns runner
+        every { runner.withId(any()) } returns runner
+        every { runner.creating(PropositionsResult::class.java) } returns creating
+        every { creating.withExamples(any<Iterable<CreationExample<PropositionsResult>>>()) } returns creating
+        every { creating.fromTemplate(any(), capture(model)) } returns PropositionsResult(statements)
+        var extractor = LlmPropositionExtractor.withLlm(LlmOptions()).withAi(ai)
+        if (repository != null) extractor = extractor.withPropositionRepository(repository)
+        return Stub(extractor, model)
+    }
+
+    private fun statement(text: String, grounding: List<String>) =
+        SuggestedProposition(text = text, confidence = 0.9, grounding = grounding)
+
+    /** Runs [chunk] through `extract` then `resolvePropositions` and returns each grounding. */
+    private fun groundings(chunk: Chunk, vararg grounding: List<String>): List<List<String>> {
+        val stub = stub(grounding.mapIndexed { i, g -> statement("Fact $i", g) })
+        return resolve(stub.extractor, chunk).map { it.grounding }
+    }
+
+    private fun resolve(extractor: LlmPropositionExtractor, chunk: Chunk): List<Proposition> {
+        val suggested = extractor.extract(chunk, context)
+        return extractor.resolvePropositions(suggested, Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()), context)
+    }
+
+    @Test
+    fun `E1 trims, collapses duplicates and keeps first seen order without the chunk id`() {
+        val chunk = labelledChunk(2)
+        val ids = itemIds(2)
+
+        assertEquals(listOf(listOf(ids[1], ids[0])), groundings(chunk, listOf(" 2 ", "1", "2")))
+    }
+
+    @Test
+    fun `E2 keeps only exact label numbers`() {
+        val chunk = labelledChunk(3)
+        val ids = itemIds(3)
+        val values = listOf("2", "0", "4", "-1", "01", "+1", "1.0", "１", "٢", "x", "", ids[0])
+
+        assertEquals(listOf(listOf(ids[1])), groundings(chunk, values))
+    }
+
+    @Test
+    fun `E2 trim removes surrounding whitespace before matching`() {
+        val chunk = labelledChunk(3)
+        val ids = itemIds(3)
+
+        assertEquals(listOf(listOf(ids[1], ids[2])), groundings(chunk, listOf("2\n", " 3")))
+    }
+
+    @Test
+    fun `E3 labelled chunk with no valid number or an empty grounding falls back to the chunk id`() {
+        val chunk = labelledChunk(2)
+
+        assertEquals(
+            listOf(listOf(chunk.id), listOf(chunk.id)),
+            groundings(chunk, listOf("0", "3", "x"), emptyList()),
+        )
+    }
+
+    @Test
+    fun `E4 ordinary chunk ignores the model grounding`() {
+        val chunk = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src")
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+
+        val suggested = stub.extractor.extract(chunk, context)
+        assertEquals(emptyList<String>(), suggested.propositions.single().grounding)
+        assertEquals(false, stub.model.captured["labelledWindow"])
+
+        val propositions = stub.extractor.resolvePropositions(
+            suggested,
+            Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()),
+            context,
+        )
+        assertEquals(listOf(chunk.id), propositions.single().grounding)
+    }
+
+    @Test
+    fun `E5 malformed window metadata keeps the chunk id`() {
+        val chunk = Chunk.create(
+            text = "--- item 1 ---\nAlice joined Acme Corp.\n",
+            parentId = "src",
+            metadata = mapOf(
+                WindowItems.METADATA_KEY to listOf(
+                    mapOf("id" to "not-a-uuid", "itemId" to "src#0", "start" to 0, "end" to 10),
+                ),
+            ),
+        )
+        assertTrue(WindowItems.of(chunk).isEmpty())
+
+        assertEquals(listOf(listOf(chunk.id)), groundings(chunk, listOf("1")))
+    }
+
+    @Test
+    fun `E7 real extract and resolve ground on items and show existing propositions in the prompt`() {
+        val repository = InMemoryPropositionRepository()
+        repository.save(
+            Proposition(
+                contextId = context.contextId,
+                text = "Alice works at Acme Corp",
+                mentions = emptyList(),
+                confidence = 0.9,
+            ),
+        )
+        val chunk = labelledChunk(2)
+        val ids = itemIds(2)
+        val stub = stub(
+            listOf(statement("Alice works at Acme Corp", listOf("2")), statement("Bob met Alice", emptyList())),
+            repository,
+        )
+
+        val propositions = resolve(stub.extractor, chunk)
+
+        assertEquals(listOf(ids[1]), propositions[0].grounding)
+        assertEquals(listOf(chunk.id), propositions[1].grounding)
+
+        val prompt = JinjavaTemplateRenderer(
+            jinja = JinjaProperties(prefix = "classpath:/prompts/", suffix = ".jinja"),
+            resourceLoader = DefaultResourceLoader(),
+        ).renderLoadedTemplate("dice/extract_propositions", stub.model.captured)
+        assertTrue(prompt.contains("    - Alice works at Acme Corp"), prompt)
+        assertTrue(prompt.contains("The text is split into numbered items under lines like `--- item 2 ---`."), prompt)
+        assertTrue(prompt.contains(chunk.text.lines().first()), prompt)
+    }
+}
