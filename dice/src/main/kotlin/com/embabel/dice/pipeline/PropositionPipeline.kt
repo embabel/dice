@@ -43,6 +43,7 @@ import com.embabel.dice.incremental.BookmarkKey
 import com.embabel.dice.incremental.ChunkHistoryStore
 import com.embabel.dice.incremental.HashKey
 import com.embabel.dice.incremental.ProcessedChunkRecord
+import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.MentionKey
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionExtractor
@@ -585,17 +586,27 @@ class PropositionPipeline private constructor(
     }
 
     /**
-     * Stamp each proposition with a [ProvenanceEntry] linking it back to the chunk it came from.
+     * Stamp each proposition with provenance linking it back to the chunk it came from.
      *
-     * The locator is the caller's [SourceAnalysisContext.sourceLocator] when known (a file, a URI,
-     * a connector record); otherwise it falls back to a [ContentAddressedLocator] over the chunk
-     * text, which is always available and grounds the fact in the exact content it was read from.
-     * Either way the entry also carries the chunk id and a content hash, so a consumer can trace a
-     * proposition to its source without the source needing to be a stored entity first.
+     * A proposition grounded on the items of an incremental window gets one [ProvenanceEntry] per
+     * grounding id, in grounding order. It counts as grounded on items when its grounding is not
+     * empty and every id in it is the id of one of [WindowItems.of] for this chunk. Each such entry
+     * is built only from values that stay the same in every window holding the item: the chunk id
+     * is the item's grounding id, the content hash is a hash of the item's own text (its label left
+     * out), and the locator is the caller's [SourceAnalysisContext.sourceLocator] or else a
+     * [ContentAddressedLocator] over that hash. The offsets and the source revision are left out,
+     * since they change as the window moves and the conversation grows, and would make the same
+     * item look like new evidence each time it is read again.
      *
-     * When the caller also supplied a [SourceAnalysisContext.sourceRevision], its opaque revision
-     * string rides along on the entry. The context has already checked that the revision names this
-     * locator, so a fallback content-addressed locator never picks up somebody else's revision.
+     * Every other proposition gets one entry for the whole chunk. Its locator is the caller's
+     * [SourceAnalysisContext.sourceLocator] when known (a file, a URI, a connector record);
+     * otherwise it falls back to a [ContentAddressedLocator] over the chunk text, which is always
+     * available and grounds the fact in the exact content it was read from. The entry also carries
+     * the chunk id and a content hash, so a consumer can trace a proposition to its source without
+     * the source needing to be a stored entity first. When the caller also supplied a
+     * [SourceAnalysisContext.sourceRevision], its opaque revision string rides along on this entry.
+     * The context has already checked that the revision names this locator, so a fallback
+     * content-addressed locator never picks up somebody else's revision.
      */
     private fun stampProvenance(
         propositions: List<Proposition>,
@@ -610,7 +621,26 @@ class PropositionPipeline private constructor(
             contentHash = contentHash,
             sourceRevision = context.sourceRevision?.sourceRevision,
         )
-        return propositions.map { it.withProvenanceEntries(listOf(entry)) }
+        val itemsById = WindowItems.of(chunk).associateBy { it.id }
+        if (itemsById.isEmpty()) return propositions.map { it.withProvenanceEntries(listOf(entry)) }
+        return propositions.map { proposition ->
+            val grounding = proposition.grounding
+            if (grounding.isEmpty() || !itemsById.keys.containsAll(grounding)) {
+                proposition.withProvenanceEntries(listOf(entry))
+            } else {
+                proposition.withProvenanceEntries(
+                    grounding.map { id ->
+                        val item = itemsById.getValue(id)
+                        val itemHash = Sha256ContentHasher.hash(chunk.text.substring(item.startOffset, item.endOffset))
+                        ProvenanceEntry(
+                            locator = context.sourceLocator ?: ContentAddressedLocator(itemHash),
+                            chunkId = item.id,
+                            contentHash = itemHash,
+                        )
+                    }
+                )
+            }
+        }
     }
 
     /**
