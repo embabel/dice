@@ -1,37 +1,56 @@
 # Source item attribution: counting a fact once per item
 
-A fact extracted from a growing conversation is counted once per source item that supports it,
-however many windows contain that item. Without that, an overlapping window re-extracts a fact
-from messages it already saw, and the stored proposition's reinforce count and confidence rise
-with each window instead of with each new piece of evidence (issue 185).
+The attribution rule counts a fact extracted from a growing conversation once per source item that
+supports it, however many windows contain that item. It addresses issue 185: an overlapping window
+re-extracts a fact from messages it already saw, and the stored proposition's reinforce count and
+confidence rise with each window instead of with each new piece of evidence.
+
+## What the code enforces
+
+| Part of the rule | Where it holds |
+| --- | --- |
+| Items, window text, already processed, entities, one-time effect | the incremental analyzer, `AbstractIncrementalAnalyzer.kt:218-255` |
+| The model's `grounding` field and its description | `SuggestedProposition.grounding`, `SuggestedPropositionGroundingTest` |
+| A fact grounded on items replays through the reviser | `ItemAttributionReplayContractTest` |
+| Matching, provenance of an attributed fact, revisions, batch duplicates, graph edges, residual cases | contract only |
+
+No production code reads `SuggestedProposition.grounding` at this revision. The extractor grounds
+every fact on the window chunk id (`LlmPropositionExtractor.kt:375`), so no extracted fact is
+attributed to items. The contract parts state how an attributed fact is built and treated.
+`ItemAttributionReplayContractTest` checks the reviser's part with facts built by hand.
 
 ## The problem
 
 An incremental analyzer cuts a source into windows that overlap. A fact grounded on the window
 chunk id looks new in every window, because every window has a different chunk id, different
-offsets, and for a growing conversation a different revision. The reviser reinforces the stored
-fact each time. The window id cannot be the unit of evidence. The message can.
+offsets, and for a growing conversation a different revision. `reinforce` returns the stored fact
+unchanged only when it already holds every grounding id, provenance entry and source id of the
+evidence (`Reinforcement.kt:58-66`), so the reviser reinforces the stored fact once per window.
+Attribution makes the source item, such as one message, the unit of evidence.
 
-## Items
+## Analyzer
+
+### Items
 
 `IncrementalSource.itemId(index)` defaults to `"<source id>#<index>"`, where the index is the
-absolute position in the source. A blank id, or one repeated inside a window, is rejected. There
-is no length limit.
+absolute position in the source (`IncrementalSource.kt:60`). A blank id, or one repeated inside a
+window, is rejected (`AbstractIncrementalAnalyzer.kt:225-233`). There is no length limit.
 
-Facts are grounded on `WindowItems.groundingId(contextId, sourceId, itemId)`, a UUID scoped by
-context, so two tenants with the same conversation id never share one. Ids never enter the prompt.
+Each item has a grounding id, `WindowItems.groundingId(contextId, sourceId, itemId)`
+(`WindowItem.kt:127`). It is a UUID scoped by context, so two tenants with the same conversation
+id never share one. Ids never enter the prompt.
 
 Preconditions the host must meet:
 
 - an item's id is the same on every call and unique within its source;
 - the formatter is deterministic.
 
-## Window text
+### Window text
 
 Each item is formatted alone, under a line `--- item <n> ---`, where `n` is the 1-based position
-in this window. Items are joined by a blank line. `WindowItems.of(chunk)` lists
-`WindowItem(id, itemId, startOffset, endOffset)` in window order. A formatter is called once per
-item.
+in this window (`AbstractIncrementalAnalyzer.kt:234-237`). Items are joined by a blank line.
+`WindowItems.of(chunk)` (`WindowItem.kt:91`) lists `WindowItem(id, itemId, startOffset, endOffset)`
+in window order. A formatter is called once per item.
 
 ```
 --- item 1 ---
@@ -41,13 +60,30 @@ Alice: I moved to Berlin last year.
 Bob: I work at Acme.
 ```
 
-## Already processed
+### Already processed
 
-The check hashes the item grounding ids together with the window text. A recorded window is
-skipped. A window whose store failed is analysed again. Equal message bodies at other positions,
-or in other sources, are analysed, because their item ids differ.
+The check hashes the item grounding ids together with the window text
+(`AbstractIncrementalAnalyzer.kt:247-255`). A recorded window is skipped. A window whose store
+failed is analysed again. Equal message bodies at other positions, or in other sources, are
+analysed, because their item ids differ.
 
-## Matching
+### Entities
+
+`EntityIncrementalAnalyzer` extends the same analyzer (`EntityIncrementalAnalyzer.kt:62`), so
+entities share the windowing and see the labelled text. They get no attribution, and entity
+resolution keeps no growing count.
+
+### One-time effect
+
+The window text and the processed-window hash both include the labels and item ids, so a window
+in flight across the upgrade has a new hash and counts once more.
+
+## Contract for attributed facts
+
+An attributed fact is one grounded on item grounding ids. An extractor and the pipeline build it,
+and the reviser and stores treat it, by these rules.
+
+### Matching
 
 Matching applies only to a chunk from an incremental window. The `grounding` values the model
 returns on a `SuggestedProposition` are compared with the label numbers of the chunk.
@@ -59,7 +95,7 @@ returns on a `SuggestedProposition` are compared with the label numbers of the c
 
 Any other chunk ignores the model's `grounding`.
 
-## Provenance of an attributed fact
+### Provenance of an attributed fact
 
 An attributed fact carries one provenance entry per item:
 
@@ -76,45 +112,35 @@ revision would make the same item look new in every window.
 The replay holds while the host passes the same source locator for a source on every run. A host
 that changes the locator makes the same item count again.
 
-## Revisions
+### Revisions
 
 Attributed evidence carries no source revision. For an incremental run, an exact-revision query
 matches a fact only through its window entries. A revisionless query matches it through its item
 entries. A fact with both matches both. See [source-revisions.md](source-revisions.md).
 
-## Duplicates in one batch
+### Duplicates in one batch
 
 When one batch holds the same statement twice in the same context, for example once for each of
-two messages, revision merges their grounding and provenance. It does not keep only the first.
+two messages, revision merges their grounding and provenance into the one fact it keeps.
 
-## Graph edges and lookups
+### Graph edges and lookups
 
 Graph edges and lookups by grounding see item grounding ids, written the same way window ids are
 written. A lookup by window id still finds older facts and fallback facts. A fact saved before the
 upgrade and reinforced after it holds both kinds of id. An attributed fact keeps no link to its
 window, because the history store keeps only the end bookmark and the window hashes.
 
-## Entities
-
-Entities share the windowing and see the labelled text. They get no attribution, and entity
-resolution keeps no growing count.
-
-## Residual cases
+### Residual cases
 
 - A fact attributed to different items in two windows counts twice.
 - A fallback fact counts as before.
 - A message body that contains a line like `--- item 3 ---` can mislead attribution. At worst
   the fact gets one extra count or one missed count.
 
-## One-time effect
-
-The window text and the processed-window hash change. A window in flight across the upgrade
-counts once more.
-
-## Not covered
+## Separate problems
 
 Two reinforcements of one stored fact in a single save (issue 212), and revisions that re-confirm
-unchanged facts, are separate problems.
+unchanged facts, are tracked on their own.
 
 ## Tests
 
