@@ -152,6 +152,10 @@ class DrivinePropositionRepository(
     @Volatile
     private var worldProgressionEnabled = false
 
+    /** Test hook: runs on the saving thread just before each checked load, so a test can let another writer in. */
+    @Volatile
+    internal var beforeCheckedLoad: (() -> Unit)? = null
+
     /**
      * Runs the dedup find-then-insert as one programmatic transaction (see [save]).
      *
@@ -285,7 +289,12 @@ class DrivinePropositionRepository(
         }
     }
 
-    private fun findOrPersist(proposition: Proposition, contextId: String, text: String): Proposition {
+    private fun findOrPersist(
+        proposition: Proposition,
+        contextId: String,
+        text: String,
+        reselected: Boolean = false,
+    ): Proposition {
         val existingId = findDuplicateId(proposition)
         val existing = existingId?.let(::findById)
         val isUpdate = existsById(proposition.id)
@@ -299,7 +308,7 @@ class DrivinePropositionRepository(
                 "Dedup: proposition already present as {} in context {} — reusing: '{}'",
                 existingId, contextId, text,
             )
-            mergeDeduplicatedProvenance(existing, proposition.provenanceEntries, proposition.grounding)
+            mergeIntoDuplicate(existing, proposition, reselected)
         } else {
             // An update lands on its own node even when a same-text sibling exists. If that sibling is
             // also ACTIVE, this mints a second live copy of the same fact (only reachable without the
@@ -326,8 +335,32 @@ class DrivinePropositionRepository(
     private fun recoverDuplicate(proposition: Proposition): Proposition? {
         val winnerId = findDuplicateId(proposition) ?: return null
         val winner = findById(winnerId) ?: return null
-        return mergeDeduplicatedProvenance(winner, proposition.provenanceEntries, proposition.grounding)
+        return mergeIntoDuplicate(winner, proposition, reselected = false)
     }
+
+    /**
+     * Merge [proposition]'s evidence and grounding into [winner], the stored proposition found with
+     * the same context and text. If another writer has changed the winner's text since it was found,
+     * it is a different claim now: nothing is attached to it, and the duplicate is looked up once
+     * more, so the proposition merges into a real duplicate or is saved as new. A second miss fails
+     * the save rather than guess.
+     */
+    private fun mergeIntoDuplicate(winner: Proposition, proposition: Proposition, reselected: Boolean): Proposition {
+        val contextId = proposition.contextId.value
+        val text = proposition.text
+        return try {
+            mergeDeduplicatedProvenance(winner, contextId, text, proposition.provenanceEntries, proposition.grounding)
+        } catch (_: DuplicateNoLongerMatches) {
+            if (reselected) {
+                throw StaleObjectException(PropositionView::class.java, winner.id, "", null, false, false, null, false)
+            }
+            logger.debug("Dedup: {} no longer has the text it was found by; looking again: '{}'", winner.id, text)
+            findOrPersist(proposition, contextId, text, reselected = true)
+        }
+    }
+
+    /** Raised before any write when a duplicate's context or text no longer matches the incoming proposition. */
+    private class DuplicateNoLongerMatches : RuntimeException(null, null, false, false)
 
     /**
      * Union evidence and grounding ids from a deduplicated insert into its winner.
@@ -342,9 +375,17 @@ class DrivinePropositionRepository(
      */
     private fun mergeDeduplicatedProvenance(
         winner: Proposition,
+        contextId: String,
+        text: String,
         incomingEntries: List<ProvenanceEntry>,
         incomingGrounding: List<String>,
     ): Proposition {
+        // The evidence is for this text. Each load is checked by the rule the duplicate lookup uses,
+        // because another writer may have rewritten the claim since, and then it gets nothing.
+        fun requireSameClaim(loaded: Proposition) {
+            if (loaded.contextId.value != contextId || loaded.text != text) throw DuplicateNoLongerMatches()
+        }
+        requireSameClaim(winner)
         // Every incoming entry, whatever the novelty check goes on to say about it. "Already held"
         // means data-class equality, a locator's equality is its key, and a key can be ambiguous — a
         // connector id containing a colon produces the same key as a different (connectorId,
@@ -365,6 +406,7 @@ class DrivinePropositionRepository(
         // Grounding is unioned in the same checked write, so a concurrent writer's grounding is read
         // again on a refused save rather than overwritten.
         val revisedWinner = reviseChecked(winner.id) { current ->
+            requireSameClaim(current)
             val held = current.provenanceEntries.toHashSet()
             val novel = incomingEntries.filterNot(held::contains)
             val grounded = incomingGrounding.distinct().filterNot(current.grounding.toHashSet()::contains)
@@ -513,6 +555,7 @@ class DrivinePropositionRepository(
         embedded: EmbeddedText? = null,
         revise: (Proposition) -> Proposition,
     ): Proposition? {
+        beforeCheckedLoad?.invoke()
         val loaded = loadStamped(id) ?: return null
         val revised = revise(loaded.proposition)
         val embedding = embedded?.takeIf { it.text == revised.text }

@@ -249,6 +249,72 @@ class DrivineDuplicateGroundingIntegrationTest {
         assertEquals(incoming.flatMap { it.provenanceEntries }.toSet(), survivor.provenanceEntries.toSet())
     }
 
+    @Test
+    fun `E9 a duplicate whose text was rewritten before the merge reload gets none of the incoming grounding`() =
+        rewrittenBeforeReload(staleFirst = false)
+
+    @Test
+    fun `E9 a duplicate whose text was rewritten before the retry reload gets none of the incoming grounding`() =
+        rewrittenBeforeReload(staleFirst = true)
+
+    /**
+     * Writer A finds S as the same-text duplicate of an incoming proposition that brings only a new
+     * grounding id. A pauses just before it loads S again to merge, and writer B, on its own thread
+     * and repository, rewrites S's text and commits. The grounding belongs to the old text, so it
+     * must not land on the rewritten claim.
+     *
+     * With [staleFirst], A's first checked save is refused first: a third writer adds a grounding id
+     * to S while A embeds, and the rewrite comes before the retry's load. A refused save leaves S
+     * locked by A's transaction until it ends, so no other transaction can commit a rewrite there.
+     * The rewrite is made inside A's transaction instead, the only way that load can see new text.
+     */
+    private fun rewrittenBeforeReload(staleFirst: Boolean) {
+        val alice = "Alice works at Acme"
+        val bob = "Bob left Acme"
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1), text = alice))
+        val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+        // Commits on another thread: on A's thread the save would join A's open transaction.
+        fun commitElsewhere(change: (Proposition) -> Proposition) {
+            executor.submit { other.save(change(other.findById(stored.id)!!)) }.get(60, TimeUnit.SECONDS)
+        }
+        val embeds = AtomicInteger()
+        val interfering = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                if (staleFirst && embeds.getAndIncrement() == 0) {
+                    commitElsewhere { it.copy(grounding = it.grounding + "g9") }
+                }
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, interfering, transactionManager)
+        val loads = AtomicInteger()
+        val rewriteOnLoad = if (staleFirst) 2 else 1
+        writerA.beforeCheckedLoad = {
+            if (loads.incrementAndGet() == rewriteOnLoad) {
+                if (staleFirst) {
+                    // The bean joins the transaction open on this thread, which is A's.
+                    repository.save(repository.findById(stored.id)!!.copy(text = bob))
+                } else {
+                    commitElsewhere { it.copy(text = bob) }
+                }
+            }
+        }
+        try {
+            writerA.save(prop(grounding = listOf("g2"), provenance = listOf(e1), text = alice))
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertTrue(loads.get() >= rewriteOnLoad, "the merge must reach the paused load; loads=${loads.get()}")
+        val rewritten = repository.findById(stored.id)!!
+        assertEquals(bob, rewritten.text)
+        assertTrue("g2" !in rewritten.grounding, "the rewritten claim must not hold g2; got ${rewritten.grounding}")
+        assertEquals(emptyList<Proposition>(), repository.findByGrounding("g2").filter { it.text == bob })
+        assertEquals(1, nodesWithText(alice), "exactly one node holds the original text")
+        assertTrue("g2" in repository.findById(idOfNodeWithText(alice))!!.grounding)
+    }
+
     /** Saves S (grounding g1, entry e1), then P with a new id (grounding g2, entry e2). */
     private fun collapseSecondOntoFirst(): Pair<Proposition, Proposition> {
         val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
@@ -258,14 +324,15 @@ class DrivineDuplicateGroundingIntegrationTest {
         return stored to incoming
     }
 
-    private fun prop(grounding: List<String>, provenance: List<ProvenanceEntry>): Proposition = Proposition(
-        contextId = ContextId(CONTEXT),
-        text = TEXT,
-        mentions = listOf(EntityMention("span", "Person", "person-1", MentionRole.SUBJECT)),
-        confidence = 0.8,
-        grounding = grounding,
-        provenanceEntries = provenance,
-    )
+    private fun prop(grounding: List<String>, provenance: List<ProvenanceEntry>, text: String = TEXT): Proposition =
+        Proposition(
+            contextId = ContextId(CONTEXT),
+            text = text,
+            mentions = listOf(EntityMention("span", "Person", "person-1", MentionRole.SUBJECT)),
+            confidence = 0.8,
+            grounding = grounding,
+            provenanceEntries = provenance,
+        )
 
     private fun evidence(uri: String): ProvenanceEntry =
         ProvenanceEntry(locator = UriLocator(uri), sourceRevision = "r1")
@@ -276,23 +343,23 @@ class DrivineDuplicateGroundingIntegrationTest {
         return loaded!!.proposition.stamp
     }
 
-    private fun nodesWithText(): Int =
+    private fun nodesWithText(text: String = TEXT): Int =
         persistenceManager.getOne(
             QuerySpecification
                 .withStatement(
                     "MATCH (p:Proposition {contextId: \$contextId}) WHERE p.text = \$text RETURN count(p) AS c",
                 )
-                .bind(mapOf("contextId" to CONTEXT, "text" to TEXT))
+                .bind(mapOf("contextId" to CONTEXT, "text" to text))
                 .transform(Long::class.java),
         ).toInt()
 
-    private fun idOfNodeWithText(): String =
+    private fun idOfNodeWithText(text: String = TEXT): String =
         persistenceManager.getOne(
             QuerySpecification
                 .withStatement(
                     "MATCH (p:Proposition {contextId: \$contextId}) WHERE p.text = \$text RETURN p.id AS id",
                 )
-                .bind(mapOf("contextId" to CONTEXT, "text" to TEXT))
+                .bind(mapOf("contextId" to CONTEXT, "text" to text))
                 .transform(String::class.java),
         )
 
