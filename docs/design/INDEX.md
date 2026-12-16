@@ -21,6 +21,8 @@ you need.
 - [entity-resolution-and-text2graph.md](entity-resolution-and-text2graph.md) — how mentions get
   matched to existing entities (or minted as new ones) without blowing the LLM budget or
   fragmenting the graph with near-duplicates.
+- [source-item-attribution.md](source-item-attribution.md): grounding a fact on the source items
+  it came from, so overlapping windows of a growing conversation count it once per item.
 - [extraction-profiles.md](extraction-profiles.md) — carrying a host's content-policy identity
   through extraction without DICE resolving it: why profile identity is opaque, why profile,
   perspective, schema and tenant stay independent, and why an extraction run reference shipped in

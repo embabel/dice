@@ -603,6 +603,10 @@ pipeline` runs a real event through `extractPropositions` and captures the conte
 handed; and `SourceRevisionJavaInteropTest` subclasses the event from Java in both shapes and asserts
 the base constructor descriptor is still `(Object, NamedEntity)`.
 
+**Incremental analysis.** Facts attributed to source items carry no revision, so an exact-revision
+query finds only the facts grounded on a window chunk, and a revisionless query finds the attributed
+ones through their item entries. The rule is in [source-item-attribution.md](source-item-attribution.md).
+
 **REST.** Covered below.
 
 ### The REST surface

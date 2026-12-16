@@ -85,9 +85,13 @@ data class SuggestedProposition(
     override val importance: ZeroToOne = 0.5,
     @param:JsonPropertyDescription("Explanation for why this was extracted")
     val reasoning: String = "",
-    // Default-empty for back-compat: existing callers build a
-    // SuggestedProposition before grounding is known; conversion
-    // to Proposition takes grounding as a parameter (see `toProposition`).
+    /**
+     * The numbers of the labelled source items this statement was drawn from, such as `["2"]`.
+     * The model fills it when the text carries `--- item <n> ---` labels, and leaves it empty
+     * otherwise. [toProposition] takes its grounding as a parameter, so a caller that builds a
+     * suggestion before grounding is known can leave this empty.
+     */
+    @param:JsonPropertyDescription("Numbers of the labelled source items (lines like '--- item 2 ---') this statement was drawn from, for example [\"2\"]. Leave empty when the text has no such labels.")
     override val grounding: List<String> = emptyList(),
     // Default `"propose_facts"` keeps the existing LLM-extraction call
     // sites — the sole producer of SuggestedProposition today —
