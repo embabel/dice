@@ -176,7 +176,9 @@ provenance entry and every incoming grounding id. A duplicate that brings a new 
 written. If the source has grown since and the retried window
 ends later, it gets a new chunk id. With revision on, a claim drawn from a message the failed write
 already saved still comes back as a replay, as long as the model names that message's item number
-and the retry passes the same source locator, item id and message text.
+and the retry passes the same source locator and item id, the same formatted message text (the body
+as the analyzer formats it, which is what gets hashed), and no additional evidence. Citing one more
+message adds evidence and reinforces once.
 The same holds for a claim drawn from a message in the
 overlap the next window shares with the last one. A message edited in between,
 even by a full stop, is new evidence and counts once. A claim counts twice when the model attributes it

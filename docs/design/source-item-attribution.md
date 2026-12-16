@@ -4,8 +4,8 @@ The attribution rule stops a fact extracted from a growing conversation from cou
 window repeats items it already saw. Evidence the stored fact already holds does not reinforce it.
 Each incoming proposition that brings new evidence reinforces the stored fact once, even when it
 cites several new items. For example, one suggestion citing two new messages adds both ids but
-reinforces once. This addresses issue 185: an overlapping window re-extracts a fact from messages
-it already saw, and the stored proposition's reinforce count and confidence rise with each window
+reinforces once. A proposition the batch dedup drops adds nothing (see #272). This addresses
+issue 185: an overlapping window re-extracts a fact from messages it already saw, and the stored proposition's reinforce count and confidence rise with each window
 instead of with each new piece of evidence.
 
 ## What the code enforces
@@ -107,7 +107,7 @@ Any other chunk ignores the model's `grounding`.
 
 ### Provenance of an attributed fact
 
-An attributed fact carries one provenance entry per item:
+An attributed fact gets one provenance entry for each item it cites:
 
 | Field | Value |
 | --- | --- |
@@ -119,10 +119,15 @@ An attributed fact carries one provenance entry per item:
 The fact holds no window chunk id. A window id, window offsets, or a growing conversation's
 revision would make the same item look new in every window.
 
-A replay needs the same item id, the same formatted item text and the same source locator, with no
-other new evidence. A host that changes the locator makes the same item count again. So does an
-edited message, even one with only a full stop added, because its text hash changes and the edit is
-new evidence that counts once.
+A replay needs the same item id, the same source locator, the same formatted item text (the body
+as the analyzer formats it, which is what gets hashed) and no additional evidence. Citing one more
+message adds evidence, so it reinforces once. A host that changes the locator makes the same item
+count again. So does an edited message, even one with only a full stop added, because its text hash
+changes and the edit is new evidence that counts once.
+
+One item can hold more than one provenance entry over time. Editing a message adds an entry for the
+new text. Reverting the edit to text the item held before adds nothing, because that entry is
+already there. So the rule does not promise exactly one entry per item.
 
 ### Revisions
 
