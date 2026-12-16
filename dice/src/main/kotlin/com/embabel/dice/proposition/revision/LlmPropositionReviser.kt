@@ -138,44 +138,32 @@ data class LlmPropositionReviser(
      * Turns proposition text into a key for cheap string comparison, so two copies of the
      * same sentence match without an LLM call.
      *
-     * Case and extra whitespace are ignored, and so is punctuation, unless it changes what a
-     * number means. Only these are kept:
-     * - `.`, `,` or `:` between two digits, as in "1.5", "1,000" and "10:30";
-     * - `+`, `-` or `−` right before a digit, at the start of the text or after whitespace, as in "-5";
-     * - `%` right after a digit, as in "5%";
-     * - a currency symbol right before or after a digit, as in "$5" and "5€".
+     * Case and extra whitespace are ignored. Every other character is kept, except punctuation
+     * at the edge of a word, which is dropped in two cases:
+     * - closing or clause punctuation right before whitespace or the end of the text: closing
+     *   brackets and quotes, `.`, `,`, `;`, `:`, `!`, `?`, `"`, `'`, and the full-width marks
+     *   `。`, `、`, `，`, `！`, `？`, `：` and `；`;
+     * - opening punctuation right after whitespace or the start of the text: opening brackets
+     *   and quotes, `"`, `'`, `¿` and `¡`.
      *
-     * So "Alice works at Acme!" matches "alice works at acme", and "In 2024, Alice joined Acme"
-     * matches "In 2024 Alice joined Acme", while "-5", "1.5", "5%" and "$5" stay apart from "5"
-     * and "15". Letters, combining marks and digits from any script are kept, so statements in
-     * Japanese or Hindi never shrink to the same key.
+     * So "Alice works at Acme!", "(Alice works at Acme)" and "In 2024, Alice joined Acme" match
+     * their plain versions. Punctuation inside a word stays, so signs, `%`, currency symbols,
+     * `/`, `-`, `=` and the `.` or `,` in a number keep "-5", "1.5", "5-6", "1/2" and "$5" apart
+     * from "5", "15", "56" and "12". Two texts can only share a key when they differ in case,
+     * spacing or punctuation at the edge of a word.
      */
-    private fun canonicalize(text: String): String {
-        val lower = text.lowercase(Locale.ROOT)
-        fun digitBefore(index: Int) = index > 0 && Character.isDigit(lower.codePointBefore(index))
-        fun digitAt(index: Int) = index < lower.length && Character.isDigit(lower.codePointAt(index))
-        return symbolOrPunctuation.replace(lower) { match ->
-            val start = match.range.first
-            val end = match.range.last + 1
-            val symbol = match.value.codePointAt(0)
-            val keep = when {
-                symbol == '.'.code || symbol == ','.code || symbol == ':'.code ->
-                    digitBefore(start) && digitAt(end)
-                symbol == '+'.code || symbol == '-'.code || symbol == '−'.code ->
-                    digitAt(end) && (start == 0 || Character.isWhitespace(lower.codePointBefore(start)))
-                symbol == '%'.code -> digitBefore(start)
-                Character.getType(symbol) == Character.CURRENCY_SYMBOL.toInt() ->
-                    digitBefore(start) || digitAt(end)
-                else -> false
-            }
-            if (keep) match.value else ""
-        }
+    private fun canonicalize(text: String): String =
+        text.lowercase(Locale.ROOT)
+            .replace(closingPunctuation, "")
+            .replace(openingPunctuation, "")
             .replace(whitespaceRun, " ")
             .trim()
-    }
 
-    /** Any one character that is not a letter, combining mark, digit or whitespace. */
-    private val symbolOrPunctuation = Regex("[^\\p{L}\\p{M}\\p{N}\\s]")
+    /** A run of closing or clause punctuation with whitespace or the end of the text after it. */
+    private val closingPunctuation = Regex("[\\p{Pe}\\p{Pf}.,;:!?\"'。、，！？：；]+(?!\\S)")
+
+    /** A run of opening punctuation with whitespace or the start of the text before it. */
+    private val openingPunctuation = Regex("(?<!\\S)[\\p{Ps}\\p{Pi}\"'¿¡]+")
 
     private val whitespaceRun = Regex("\\s+")
 

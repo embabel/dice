@@ -414,4 +414,39 @@ class ReviseAllBatchMergeTest {
             )
         }
     }
+
+    @Test
+    fun `R14 punctuation inside a number keeps statements apart`() {
+        for ((one, other) in listOf(
+            "The score was 5-6 today" to "The score was 56 today",
+            "Alice owns .5 acres" to "Alice owns 5 acres",
+            "Alice ate 1/2 of the pie" to "Alice ate 12 of the pie",
+            "Alice joined on 2024-10-5" to "Alice joined on 2024-1-05",
+            "It was cold (-5 degrees)" to "It was cold (5 degrees)",
+            "The reading was \"-5\"" to "The reading was \"5\"",
+            "We set a=-5" to "We set a=5",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(2, results.size, "'$one' vs '$other' results: $results")
+            val (first, second) = results.map(::revised)
+            assertEquals(listOf(m1), first.grounding, "'$one'")
+            assertEquals(listOf(m2), second.grounding, "'$other'")
+        }
+    }
+
+    @Test
+    fun `R15 edge punctuation still merges`() {
+        for ((one, other) in listOf(
+            "(Alice works at Acme)" to "Alice works at Acme",
+            "\"Alice works at Acme\"" to "Alice works at Acme",
+            "アリスはアクメで働いている。" to "アリスはアクメで働いている",
+            "¿Alice works at Acme?" to "alice works at acme",
+        )) {
+            val results = reviseTwo(one, other)
+
+            assertEquals(1, results.size, "'$one' vs '$other' results: $results")
+            assertEquals(listOf(m1, m2), revised(results.single()).grounding, "'$one' vs '$other'")
+        }
+    }
 }
