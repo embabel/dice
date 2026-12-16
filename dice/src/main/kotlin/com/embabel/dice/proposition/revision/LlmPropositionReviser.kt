@@ -318,7 +318,10 @@ data class LlmPropositionReviser(
         val byKey = LinkedHashMap<Pair<com.embabel.agent.core.ContextId, String>, Proposition>()
         for (prop in propositions) {
             byKey.merge(prop.contextId to canonicalize(prop.text), prop) { first, later ->
-                first.withGrounding(later.grounding)
+                // Reinforcement skips evidence that carries the stored id, so new evidence must travel under a new id.
+                val takesLaterId = repository.findById(first.id) != null && repository.findById(later.id) == null
+                (if (takesLaterId) first.copy(id = later.id) else first)
+                    .withGrounding(later.grounding)
                     .withProvenanceEntries(later.provenanceEntries)
                     .let { it.copy(sourceIds = (it.sourceIds + later.sourceIds).distinct()) }
                     .let {

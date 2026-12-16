@@ -390,4 +390,28 @@ class ReviseAllBatchMergeTest {
             assertEquals(listOf(m2), second.grounding, "'$other'")
         }
     }
+
+    @Test
+    fun `R13 a stored copy first in the batch does not swallow new evidence`() {
+        for (storedFirst in listOf(true, false)) {
+            val repository = TestPropositionRepository(defaultScore = 0.3)
+            val stored = fact(m1)
+            repository.save(stored)
+            val incoming = fact(m2)
+            assertNotEquals(stored.id, incoming.id)
+            val batch = if (storedFirst) listOf(stored, incoming) else listOf(incoming, stored)
+
+            val results = reviser().reviseAll(batch, repository)
+
+            assertEquals(1, results.size, "stored first $storedFirst results: $results")
+            val kept = revised(results.single())
+            assertEquals(stored.id, kept.id, "stored first $storedFirst")
+            assertEquals(stored.reinforceCount + 1, kept.reinforceCount, "stored first $storedFirst")
+            assertTrue(kept.grounding.containsAll(listOf(m1, m2)), "stored first $storedFirst grounding: ${kept.grounding}")
+            assertTrue(
+                kept.provenanceEntries.containsAll(listOf(entry(m1), entry(m2))),
+                "stored first $storedFirst entries: ${kept.provenanceEntries}",
+            )
+        }
+    }
 }
