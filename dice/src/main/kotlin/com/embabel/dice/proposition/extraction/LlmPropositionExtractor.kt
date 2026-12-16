@@ -28,6 +28,8 @@ import com.embabel.dice.common.SuggestedEntityResolution
 import com.embabel.dice.common.filter.MentionFilter
 import com.embabel.dice.common.filter.checkedVerdicts
 import com.embabel.dice.common.validation.ValidationResult
+import com.embabel.dice.incremental.WindowItem
+import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.MentionKey
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionExtractor
@@ -271,6 +273,7 @@ data class LlmPropositionExtractor(
         logger.debug("Extracting propositions from chunk {}", chunk.id)
 
         val existingPropositions = extractExistingPropositions(context)
+        val items = WindowItems.of(chunk)
 
         val result = ai
             .withLlm(llmOptions)
@@ -289,6 +292,7 @@ data class LlmPropositionExtractor(
                         // extractor's instance default; otherwise unchanged.
                         perspective = context.perspective ?: perspective,
                     ),
+                    "labelledWindow" to items.isNotEmpty(),
                 ) + context.promptVariables,
             )
 
@@ -296,8 +300,32 @@ data class LlmPropositionExtractor(
 
         return SuggestedPropositions(
             chunkId = chunk.id,
-            propositions = result.propositions,
+            propositions = result.propositions.map { it.copy(grounding = itemGroundingIds(it.grounding, items)) },
         )
+    }
+
+    /**
+     * Maps the item numbers the model wrote in a statement's grounding to the grounding ids of
+     * those items, or returns an empty list when the chunk has no items or no number matches.
+     *
+     * A value counts only when, once trimmed, it equals one of the label numbers `"1"` to `"n"`
+     * exactly, so text such as `"01"`, `"+2"` or an echoed id is ignored. Repeated numbers keep
+     * the first one seen.
+     *
+     * @param numbers The values the model put in the statement's grounding.
+     * @param items The window's items in label order, empty for a chunk that is not a window.
+     * @return The grounding ids of the matched items in the order first named.
+     */
+    private fun itemGroundingIds(numbers: List<String>, items: List<WindowItem>): List<String> {
+        if (items.isEmpty()) return emptyList()
+        val labels = (1..items.size).map { it.toString() }
+        return numbers.asSequence()
+            .map { it.trim() }
+            .map { labels.indexOf(it) }
+            .filter { it >= 0 }
+            .distinct()
+            .map { items[it].id }
+            .toList()
     }
 
     override fun toSuggestedEntities(
@@ -372,7 +400,9 @@ data class LlmPropositionExtractor(
                 mention.toEntityMention(resolvedId)
             }
 
-            suggested.toProposition(chunkIds = listOf(suggestedPropositions.chunkId), contextId = context.contextId)
+            // A suggestion from a labelled window arrives with item grounding ids; any other keeps the chunk id.
+            val chunkIds = if (suggested.grounding.isNotEmpty()) suggested.grounding else listOf(suggestedPropositions.chunkId)
+            suggested.toProposition(chunkIds = chunkIds, contextId = context.contextId)
                 .copy(mentions = resolvedMentions)
         }
     }
