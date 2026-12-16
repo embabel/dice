@@ -188,8 +188,9 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * item under [WindowItems.METADATA_KEY] with its grounding id, its source item id and the span
      * of its formatted text, so readers never have to find items by parsing the labels.
      *
-     * The already-processed check hashes the grounding ids together with the text. A retry of the
-     * same window is skipped, while a window whose items repeat earlier text at other positions
+     * The already-processed check hashes the grounding ids and where each item starts and ends,
+     * together with the text. A retry of the same window is skipped, while a window whose items
+     * repeat earlier text at other positions, or whose text moved from one item into the next,
      * is still analysed.
      *
      * The chunk id comes from [windowChunkId], so analysing the same window again after a failed
@@ -244,11 +245,14 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         }
         val text = textBuilder.toString()
 
-        // The grounding ids go into the hash so equal text at other positions is not a repeat.
+        // The ids, the item boundaries and the text all go into the hash. Without the ids, equal
+        // text at other positions would look like a repeat. Without the boundaries, an edit that
+        // moves text from one item into the next can leave the text and ids unchanged.
         val hashKey = StringBuilder()
         windowItems.forEach {
             val id = it.getValue("id") as String
-            hashKey.append(id.length).append(':').append(id).append('\n')
+            hashKey.append(id.length).append(':').append(id)
+                .append(':').append(it.getValue("start")).append(':').append(it.getValue("end")).append('\n')
         }
         hashKey.append(text)
         val contentHash = contentHasher.hash(hashKey.toString())
