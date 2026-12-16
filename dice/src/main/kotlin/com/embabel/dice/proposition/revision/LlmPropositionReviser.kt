@@ -150,7 +150,8 @@ data class LlmPropositionReviser(
     /**
      * The key the batch merge in [reviseAll] groups copies by. It is stricter than
      * [canonicalize] on purpose: the merge pools the evidence of every copy, so it only joins
-     * copies that differ in case, spacing or a sentence-ending mark. Any space character,
+     * copies that differ in case, spacing or a trailing full stop. A trailing "!" or "?" is
+     * kept because it can change the meaning. Any space character,
      * such as a non-breaking space, counts as a plain space. A near match, like "1.5 acres"
      * and "15 acres", is left to the reviser's own checks, as on main.
      */
@@ -164,8 +165,8 @@ data class LlmPropositionReviser(
     /** A run of any whitespace or Unicode space, including NEXT LINE. */
     private val batchSpaceRun = Regex("[\\s\\p{Z}\\u0085]+")
 
-    /** One run of sentence-ending marks at the end of the text, ASCII or full-width. */
-    private val sentenceEnd = Regex("[.!?。！？]+$")
+    /** One run of full stops at the end of the text, ASCII or ideographic. */
+    private val sentenceEnd = Regex("[.。]+$")
 
     /**
      * Set the number of similar propositions to retrieve for classification.
@@ -297,7 +298,7 @@ data class LlmPropositionReviser(
      * a reinforcement. Propositions from different
      * contexts are never merged. There is one result per distinct pair of context id and
      * batch key, in the order each pair first appears. The batch key ignores only case,
-     * spacing and a sentence-ending mark.
+     * spacing and a trailing full stop.
      */
     override fun reviseAll(
         propositions: List<Proposition>,

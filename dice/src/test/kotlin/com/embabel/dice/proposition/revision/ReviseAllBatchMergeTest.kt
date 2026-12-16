@@ -281,10 +281,10 @@ class ReviseAllBatchMergeTest {
         )
 
     @Test
-    fun `S1 the batch key merges copies that differ only in case, spacing or a sentence-ending mark`() {
+    fun `S1 the batch key merges copies that differ only in case, spacing or a trailing full stop`() {
         for ((one, other) in listOf(
             "Alice works at Acme." to "alice works at acme",
-            "Alice  works at Acme!" to "Alice works at Acme",
+            "Alice  works at Acme." to "Alice works at Acme",
             "Alice works at Acme" to "Alice works at Acme",
             "Alice\u0085works at Acme" to "Alice works at Acme",
             "アリスはアクメで働いている。" to "アリスはアクメで働いている",
@@ -305,6 +305,10 @@ class ReviseAllBatchMergeTest {
             "In 2024, Alice joined Acme" to "In 2024 Alice joined Acme",
             "Bob is 6' tall" to "Bob is 6 tall",
             "Alice's car" to "Alices car",
+            "The answer is 5!" to "The answer is 5",
+            "Is Alice at Acme?" to "Is Alice at Acme",
+            "アリスはアクメで働いている？" to "アリスはアクメで働いている",
+            "アリスはアクメで働いている！" to "アリスはアクメで働いている",
         )) {
             val results = reviseTwo(one, other)
 
