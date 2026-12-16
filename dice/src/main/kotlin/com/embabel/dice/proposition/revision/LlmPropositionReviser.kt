@@ -265,20 +265,34 @@ data class LlmPropositionReviser(
         if (revised === original) revised else scoreAndCache(revised)
 
     /**
-     * Deduplicate a batch of propositions by canonical text, then use fast-path
-     * (canonical match + auto-merge) where possible and batch the rest into
-     * as few LLM calls as possible.
+     * Revise a batch of propositions, using the fast paths (canonical match and auto-merge)
+     * where possible and batching the rest into as few LLM calls as possible.
+     *
+     * A proposition with the same context id and the same canonical text as an earlier one in
+     * the batch is merged into the earlier one before revision. The merged proposition keeps
+     * the grounding, provenance entries and source ids of both, in first-seen order, and is
+     * revised in the position of the earlier one. The merge does not count as a reinforcement,
+     * so the result does not depend on the order of the copies. Propositions from different
+     * contexts are never merged. There is one result per distinct pair of context id and
+     * canonical text, in the order each pair first appears.
      */
     override fun reviseAll(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
-        // 1. Canonical text dedup within the batch
-        val seen = mutableSetOf<String>()
-        val deduped = propositions.filter { seen.add(canonicalize(it.text)) }
-        val dropped = propositions.size - deduped.size
-        if (dropped > 0) {
-            logger.info("Batch dedup: dropped {} of {} propositions with identical canonical text", dropped, propositions.size)
+        // 1. Merge copies with the same context and canonical text, keeping the evidence of each
+        val byKey = LinkedHashMap<Pair<com.embabel.agent.core.ContextId, String>, Proposition>()
+        for (prop in propositions) {
+            byKey.merge(prop.contextId to canonicalize(prop.text), prop) { first, later ->
+                first.withGrounding(later.grounding)
+                    .withProvenanceEntries(later.provenanceEntries)
+                    .let { it.copy(sourceIds = (it.sourceIds + later.sourceIds).distinct()) }
+            }
+        }
+        val deduped = byKey.values.toList()
+        val merged = propositions.size - deduped.size
+        if (merged > 0) {
+            logger.info("Batch dedup: merged {} of {} propositions into an earlier one with the same context and canonical text", merged, propositions.size)
         }
 
         // 2. For each proposition: embedding search + fast paths. Each result is revised against
