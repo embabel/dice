@@ -115,15 +115,19 @@ class AnalyzeThenRecordTest {
 
     /**
      * The hash the analyzer records for the four-item window of source `src`: each item's grounding
-     * id, length-prefixed, then the window text.
+     * id, length-prefixed, with where the item starts and ends in the window text, then the window
+     * text itself.
      *
      * @return The recorded hash key.
      */
     private fun recordedFourItemHash(): HashKey {
+        // Where each one-letter item sits in fourItemText.
+        val spans = listOf(15 to 16, 33 to 34, 51 to 52, 69 to 70)
         val key = StringBuilder()
         fourItems.indices.forEach {
             val id = WindowItems.groundingId(contextId.value, "src", "src#$it")
-            key.append("${id.length}:$id\n")
+            val (start, end) = spans[it]
+            key.append("${id.length}:$id:$start:$end\n")
         }
         return hashOf(key.append(fourItemText).toString())
     }
