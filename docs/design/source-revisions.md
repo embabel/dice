@@ -605,9 +605,10 @@ the base constructor descriptor is still `(Object, NamedEntity)`.
 
 **Incremental analysis.** The attribution contract in
 [source-item-attribution.md](source-item-attribution.md) gives a fact attributed to source items no
-revision on its item entries. For incremental analysis, an exact-revision query then finds only the
-facts grounded on a window chunk, and a revisionless query finds the attributed ones through their
-item entries.
+revision on its item entries. Queries match per entry. For incremental analysis, an exact-revision
+query finds a fact through its window entries, and a revisionless query finds it through its item
+entries. A fact that holds both kinds is found by both (`ItemEvidenceSourceQueryTest`,
+`DrivineItemEvidenceQueryIntegrationTest`).
 
 **REST.** Covered below.
 

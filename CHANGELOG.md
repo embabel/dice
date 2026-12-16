@@ -10,6 +10,26 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- Incremental analysis counts a fact from a conversation once per message that states it. The
+  window text puts a `--- item <n> ---` line before each item, the model names the items each fact
+  comes from, and the fact is grounded on those items, with one provenance entry per item. A grown
+  retry, or the overlap of the next window, then replays a fact from an already saved message
+  without reinforcing it, as long as the model names the item and the host passes the same
+  source locator. A fact the model names no item for is grounded on the window chunk id and counts
+  as before. A fact attributed to different messages in two windows, or to items in one attempt and
+  to none in another, counts twice. The prompt for a labelled window asks for item numbers and lets
+  the model restate a stored fact when it gives one. The entity extractor sees the labelled text,
+  and a custom formatter is called once per item. `findByGrounding` with
+  `WindowItems.groundingId(contextId, sourceId, itemId)` finds the facts from one message. A
+  revision batch merges a repeated statement within one context into one fact that keeps the
+  evidence of each copy, and revises equal statements from two contexts separately. The
+  Drivine store keeps the grounding of a same-text duplicate it collapses onto a stored fact. An
+  exact-revision query no longer finds an attributed fact through its item entries, since those
+  carry no revision. A revisionless query finds it. `GroundingOverlapSignalScorer` compares item ids, so
+  two facts from different messages of one window no longer overlap fully. The window text and the
+  processed-window hash change once, so a window in flight across the upgrade counts once more. No
+  public type, method or constructor is removed. **Compatibility: behavioral.**
+
 - A re-embed gets past a block of propositions the embedder always rejects. Once
   `ConsecutiveFailureBreaker` has tripped, it lets one call through after skipping 1, 2, 4, 8…
   calls, and a call that succeeds resets it. Before, a tripped breaker made no more calls, and

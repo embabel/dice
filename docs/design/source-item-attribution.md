@@ -9,15 +9,20 @@ confidence rise with each window instead of with each new piece of evidence.
 
 | Part of the rule | Where it holds |
 | --- | --- |
-| Items, window text, already processed, entities, one-time effect | the incremental analyzer, `AbstractIncrementalAnalyzer.kt:218-255` |
-| The model's `grounding` field and its description | `SuggestedProposition.grounding`, `SuggestedPropositionGroundingTest` |
-| A fact grounded on items replays through the reviser | `ItemAttributionReplayContractTest` |
-| Matching, provenance of an attributed fact, revisions, batch duplicates, graph edges, residual cases | contract only |
+| Items, window text, already processed, one-time effect | `AbstractIncrementalAnalyzer.kt:218-258`, `WindowItemsTest` |
+| Matching labels to grounding ids | `LlmPropositionExtractor.kt:303-329` and `:403-404`, `LlmPropositionExtractorGroundingTest` |
+| The prompt for a labelled window | `existing_propositions.jinja:1-10`, `PropositionExtractionTemplateTest` |
+| Provenance of an attributed fact | `PropositionPipeline.kt:611-645` (`stampProvenance`), `ItemProvenanceStampTest` |
+| Replay through the reviser | `ItemAttributionReplayContractTest` |
+| Duplicates in one batch | `LlmPropositionReviser.kt:279-296` (`reviseAll`), `ReviseAllBatchMergeTest` |
+| Same-text collapse in the Drivine store | `DrivinePropositionRepository.kt:333-380`, `DrivineDuplicateGroundingIntegrationTest` |
+| Revision queries | `ItemEvidenceSourceQueryTest`, `DrivineItemEvidenceQueryIntegrationTest` |
+| End to end, graph edges, residual cases | `ReplayDoubleCountRegressionTest` |
+| Entities | `EntityIncrementalAnalyzer.kt:62`, `EntityLabelledWindowTest` |
 
-No production code reads `SuggestedProposition.grounding` at this revision. The extractor grounds
-every fact on the window chunk id (`LlmPropositionExtractor.kt:375`), so no extracted fact is
-attributed to items. The contract parts state how an attributed fact is built and treated.
-`ItemAttributionReplayContractTest` checks the reviser's part with facts built by hand.
+The extractor maps the item numbers the model returns in `grounding` to the grounding ids of those
+items. When no number is valid, the fact is grounded on the window chunk id. An ordinary chunk is
+unchanged: its facts are grounded on the chunk id.
 
 ## The problem
 

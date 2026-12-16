@@ -172,8 +172,16 @@ the stored claim and the retry carries the same source locator and source revisi
 revision, the retry saves that claim again, and the repository decides whether that makes a
 second copy: the in-memory repository keeps both, and the Drivine repository reuses the stored
 claim with the same text and writes nothing when it already holds the provenance. If the source has grown since and the retried window
-ends later, it gets a new chunk id, and the retry reinforces the stored claim again. So does the
-first retry of a window whose failed attempt ran on a DICE version that gave windows random ids.
+ends later, it gets a new chunk id. With revision on, a claim drawn from a message the failed write
+already saved still comes back as a replay, as long as the model names that message's item number
+and the retry passes the same source locator. The same holds for a claim drawn from a message in the
+overlap the next window shares with the last one. A claim counts twice when the model attributes it
+to different messages in two windows, or names items in one attempt and none in the other. A claim
+with no item number is grounded on the window chunk id, so a retried window that ends later
+reinforces it again. So does the first retry of a window whose failed attempt ran on a DICE version
+that gave windows random ids. A stored claim the model repeats without an item number, although the
+prompt asks for one, also counts again. The window text puts a `--- item <n> ---` line before each
+message, and the entity extractor sees the same text. A custom formatter is called once per item.
 
 A transaction alone does not stop two callers from analysing the same window. DICE releases its lock
 when `extractPropositions` returns, before the host commits, so a second transaction can still read
