@@ -39,7 +39,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -187,16 +186,17 @@ class DrivineDuplicateGroundingIntegrationTest {
     }
 
     @Test
-    fun `E8 racing inserts of one fact from 8 writers keep every grounding id`() = racingInserts(8)
+    fun `E8 racing inserts of one fact from 8 writers all return the one winner`() = racingInserts(8)
 
     @Test
-    fun `E8 racing inserts of one fact from 80 writers keep every grounding id`() = racingInserts(80)
+    fun `E8 racing inserts of one fact from 80 writers all return the one winner`() = racingInserts(80)
 
     /**
      * Each writer is its own repository instance, so each holds its own lock stripes, as separate
      * application instances do. Writers then meet at the `(contextId, text)` constraint, and a loser
-     * recovers by merging into the winner. A save refused because the winner kept changing under it
-     * is the caller's to retry, and the test retries it.
+     * recovers by returning the winner with its evidence added, as main does. Its grounding is not
+     * added: only a duplicate found before the write gets that. A save refused because the winner
+     * kept changing under it is the caller's to retry, and the test retries it.
      */
     private fun racingInserts(writers: Int) {
         val logger = LoggerFactory.getLogger(DrivinePropositionRepository::class.java) as Logger
@@ -209,6 +209,7 @@ class DrivineDuplicateGroundingIntegrationTest {
         val retries = AtomicInteger()
         val start = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(writers)
+        var returnedIds: List<String> = emptyList()
         val incoming = (0 until writers).map { i ->
             prop(grounding = listOf("g$i"), provenance = listOf(evidence("https://example.com/dup-grounding/race/$i")))
         }
@@ -217,23 +218,24 @@ class DrivineDuplicateGroundingIntegrationTest {
                 val writer = DrivinePropositionRepository(
                     graphObjectManager, persistenceManager, embeddingService, transactionManager,
                 )
-                executor.submit {
+                executor.submit<String> {
                     assertTrue(start.await(30, TimeUnit.SECONDS), "every writer must start together")
                     var attempt = 0
-                    while (true) {
+                    var savedId: String? = null
+                    while (savedId == null) {
                         try {
-                            writer.save(proposition)
-                            break
+                            savedId = writer.save(proposition).id
                         } catch (e: RuntimeException) {
                             attempt++
                             if (attempt >= 10) throw e
                             retries.incrementAndGet()
                         }
                     }
+                    savedId
                 }
             }
             start.countDown()
-            saves.forEach { it.get(180, TimeUnit.SECONDS) }
+            returnedIds = saves.map { it.get(180, TimeUnit.SECONDS) }
         } finally {
             executor.shutdownNow()
             logger.detachAppender(appender)
@@ -245,9 +247,11 @@ class DrivineDuplicateGroundingIntegrationTest {
 
         assertEquals(1, nodesWithText(), "exactly one node holds the text")
         val survivor = repository.findById(idOfNodeWithText())!!
-        assertEquals((0 until writers).map { "g$it" }.toSet(), survivor.grounding.toSet())
-        assertEquals(writers, survivor.grounding.size)
+        assertEquals(List(writers) { survivor.id }, returnedIds, "every writer gets the winner back")
         assertEquals(incoming.flatMap { it.provenanceEntries }.toSet(), survivor.provenanceEntries.toSet())
+        assertTrue(survivor.grounding.isNotEmpty(), "the winner keeps its own grounding")
+        assertEquals(survivor.grounding.distinct(), survivor.grounding)
+        assertTrue((0 until writers).map { "g$it" }.containsAll(survivor.grounding), "got ${survivor.grounding}")
     }
 
     @Test
@@ -318,11 +322,11 @@ class DrivineDuplicateGroundingIntegrationTest {
 
     /**
      * B tries to take A's text. That is an update of B, and the `(contextId, text)` constraint
-     * refuses it. The save fails as it is: B's grounding must not be handed to A as if B had been a
-     * new copy of A's fact.
+     * refuses it. As on main, the race recovery answers with A, the proposition that holds the text,
+     * and B's grounding is not handed to A.
      */
     @Test
-    fun `E10 a refused text update of one proposition moves nothing onto the one that holds the text`() {
+    fun `E10 a refused text update of one proposition returns the holder and moves no grounding`() {
         val alice = "Alice works at Acme"
         val bob = "Bob works at Acme"
         val a = repository.save(prop(grounding = listOf("g1"), provenance = emptyList(), text = alice))
@@ -330,9 +334,9 @@ class DrivineDuplicateGroundingIntegrationTest {
         val stampOfA = stampOf(a.id)
         val stampOfB = stampOf(b.id)
 
-        val failure = assertThrows(RuntimeException::class.java) { repository.save(b.copy(text = alice)) }
+        val returned = repository.save(b.copy(text = alice))
 
-        assertTrue(Neo4jErrors.isUniquenessViolation(failure), "the constraint's own failure comes back; got $failure")
+        assertEquals(a.id, returned.id, "the recovery answers with the proposition that holds the text")
         val storedA = repository.findById(a.id)!!
         assertEquals(listOf("g1"), storedA.grounding)
         assertEquals(alice, storedA.text)
@@ -385,11 +389,12 @@ class DrivineDuplicateGroundingIntegrationTest {
      * Writer A saves P, a new id with no same-text duplicate, so A takes it for an insert. While A
      * embeds, just before its write, another writer commits two things: a proposition W that holds
      * P's text, and a proposition under P's own id with other text. A's write is now an update of
-     * that id, and the constraint refuses it because W holds the text. The save must fail as it is:
-     * P's grounding must not be merged into W, and the proposition under P's id is left alone.
+     * that id, and the constraint refuses it because W holds the text. As on main, the recovery
+     * answers with W, P's grounding is not merged into W, and the proposition under P's id is left
+     * alone.
      */
     @Test
-    fun `E12 an insert whose id another writer creates before the write is not recovered into the duplicate`() {
+    fun `E12 an insert whose id another writer creates before the write returns the winner and moves no grounding`() {
         val claimedText = "Carol works at Acme"
         val incoming = prop(grounding = listOf("g2"), provenance = emptyList(), text = TEXT)
         val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
@@ -410,14 +415,14 @@ class DrivineDuplicateGroundingIntegrationTest {
         }
         val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, interfering, transactionManager)
 
-        val failure = try {
-            assertThrows(RuntimeException::class.java) { writerA.save(incoming) }
+        val returned = try {
+            writerA.save(incoming)
         } finally {
             executor.shutdownNow()
         }
 
-        assertTrue(Neo4jErrors.isUniquenessViolation(failure), "the constraint's own failure comes back; got $failure")
         assertNotNull(winnerId)
+        assertEquals(winnerId, returned.id, "the recovery answers with the winner")
         val winner = repository.findById(winnerId!!)!!
         assertEquals(listOf("g1"), winner.grounding, "nothing of the failed save lands on the duplicate")
         val claimed = repository.findById(incoming.id)!!
@@ -425,6 +430,46 @@ class DrivineDuplicateGroundingIntegrationTest {
         assertEquals(listOf("g9"), claimed.grounding)
         assertEquals(1, nodesWithText())
         assertEquals(emptyList<String>(), repository.findByGrounding("g2").map { it.id })
+    }
+
+    /**
+     * Writer A saves P, a new id, and finds no duplicate. While A embeds, just before its write,
+     * another writer commits W with the same text. A's insert loses at the constraint, and the
+     * recovery answers with W as main does: P's evidence is added to W, P's grounding is not.
+     */
+    @Test
+    fun `E13 an insert that loses the race returns the winner with the evidence and none of the grounding`() {
+        val incoming = prop(grounding = listOf("g2"), provenance = listOf(e2))
+        val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+        val embeds = AtomicInteger()
+        var winnerId: String? = null
+        val interfering = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                if (embeds.getAndIncrement() == 0) {
+                    // Commits on another thread, because on A's thread the save would join A's transaction.
+                    winnerId = executor.submit<String> {
+                        other.save(prop(grounding = listOf("g1"), provenance = listOf(e1))).id
+                    }.get(60, TimeUnit.SECONDS)
+                }
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, interfering, transactionManager)
+
+        val returned = try {
+            writerA.save(incoming)
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertNotNull(winnerId)
+        assertEquals(winnerId, returned.id, "the recovery answers with the winner")
+        val winner = repository.findById(winnerId!!)!!
+        assertEquals(listOf("g1"), winner.grounding, "a race recovery adds no grounding")
+        assertEquals(setOf(e1, e2), winner.provenanceEntries.toSet())
+        assertEquals(1, nodesWithText())
+        assertEquals(0L, nodesWithId(incoming.id), "the incoming id has no node")
     }
 
     /** Saves S (grounding g1, entry e1), then P with a new id (grounding g2, entry e2). */

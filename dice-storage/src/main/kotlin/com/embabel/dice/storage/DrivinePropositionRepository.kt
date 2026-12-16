@@ -274,30 +274,17 @@ class DrivinePropositionRepository(
         }
         val contextId = proposition.contextId.value
         return synchronized(lockFor(contextId, text)) {
-            // How the attempt classified the save, kept from before its write. It is not asked again
-            // after the rollback, where a deleted proposition would make an update look like an insert.
-            var wasUpdate = false
             try {
-                txTemplate.execute {
-                    findOrPersist(proposition, contextId, text, classified = { wasUpdate = it })
-                }!!
+                txTemplate.execute { findOrPersist(proposition, contextId, text) }!!
             } catch (e: RuntimeException) {
                 // Neo4jErrors tells this cross-instance race apart from a real failure by the
                 // driver's own status code, not by the exception's message.
                 if (!Neo4jErrors.isUniquenessViolation(e)) throw e
-                // An update that ran into the constraint was trying to give its own proposition a
-                // text another one already has. That is not a race to recover from, and merging
-                // into the other one would hand it this proposition's grounding and evidence.
-                if (wasUpdate) throw e
                 // Cross-instance race: another writer inserted the same (contextId, text) and the DB
-                // (contextId, text) uniqueness constraint rejected ours. The dupe now exists, so reuse
+                // (contextId, text) uniqueness constraint rejected ours. The dupe now exists — reuse
                 // it, in a transaction of its own so the failed attempt cannot roll this back.
-                logger.debug("Dedup constraint hit for context {}, reusing existing: '{}'", contextId, text)
-                txTemplate.execute {
-                    // Another writer can create this id between the classification and the write,
-                    // which turns the insert into an update. Then the failure is the save's own.
-                    if (existsById(proposition.id)) null else recoverDuplicate(proposition)
-                } ?: throw e
+                logger.debug("Dedup constraint hit for context {} — reusing existing: '{}'", contextId, text)
+                txTemplate.execute { recoverDuplicate(proposition) } ?: throw e
             }
         }
     }
@@ -307,12 +294,10 @@ class DrivinePropositionRepository(
         contextId: String,
         text: String,
         reselected: Boolean = false,
-        classified: (isUpdate: Boolean) -> Unit = {},
     ): Proposition {
         val existingId = findDuplicateId(proposition)
         val existing = existingId?.let(::findById)
         val isUpdate = existsById(proposition.id)
-        classified(isUpdate)
         // A same-text sibling only collapses a brand-new insert (parallel writers minting one fact as
         // two ids). An in-place update — reinforce, status change, dedup fold — must write to its own
         // node, never redirect to the sibling and drop the update. The (contextId, text) constraint
@@ -343,14 +328,29 @@ class DrivinePropositionRepository(
     }
 
     /**
-     * Re-find the winner after a cross-instance uniqueness race and union the losing writer's
-     * evidence and grounding ids into it. The relationship MERGE is keyed by evidence identity and a
-     * grounding id the winner holds is not added again, so a retry is a no-op.
+     * Re-find the winner after a cross-instance uniqueness race and return it, with the losing
+     * writer's evidence added, as main does. The relationship MERGE is keyed by evidence identity, so
+     * a retry is a no-op.
+     *
+     * The losing writer's grounding is not added. A failed save cannot tell for sure that it was a
+     * new copy of the winner's fact: it may have been an update of another proposition, or its id
+     * may have been taken by another writer meanwhile, and then that grounding belongs elsewhere.
+     * Grounding is unioned only on the normal path, where the duplicate is found before any write.
+     *
+     * When the winner's text changes before the merge, it is returned as it is, with nothing added
+     * and no second lookup.
      */
     private fun recoverDuplicate(proposition: Proposition): Proposition? {
         val winnerId = findDuplicateId(proposition) ?: return null
         val winner = findById(winnerId) ?: return null
-        return mergeIntoDuplicate(winner, proposition, reselected = false)
+        return try {
+            mergeDeduplicatedProvenance(
+                winner, proposition.contextId.value, proposition.text, proposition.provenanceEntries,
+                incomingGrounding = emptyList(),
+            )
+        } catch (_: DuplicateNoLongerMatches) {
+            findById(winner.id) ?: winner
+        }
     }
 
     /**
@@ -358,7 +358,7 @@ class DrivinePropositionRepository(
      * the same context and text. If another writer has changed the winner's text since it was found,
      * it is a different claim now: nothing is attached to it, and the duplicate is looked up once
      * more, so the proposition merges into a real duplicate or is saved as new. A second miss fails
-     * the save rather than guess.
+     * the save rather than guess. Only the normal save path comes here; race recovery does not.
      */
     private fun mergeIntoDuplicate(winner: Proposition, proposition: Proposition, reselected: Boolean): Proposition {
         val contextId = proposition.contextId.value
