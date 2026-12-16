@@ -80,8 +80,10 @@ resolution keeps no growing count.
 
 ### One-time effect
 
-The window text and the processed-window hash both include the labels and item ids, so a window
-in flight across the upgrade has a new hash and counts once more.
+The window text holds the `--- item N ---` labels and each item's formatted body. The item ids
+and their grounding ids sit in the chunk metadata, not in the text. The processed-window hash
+covers both the grounding ids and the text, so a window in flight across the upgrade has a new
+hash and counts once more.
 
 ## Contract for attributed facts
 
@@ -139,8 +141,11 @@ window, because the history store keeps only the end bookmark and the window has
 
 - A fact attributed to different items in two windows counts twice.
 - A fallback fact counts as before.
-- A message body that contains a line like `--- item 3 ---` can mislead attribution. At worst
-  the fact gets one extra count or one missed count.
+- A message body that contains a line like `--- item 3 ---` can mislead attribution. If that
+  label keeps misleading the model, it can add or miss a count in each overlapping window that
+  repeats it. For example, with `WindowConfig(3,2,1)`, a `--- item 3 ---` line inside m3 and a
+  model that always answers `3`, three overlapping windows credit m3, m4 and m5, which is two
+  extra counts.
 
 ## Separate problems
 
