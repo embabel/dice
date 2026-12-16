@@ -258,6 +258,22 @@ class ReviseAllBatchMergeTest {
     }
 
     @Test
+    fun `R6 statements differing only in a combining mark are not merged`() {
+        // The vowel sign in कुम is a combining mark, so without it both words read कम.
+        val batch = listOf(
+            fact(m1, sentence = "राम कम खाता है"),
+            fact(m2, sentence = "राम कुम खाता है"),
+        )
+
+        val results = reviser().reviseAll(batch, TestPropositionRepository(defaultScore = 0.3))
+
+        assertEquals(2, results.size, "results: $results")
+        val (first, second) = results.map(::revised)
+        assertEquals(listOf(m1), first.grounding)
+        assertEquals(listOf(m2), second.grounding)
+    }
+
+    @Test
     fun `R5 a stored statement is not matched by a different number`() {
         val repository = TestPropositionRepository(defaultScore = 0.3)
         val stored = fact(m1, sentence = "Alice owns 1.5 acres")

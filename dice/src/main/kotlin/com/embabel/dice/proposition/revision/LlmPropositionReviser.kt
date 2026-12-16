@@ -139,13 +139,14 @@ data class LlmPropositionReviser(
      * Drops case, punctuation and extra whitespace so that
      * "Claudia Carter has been at Meridian Labs for about 3 years."
      * matches "Claudia Carter has been at Meridian Labs for about 3 years"
-     * without an LLM call. Letters and digits from any script are kept, and so is a
-     * point or comma between two digits, so "1.5 acres" and "15 acres" stay different
-     * and two statements in Japanese or Russian never shrink to the same empty key.
+     * without an LLM call. Letters, combining marks and digits from any script are kept,
+     * and so is a point or comma between two digits, so "1.5 acres" and "15 acres" stay
+     * different, two statements in Japanese or Russian never shrink to the same empty key,
+     * and Hindi words that differ only in a vowel sign stay apart.
      */
     private fun canonicalize(text: String): String =
         text.lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}\\s.,]"), "")
+            .replace(Regex("[^\\p{L}\\p{M}\\p{N}\\s.,]"), "")
             .replace(Regex("(?<!\\p{N})[.,]|[.,](?!\\p{N})"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
