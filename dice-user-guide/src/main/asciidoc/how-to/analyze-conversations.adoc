@@ -182,6 +182,9 @@ reinforces it again. So does the first retry of a window whose failed attempt ra
 that gave windows random ids. A stored claim the model repeats without an item number, although the
 prompt asks for one, also counts again. The window text puts a `--- item <n> ---` line before each
 message, and the entity extractor sees the same text. A custom formatter is called once per item.
+The labels and item ids are part of the window text and of the hash DICE records for a processed
+window. So the first time a window that was analysed before the upgrade is analysed again, it reads
+as new and its claims count once more. Later windows behave normally.
 
 A transaction alone does not stop two callers from analysing the same window. DICE releases its lock
 when `extractPropositions` returns, before the host commits, so a second transaction can still read
