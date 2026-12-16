@@ -1,4 +1,4 @@
-# Source item attribution: counting a fact once per item
+# Source item attribution: not counting a replayed fact again
 
 The attribution rule stops a fact extracted from a growing conversation from counting again when a
 window repeats items it already saw. Evidence the stored fact already holds does not reinforce it.
