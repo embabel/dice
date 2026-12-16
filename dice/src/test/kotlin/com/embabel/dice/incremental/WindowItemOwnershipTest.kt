@@ -29,6 +29,8 @@ import com.embabel.dice.proposition.SuggestedPropositions
 import com.embabel.dice.proposition.extraction.LlmPropositionExtractor
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -41,7 +43,12 @@ class WindowItemOwnershipTest {
     private val texts = listOf("user: I moved to Lisbon.", "assistant: How is it?")
 
     /** A window chunk built the way the analyzer builds one for [contextId]. */
-    private fun window(contextId: String, withSourceId: Boolean = true): Chunk {
+    private fun window(
+        contextId: String,
+        withSourceId: Boolean = true,
+        idSource: String = sourceId,
+        declaredSource: String = sourceId,
+    ): Chunk {
         val text = StringBuilder()
         val entries = texts.mapIndexed { index, itemText ->
             if (index > 0) text.append("\n\n")
@@ -50,14 +57,14 @@ class WindowItemOwnershipTest {
             text.append(itemText)
             val itemId = "msg-${index + 1}"
             mapOf(
-                "id" to WindowItems.groundingId(contextId, sourceId, itemId),
+                "id" to WindowItems.groundingId(contextId, idSource, itemId),
                 "itemId" to itemId,
                 "start" to start,
                 "end" to text.length,
             )
         }
         val metadata = mutableMapOf<String, Any>("source_type" to "incremental", WindowItems.METADATA_KEY to entries)
-        if (withSourceId) metadata["source_id"] = sourceId
+        if (withSourceId) metadata["source_id"] = declaredSource
         return Chunk.create(text = text.toString(), parentId = sourceId, metadata = metadata)
     }
 
@@ -94,16 +101,40 @@ class WindowItemOwnershipTest {
     }
 
     @Test
-    fun `c a blank or non-string source id gives no items`() {
+    fun `c a blank source id gives its items when the item ids were derived from it`() {
+        val chunk = window("A", idSource = "", declaredSource = "")
+
+        val items = WindowItems.of(chunk, "A")
+
+        assertEquals(2, items.size)
+        assertEquals(WindowItems.of(chunk), items)
+    }
+
+    @Test
+    fun `c a blank source id gives no items when the item ids came from another source`() {
+        val chunk = window("A", idSource = "other", declaredSource = "")
+
+        assertEquals(2, WindowItems.of(chunk).size)
+        assertEquals(emptyList<WindowItem>(), WindowItems.of(chunk, "A"))
+    }
+
+    @Test
+    fun `c a non-string source id gives no items`() {
         val good = window("A")
-        listOf<Any>(" ", 42).forEach { bad ->
-            val chunk = Chunk.create(
-                text = good.text,
-                parentId = sourceId,
-                metadata = good.metadata + ("source_id" to bad),
-            )
-            assertEquals(emptyList<WindowItem>(), WindowItems.of(chunk, "A"), "source_id=$bad")
-        }
+        val chunk = Chunk.create(
+            text = good.text,
+            parentId = sourceId,
+            metadata = good.metadata + ("source_id" to 42),
+        )
+        assertEquals(emptyList<WindowItem>(), WindowItems.of(chunk, "A"))
+    }
+
+    @Test
+    fun `e isUuid wants the canonical form in any case`() {
+        val uuid = WindowItems.groundingId("A", sourceId, "msg-1")
+        assertFalse(WindowItems.isUuid("1-2-3-4-5"))
+        assertTrue(WindowItems.isUuid(uuid))
+        assertTrue(WindowItems.isUuid(uuid.uppercase()))
     }
 
     @Test

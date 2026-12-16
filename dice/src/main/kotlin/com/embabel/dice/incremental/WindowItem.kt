@@ -114,7 +114,8 @@ object WindowItems {
      *
      * A window carries the grounding ids of the context it was built in. Read under any other
      * context, those ids would ground facts on items that context never saw, so this checks that
-     * the chunk names its source under `source_id` and that every item's id is the one
+     * the chunk names its source under `source_id` as a string (a blank one is fine, because the
+     * analyzer accepts a blank source id) and that every item's id is the one
      * [groundingId] gives for this context, that source and the item. If any check fails it
      * returns an empty list, and the caller treats the chunk as one undivided text, just as
      * [of] does for bad metadata.
@@ -125,8 +126,7 @@ object WindowItems {
      */
     @JvmStatic
     fun of(chunk: Chunk, contextId: String): List<WindowItem> {
-        val sourceId = chunk.metadata[SOURCE_ID_KEY] as? String
-        if (sourceId.isNullOrBlank()) return emptyList()
+        val sourceId = chunk.metadata[SOURCE_ID_KEY] as? String ?: return emptyList()
         val items = of(chunk)
         return if (items.all { it.id == groundingId(contextId, sourceId, it.itemId) }) items else emptyList()
     }
@@ -173,18 +173,23 @@ object WindowItems {
     }
 
     /**
-     * Whether [value] parses as a UUID.
+     * Whether [value] is a UUID in the usual 8-4-4-4-12 hex form, in either case. Looser forms
+     * that [UUID.fromString] would accept, such as `1-2-3-4-5`, do not count.
      *
      * @param value The text to check.
-     * @return True when [UUID.fromString] accepts it.
+     * @return True when [value] has the canonical shape.
      */
     internal fun isUuid(value: String): Boolean =
-        try {
-            UUID.fromString(value)
-            true
-        } catch (e: IllegalArgumentException) {
-            false
-        }
+        CANONICAL_UUID.matches(value) &&
+            try {
+                UUID.fromString(value)
+                true
+            } catch (e: IllegalArgumentException) {
+                false
+            }
+
+    private val CANONICAL_UUID =
+        Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 }
 
 /** Chunk metadata key under which the analyzer stores the id of the window's source. */
