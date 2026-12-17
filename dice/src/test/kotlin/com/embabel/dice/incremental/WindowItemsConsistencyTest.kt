@@ -213,7 +213,7 @@ class WindowItemsConsistencyTest {
         val chunks = mutableListOf<Chunk>()
         val analyzer = object : AbstractIncrementalAnalyzer<String, Chunk>(
             historyStore = InMemoryChunkHistoryStore(),
-            formatter = object : IncrementalSourceFormatter<String> {
+            formatter = object : IncrementalSourceFormatter<String>, ItemwiseFormatter {
                 override fun format(items: List<String>): String = items.joinToString("\n")
             },
             config = WindowConfig(),

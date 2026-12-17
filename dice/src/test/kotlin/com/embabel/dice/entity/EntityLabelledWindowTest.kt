@@ -27,6 +27,7 @@ import com.embabel.dice.common.resolver.InMemoryEntityResolver
 import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalSource
 import com.embabel.dice.incremental.IncrementalSourceFormatter
+import com.embabel.dice.incremental.ItemwiseFormatter
 import com.embabel.dice.incremental.WindowConfig
 import com.embabel.dice.text2graph.builder.Person
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -63,7 +64,7 @@ class EntityLabelledWindowTest {
         val analyzer = EntityIncrementalAnalyzer(
             pipeline = EntityPipeline.withExtractor(extractor),
             historyStore = InMemoryChunkHistoryStore(),
-            formatter = object : IncrementalSourceFormatter<String> {
+            formatter = object : IncrementalSourceFormatter<String>, ItemwiseFormatter {
                 override fun format(items: List<String>): String = items.joinToString("\n")
             },
             config = WindowConfig(windowSize = 4, overlapSize = 1, triggerInterval = 1),

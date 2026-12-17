@@ -84,3 +84,18 @@ interface IncrementalSourceFormatter<T> {
      */
     fun format(items: List<T>): String
 }
+
+/**
+ * Marks a formatter that is happy to format one item at a time, so the analyzer can build a
+ * labelled window and say which item each fact came from.
+ *
+ * The analyzer then calls [IncrementalSourceFormatter.format] once per item, writes a
+ * `--- item N ---` line before each one, and lists the items in the chunk metadata. Any formatter
+ * without this marker is called once with the whole window and gets its text back unchanged, as
+ * it always was, because a formatter that joins items and an extractor that splits on the join
+ * would otherwise lose the join.
+ *
+ * The built-in [MessageFormatter] is treated this way without carrying the marker, so its public
+ * type stays as it was.
+ */
+internal interface ItemwiseFormatter

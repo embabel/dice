@@ -79,7 +79,7 @@ class AnalyzeThenRecordTest {
         config: WindowConfig = WindowConfig(),
     ) : AbstractIncrementalAnalyzer<String, String>(
         historyStore = store,
-        formatter = object : IncrementalSourceFormatter<String> {
+        formatter = object : IncrementalSourceFormatter<String>, ItemwiseFormatter {
             override fun format(items: List<String>): String = items.joinToString("\n")
         },
         config = config,

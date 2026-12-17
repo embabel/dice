@@ -69,7 +69,7 @@ class WindowItemsTest {
     }
 
     /** Prefixes each item and joins with "\n", so a one-item call formats to "msg: <item>". */
-    private class PrefixFormatter : IncrementalSourceFormatter<String> {
+    private class PrefixFormatter : IncrementalSourceFormatter<String>, ItemwiseFormatter {
         val calls = mutableListOf<List<String>>()
         override fun format(items: List<String>): String {
             calls += items
@@ -184,7 +184,7 @@ class WindowItemsTest {
     @Test
     fun `E5 a formatter that numbers its items sees one item per call`() {
         val calls = mutableListOf<List<String>>()
-        val numbering = object : IncrementalSourceFormatter<String> {
+        val numbering = object : IncrementalSourceFormatter<String>, ItemwiseFormatter {
             override fun format(items: List<String>): String {
                 calls += items
                 return items.mapIndexed { i, it -> "${i + 1}. $it" }.joinToString("\n")

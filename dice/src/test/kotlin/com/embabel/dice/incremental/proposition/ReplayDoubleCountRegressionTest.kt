@@ -37,6 +37,7 @@ import com.embabel.dice.incremental.BookmarkKey
 import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalSource
 import com.embabel.dice.incremental.IncrementalSourceFormatter
+import com.embabel.dice.incremental.ItemwiseFormatter
 import com.embabel.dice.incremental.WindowConfig
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.pipeline.ChunkPropositionResult
@@ -152,7 +153,7 @@ class ReplayDoubleCountRegressionTest {
                 .withRevision(LlmPropositionReviser(llmOptions = mockk(), ai = mockk()), repository)
                 .withEventListener { events.add(it) },
             historyStore = historyStore,
-            formatter = object : IncrementalSourceFormatter<String> {
+            formatter = object : IncrementalSourceFormatter<String>, ItemwiseFormatter {
                 override fun format(items: List<String>): String = items.joinToString("\n")
             },
             config = WindowConfig(windowSize = windowSize, overlapSize = overlapSize, triggerInterval = triggerInterval),

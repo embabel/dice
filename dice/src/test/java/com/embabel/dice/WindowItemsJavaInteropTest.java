@@ -24,6 +24,7 @@ import com.embabel.dice.incremental.AbstractIncrementalAnalyzer;
 import com.embabel.dice.incremental.InMemoryChunkHistoryStore;
 import com.embabel.dice.incremental.IncrementalSource;
 import com.embabel.dice.incremental.IncrementalSourceFormatter;
+import com.embabel.dice.incremental.ItemwiseFormatter;
 import com.embabel.dice.incremental.WindowConfig;
 import com.embabel.dice.incremental.WindowItem;
 import com.embabel.dice.incremental.WindowItems;
@@ -72,7 +73,7 @@ class WindowItemsJavaInteropTest {
     }
 
     /** A Java formatter that wraps each item in brackets. */
-    private static final class BracketFormatter implements IncrementalSourceFormatter<String> {
+    private static final class BracketFormatter implements IncrementalSourceFormatter<String>, ItemwiseFormatter {
         @Override
         public @NotNull String format(@NotNull List<? extends String> items) {
             return items.stream().map(it -> "[" + it + "]").collect(Collectors.joining("\n"));

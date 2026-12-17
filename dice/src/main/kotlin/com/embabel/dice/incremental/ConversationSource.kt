@@ -44,6 +44,10 @@ class ConversationSource(
 
 /**
  * Formats conversation messages for proposition extraction.
+ *
+ * Each message formats the same on its own as it does in a list, so the analyzer formats messages
+ * one at a time and labels each one in the window, which lets facts point back at the message
+ * they came from.
  */
 class MessageFormatter : IncrementalSourceFormatter<Message> {
 

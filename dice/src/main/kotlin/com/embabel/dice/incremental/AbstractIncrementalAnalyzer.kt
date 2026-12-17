@@ -20,7 +20,10 @@ import com.embabel.dice.common.ContentHasher
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.support.Sha256ContentHasher
 import org.slf4j.LoggerFactory
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.time.Instant
+import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 
@@ -180,6 +183,11 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * Works out the window that starts [WindowConfig.overlapSize] items before [lastIndex], formats
      * it, and builds its chunk. Returns null when the same window was already processed.
      *
+     * A formatter that is neither a [MessageFormatter] nor an [ItemwiseFormatter] gets the window the way it always has: one
+     * [IncrementalSourceFormatter.format] call over all the items, its text used as the window
+     * text with no labels and no item metadata, the text alone as the already-processed hash, and
+     * a chunk id from [wholeWindowChunkId]. The rest of this comment is about item-wise formatters.
+     *
      * Each item is formatted on its own under a `--- item N ---` label line, numbered from 1
      * within the window, and items are separated by a blank line. The chunk metadata lists every
      * item under [WindowItems.METADATA_KEY] with its grounding id, its source item id and the span
@@ -210,9 +218,11 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         context: SourceAnalysisContext,
         lastIndex: Int,
     ): PreparedWindow? {
-        val read = readSettledWindow(source, lastIndex) ?: return null
+        val itemwise = formatsItemwise()
+        val read = readSettledWindow(source, lastIndex, itemwise) ?: return null
         val startIndex = read.startIndex
         val endIndex = read.endIndex
+        if (!itemwise) return prepareWholeWindow(source, context, read)
 
         val textBuilder = StringBuilder()
         val windowItems = ArrayList<WindowItem>(read.bodies.size)
@@ -267,8 +277,45 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     }
 
     /**
-     * The window's items as one consistent read: where the window sits, each item's formatted body
-     * and each item's id, in the same order.
+     * Builds the window for a formatter that formats the whole window at once, exactly as it was
+     * built before item-wise windows existed, so a formatter that joins items and an extractor
+     * that splits them again keep working.
+     *
+     * @param source The source the window was read from.
+     * @param context The context the window is analysed in.
+     * @param read The settled read, whose only body is the whole window's text.
+     * @return The prepared window, or null when the same text was already processed.
+     */
+    private fun prepareWholeWindow(
+        source: IncrementalSource<T>,
+        context: SourceAnalysisContext,
+        read: WindowRead,
+    ): PreparedWindow? {
+        val text = read.bodies.single()
+        val contentHash = contentHasher.hash(text)
+        if (historyStore.isProcessed(HashKey(context.contextId, contentHash))) {
+            logger.debug("Content already processed (hash: {})", contentHash.take(8))
+            return null
+        }
+
+        val chunk = Chunk.Companion.create(
+            text = text,
+            parentId = source.id,
+            id = wholeWindowChunkId(context, source.id, read.startIndex, read.endIndex, text),
+            metadata = mapOf(
+                "source_type" to "incremental",
+                "source_id" to source.id,
+                "start_index" to read.startIndex,
+                "end_index" to read.endIndex,
+            )
+        )
+        return PreparedWindow(read.startIndex, read.endIndex, contentHash, chunk)
+    }
+
+    /**
+     * The window's items as one consistent read: where the window sits, the formatted text and the
+     * item ids. For an item-wise formatter there is one body and one id per item, in the same
+     * order. Otherwise there is a single body holding the whole window's text and no ids.
      */
     private class WindowRead(
         val startIndex: Int,
@@ -280,6 +327,9 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     /**
      * Reads the bodies and ids of the window that continues from [lastIndex], and makes sure the
      * source did not change while they were read.
+     *
+     * For a formatter that is not item-wise, the window is formatted in one call and no ids are
+     * read, and the second read compares that whole text instead.
      *
      * The source hands out bodies and ids in separate calls, so a source that reorders itself in
      * between could pair a body with another item's id. After the ids are read, the source is read
@@ -293,9 +343,12 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      *
      * @param source The source to read the window from.
      * @param lastIndex The bookmark position the window continues from.
+     * @param itemwise Whether to format each item on its own and read the item ids.
      * @return The window's bodies and ids, or null when the source kept changing.
      */
-    private fun readSettledWindow(source: IncrementalSource<T>, lastIndex: Int): WindowRead? {
+    private fun readSettledWindow(source: IncrementalSource<T>, lastIndex: Int, itemwise: Boolean): WindowRead? {
+        val format: (List<T>) -> List<String> =
+            if (itemwise) ::formatEach else { items -> listOf(formatter.format(items)) }
         val startIndex = max(0, lastIndex - config.overlapSize)
         repeat(MAX_WINDOW_READS) { attempt ->
             val size = source.size
@@ -309,13 +362,13 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
             // source. Copying it keeps the first read fixed, so the second read has something to
             // be compared against.
             val items = source.getItems(startIndex, endIndex).toList()
-            val bodies = formatEach(items)
-            val itemIds = bodies.indices.map { source.itemId(startIndex + it) }
+            val bodies = format(items)
+            val itemIds = if (itemwise) bodies.indices.map { source.itemId(startIndex + it) } else emptyList()
             if (source.size == size) {
                 // Equal items need no second formatting. Items without value equality may come
                 // back as new objects on every read, so those are compared by their formatted text.
                 val again = source.getItems(startIndex, endIndex)
-                if (again == items || formatEach(again) == bodies) {
+                if (again == items || format(again) == bodies) {
                     return WindowRead(startIndex, endIndex, bodies, itemIds)
                 }
             }
@@ -331,6 +384,14 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         )
         return null
     }
+
+    /**
+     * Whether [formatter] formats one item at a time, so the window can be labelled item by item.
+     *
+     * The built-in [MessageFormatter] always does. It is recognised by its type rather than by
+     * carrying [ItemwiseFormatter], because an extra supertype would show up in its public API.
+     */
+    private fun formatsItemwise(): Boolean = formatter is ItemwiseFormatter || formatter is MessageFormatter
 
     /** Formats each item on its own, which is how the item appears in the window text. */
     private fun formatEach(items: List<T>): List<String> = items.map { formatter.format(listOf(it)) }
@@ -383,7 +444,68 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     ) {
         logger.error(message, window.startIndex, window.endIndex, source.id, context.contextId.value, failure)
     }
+
+    /**
+     * The chunk id of a window from a formatter that formats the whole window at once. It is the
+     * same id those windows have always had, so stored facts grounded on them still line up.
+     *
+     * The id is a SHA-256 of the context, the source id, the window bounds and the text, shaped as
+     * a version 8 UUID. Each field is length-prefixed so two different windows cannot run together
+     * into the same input. Strings are hashed as their UTF-16 code units, because a UTF-8 encoder
+     * turns a lone surrogate into `?` and two different strings would hash the same.
+     *
+     * @param context The context the window is analysed in.
+     * @param sourceId The id of the source the window comes from.
+     * @param startIndex The first item in the window.
+     * @param endIndex The item after the last one in the window.
+     * @param text The formatted text of the window.
+     * @return The chunk id.
+     */
+    private fun wholeWindowChunkId(
+        context: SourceAnalysisContext,
+        sourceId: String,
+        startIndex: Int,
+        endIndex: Int,
+        text: String,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        // A small buffer, flushed as it fills, so hashing a large window does not copy it whole.
+        val buffer = ByteBuffer.allocate(WHOLE_WINDOW_CHUNK_ID_BUFFER_BYTES)
+        fun flush() {
+            digest.update(buffer.array(), 0, buffer.position())
+            buffer.clear()
+        }
+        fun field(value: String) {
+            buffer.putInt(value.length)
+            value.forEach {
+                if (buffer.remaining() < Char.SIZE_BYTES) flush()
+                buffer.putChar(it)
+            }
+            flush()
+        }
+        field(WHOLE_WINDOW_CHUNK_ID_VERSION)
+        field(context.contextId.value)
+        field(sourceId)
+        field(startIndex.toString())
+        field(endIndex.toString())
+        field(text)
+        val hash = ByteBuffer.wrap(digest.digest())
+        val most = (hash.long and UUID_VERSION_MASK.inv()) or UUID_VERSION_8
+        val least = (hash.long and UUID_VARIANT_MASK.inv()) or UUID_VARIANT_RFC
+        return UUID(most, least).toString()
+    }
 }
 
 /** How many times a window is read before a source that keeps changing is left for a later call. */
 private const val MAX_WINDOW_READS = 3
+
+/**
+ * The version tag in a whole-window chunk id. It stays at v1 so those windows keep the ids they
+ * always had. Item-wise windows use their own tag in WindowItem.kt, so the two never clash.
+ */
+private const val WHOLE_WINDOW_CHUNK_ID_VERSION = "dice-incremental-window-v1"
+private const val WHOLE_WINDOW_CHUNK_ID_BUFFER_BYTES = 8192
+private const val UUID_VERSION_MASK = 0xF000L
+private const val UUID_VERSION_8 = 0x8000L
+private const val UUID_VARIANT_MASK = -0x4000000000000000L
+private const val UUID_VARIANT_RFC = Long.MIN_VALUE
