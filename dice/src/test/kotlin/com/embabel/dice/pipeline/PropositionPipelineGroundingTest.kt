@@ -15,16 +15,22 @@
  */
 package com.embabel.dice.pipeline
 
+import com.embabel.agent.api.common.Ai
+import com.embabel.agent.api.common.CreationExample
+import com.embabel.agent.api.common.PromptRunner
 import com.embabel.agent.core.ContextId
 import com.embabel.agent.core.DataDictionary
 import com.embabel.agent.rag.model.Chunk
 import com.embabel.agent.rag.service.support.InMemoryNamedEntityDataRepository
+import com.embabel.common.ai.model.LlmOptions
 import com.embabel.dice.common.*
 import com.embabel.dice.common.filter.MentionFilter
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
 import com.embabel.dice.incremental.WindowItem
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.*
+import com.embabel.dice.proposition.extraction.LlmPropositionExtractor
+import com.embabel.dice.proposition.extraction.PropositionsResult
 import com.embabel.dice.proposition.revision.LlmPropositionReviser
 import com.embabel.dice.proposition.revision.PropositionReviser
 import com.embabel.dice.proposition.revision.RevisionResult
@@ -33,6 +39,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -42,8 +49,9 @@ import org.junit.jupiter.api.Test
 /**
  * Checks that the pipeline tests every mention against its own proposition before entity
  * resolution, reports the ones that don't belong, and removes them only when asked to. It also
- * checks that a fact keeps its item ids only when they are the items of the window it was read
- * from, in the context it was read in, and is grounded on the whole chunk otherwise.
+ * checks grounding: the pipeline keeps whatever grounding the extractor resolved, as main does,
+ * and only stamps item provenance when that grounding is this window's own items. The LLM
+ * extractor keeps item ids only when it mapped them itself, in the same context.
  */
 class PropositionPipelineGroundingTest {
 
@@ -374,38 +382,38 @@ class PropositionPipelineGroundingTest {
             as ChunkPropositionResult.Success).propositions.single()
 
     @Test
-    fun `G1 item ids from another context are grounded on the chunk`() {
-        // The window was built in context A and is read again in B, with A's item id still in the suggestion.
+    fun `G1 a custom extractor's item ids from another context are kept as written, with chunk provenance`() {
+        // The window was built in context A and is read again in B, with A's item id in the custom grounding.
         val builtInA = window("window-1", "ctx-a", moved, asked)
         val fromA = groundedFact(builtInA, "ctx-b", listOf(itemId("ctx-a", "msg-1")))
-        assertEquals(listOf(builtInA.id), fromA.grounding)
+        assertEquals(listOf(itemId("ctx-a", "msg-1")), fromA.grounding)
         assertEquals(listOf(builtInA.id), fromA.provenanceEntries.map { it.chunkId })
 
-        // The window belongs to B, but the suggestion carries A's id for the very same item.
+        // The window belongs to B, but the custom grounding carries A's id for the very same item.
         val builtInB = window("window-2", "ctx-b", moved, asked)
         val sameItemFromA = groundedFact(builtInB, "ctx-b", listOf(itemId("ctx-a", "msg-1")))
-        assertEquals(listOf(builtInB.id), sameItemFromA.grounding)
+        assertEquals(listOf(itemId("ctx-a", "msg-1")), sameItemFromA.grounding)
         assertEquals(listOf(builtInB.id), sameItemFromA.provenanceEntries.map { it.chunkId })
     }
 
     @Test
-    fun `G2 a UUID that is not one of this window's items is grounded on the chunk`() {
+    fun `G2 a custom extractor's UUID that is not one of this window's items is kept as written, with chunk provenance`() {
         val chunk = window("window-1", "ctx-b", moved, asked)
         val stranger = itemId("ctx-b", "msg-9")
 
-        assertEquals(listOf(chunk.id), groundedFact(chunk, "ctx-b", listOf(stranger)).grounding)
+        assertEquals(listOf(stranger), groundedFact(chunk, "ctx-b", listOf(stranger)).grounding)
         val mixed = groundedFact(chunk, "ctx-b", listOf(itemId("ctx-b", "msg-1"), stranger))
-        assertEquals(listOf(chunk.id), mixed.grounding)
+        assertEquals(listOf(itemId("ctx-b", "msg-1"), stranger), mixed.grounding)
         assertEquals(listOf(chunk.id), mixed.provenanceEntries.map { it.chunkId })
     }
 
     @Test
-    fun `G3 an ordinary chunk with a UUID in a suggestion is grounded on the chunk id`() {
+    fun `G3 a custom extractor's UUID on an ordinary chunk is kept as written, with chunk provenance`() {
         val chunk = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src")
 
         val fact = groundedFact(chunk, "ctx-b", listOf(itemId("ctx-b", "msg-1")))
 
-        assertEquals(listOf(chunk.id), fact.grounding)
+        assertEquals(listOf(itemId("ctx-b", "msg-1")), fact.grounding)
         assertEquals(listOf(chunk.id), fact.provenanceEntries.map { it.chunkId })
     }
 
@@ -490,13 +498,96 @@ class PropositionPipelineGroundingTest {
         // A grounding whose only version 8 id is the chunk id passes straight through.
         assertEquals(listOf(chunk.id), groundedFact(chunk, "ctx-b", listOf(chunk.id)).grounding)
 
-        // An item id from somewhere else is still replaced, even next to the chunk id.
+        // An item id from somewhere else next to the chunk id is kept as written too.
         val stranger = itemId("ctx-b", "msg-9")
-        assertEquals(listOf(chunk.id), groundedFact(chunk, "ctx-b", listOf(chunk.id, stranger)).grounding)
+        assertEquals(listOf(chunk.id, stranger), groundedFact(chunk, "ctx-b", listOf(chunk.id, stranger)).grounding)
 
         // The window's own item ids are still kept.
         val items = listOf(itemId("ctx-b", "msg-1"), itemId("ctx-b", "msg-2"))
         assertEquals(items, groundedFact(chunk, "ctx-b", items).grounding)
+    }
+
+    @Test
+    fun `G10 a custom extractor naming an earlier window's chunk id keeps its grounding as written`() {
+        // Both are real DICE window chunks, whose ids are version 8 UUIDs like an item id.
+        val earlier = window("window-a", "ctx-b", moved, asked)
+        val current = window("window-b", "ctx-b", asked, loved)
+        assertEquals(8, java.util.UUID.fromString(earlier.id).version())
+        val own = listOf(current.id, earlier.id, "receipt-42")
+
+        val fact = groundedFact(current, "ctx-b", own)
+
+        assertEquals(own, fact.grounding)
+        assertEquals(listOf(current.id), fact.provenanceEntries.map { it.chunkId })
+    }
+
+    /** A real LLM extractor whose model call answers with [statements]. */
+    private fun llmExtractor(vararg statements: SuggestedProposition): LlmPropositionExtractor {
+        val ai = mockk<Ai>()
+        val runner = mockk<PromptRunner>()
+        val creating = mockk<PromptRunner.Creating<PropositionsResult>>()
+        every { ai.withLlm(any<LlmOptions>()) } returns runner
+        every { runner.withId(any()) } returns runner
+        every { runner.creating(PropositionsResult::class.java) } returns creating
+        every { creating.withExamples(any<Iterable<CreationExample<PropositionsResult>>>()) } returns creating
+        every { creating.fromTemplate(any(), any()) } returns PropositionsResult(statements.toList())
+        return LlmPropositionExtractor.withLlm(LlmOptions()).withAi(ai)
+    }
+
+    @Test
+    fun `G11 a delegating extractor's own UUID grounding on an ordinary chunk gets the chunk id, as on main`() {
+        val llm = llmExtractor()
+        val delegating = object : PropositionExtractor by llm {
+            override fun extract(chunk: Chunk, context: SourceAnalysisContext) = SuggestedPropositions(
+                chunk.id,
+                listOf(
+                    SuggestedProposition(
+                        text = "The user lives in Lisbon",
+                        confidence = 0.9,
+                        grounding = listOf("550e8400-e29b-41d4-a716-446655440000"),
+                    ),
+                ),
+            )
+        }
+        val chunk = Chunk.create(text = "I moved to Lisbon.", parentId = "src", id = "document-7")
+
+        val fact = groundedFact(chunk, "ctx-b", delegating)
+
+        assertEquals(listOf("document-7"), fact.grounding)
+        assertEquals(listOf("document-7"), fact.provenanceEntries.map { it.chunkId })
+    }
+
+    @Test
+    fun `G12 suggestions the LLM extractor mapped in one context and resolved in another get the chunk id`() {
+        val chunk = window("window-1", "ctx-a", moved, asked)
+        val llm = llmExtractor(SuggestedProposition(text = "The user lives in Lisbon", confidence = 0.9, grounding = listOf("1")))
+        val extractsInA = object : PropositionExtractor by llm {
+            override fun extract(chunk: Chunk, context: SourceAnalysisContext) = llm.extract(chunk, contextFor("ctx-a"))
+        }
+        assertEquals(listOf(itemId("ctx-a", "msg-1")), extractsInA.extract(chunk, contextFor("ctx-b")).propositions.single().grounding)
+
+        val fact = groundedFact(chunk, "ctx-b", extractsInA)
+
+        assertEquals(listOf(chunk.id), fact.grounding)
+        assertEquals(listOf(chunk.id), fact.provenanceEntries.map { it.chunkId })
+    }
+
+    @Test
+    fun `G13 the labelled path keeps this window's item ids end to end, even when a mention is dropped`() {
+        val chunk = window("window-1", "ctx-b", moved, asked)
+        val llm = llmExtractor(
+            SuggestedProposition(text = aliceMetBob, mentions = listOf(alice, carol), confidence = 0.9, grounding = listOf("2", "1")),
+        )
+        val own = listOf(itemId("ctx-b", "msg-2"), itemId("ctx-b", "msg-1"))
+
+        val result = PropositionPipeline.withExtractor(llm)
+            .withUngroundedMentions(UngroundedMentionHandling.DROP)
+            .processChunk(chunk, contextFor("ctx-b")) as ChunkPropositionResult.Success
+        val fact = result.propositions.single()
+
+        assertEquals(listOf("Alice"), fact.mentions.map { it.span })
+        assertEquals(own, fact.grounding)
+        assertEquals(own, fact.provenanceEntries.map { it.chunkId })
     }
 
     private fun inMemoryRepo(): PropositionRepository = object : PropositionRepository {

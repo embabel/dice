@@ -39,6 +39,9 @@ import com.embabel.dice.proposition.SuggestedMention
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.SuggestedPropositions
 import org.slf4j.LoggerFactory
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 
 
 /**
@@ -186,6 +189,10 @@ data class LlmPropositionExtractor(
 
     private val logger = LoggerFactory.getLogger(LlmPropositionExtractor::class.java)
 
+    // The grounding lists extract built from item labels. Resolution keeps item ids only when
+    // they arrive in one of these lists, in the context they were mapped in.
+    private val mappedGroundings = MappedGroundings()
+
     /**
      * Set the number of existing propositions to show in prompts.
      */
@@ -314,9 +321,14 @@ data class LlmPropositionExtractor(
 
         logger.debug("Extracted {} propositions from chunk {}", result.propositions.size, chunk.id)
 
+        val contextId = context.contextId.value
         return SuggestedPropositions(
             chunkId = chunk.id,
-            propositions = result.propositions.map { it.copy(grounding = itemGroundingIds(it.grounding, items)) },
+            propositions = result.propositions.map {
+                val grounding = itemGroundingIds(it.grounding, items)
+                if (grounding.isNotEmpty()) mappedGroundings.remember(grounding, contextId)
+                it.copy(grounding = grounding)
+            },
         )
     }
 
@@ -330,7 +342,8 @@ data class LlmPropositionExtractor(
      *
      * @param numbers The values the model put in the statement's grounding.
      * @param items The window's items in label order, empty for a chunk that is not a window.
-     * @return The grounding ids of the matched items in the order first named.
+     * @return The grounding ids of the matched items in the order first named, as a new list
+     * each time, since resolution recognises the list itself.
      */
     private fun itemGroundingIds(numbers: List<String>, items: List<WindowItem>): List<String> {
         if (items.isEmpty()) return emptyList()
@@ -342,8 +355,7 @@ data class LlmPropositionExtractor(
             .map { labels.indexOf(it) }
             .filter { it >= 0 }
             .distinct()
-            .map { items[it].id }
-            .toList()
+            .mapTo(ArrayList()) { items[it].id }
     }
 
     override fun toSuggestedEntities(
@@ -418,12 +430,10 @@ data class LlmPropositionExtractor(
                 mention.toEntityMention(resolvedId)
             }
 
-            // A suggestion from a labelled window arrives with item grounding ids, which are UUIDs.
-            // Anything else, such as a raw item label the model wrote, falls back to the chunk id.
-            // Jackson can leave a null in the list, so each value is checked before parsing.
-            @Suppress("UNCHECKED_CAST")
-            val grounding = suggested.grounding as List<String?>
-            val chunkIds = if (grounding.isNotEmpty() && grounding.all { it != null && WindowItems.isUuid(it) }) suggested.grounding
+            // Item ids are kept only when extract mapped them for this suggestion in this context.
+            // Anything else, such as ids from another context, a raw label the model wrote, or a
+            // grounding some other extractor wrote, falls back to the chunk id, as it always did.
+            val chunkIds = if (mappedGroundings.isMapped(suggested.grounding, context.contextId.value)) suggested.grounding.toList()
             else listOf(suggestedPropositions.chunkId)
             suggested.toProposition(chunkIds = chunkIds, contextId = context.contextId)
                 .copy(mentions = resolvedMentions)
@@ -447,6 +457,58 @@ data class LlmPropositionExtractor(
         return map
     }
 
+}
+
+/**
+ * Remembers which grounding lists the extractor built from item labels, and in which context.
+ *
+ * Entries are keyed by the list object itself rather than its contents, so a list of the same ids
+ * written by anyone else is not mistaken for one the extractor mapped. A copy of a suggestion keeps
+ * the same list, so the pipeline dropping a mention does not lose the item ids. Keys are held
+ * weakly and cleared entries are swept on each call, so nothing outlives the suggestions it is
+ * about. Safe to call from several threads at once.
+ */
+private class MappedGroundings {
+
+    /** A weak key that compares by the identity of the list it points at. */
+    private class Key(list: List<String>, queue: ReferenceQueue<List<String>>?) : WeakReference<List<String>>(list, queue) {
+        private val hash = System.identityHashCode(list)
+
+        override fun hashCode(): Int = hash
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Key) return false
+            val list = get()
+            return list != null && list === other.get()
+        }
+    }
+
+    /** The context a list was mapped in, and a copy of its ids in case someone changes the list later. */
+    private data class Mapping(val contextId: String, val ids: List<String>)
+
+    private val cleared = ReferenceQueue<List<String>>()
+    private val mappings = ConcurrentHashMap<Key, Mapping>()
+
+    fun remember(grounding: List<String>, contextId: String) {
+        sweep()
+        mappings[Key(grounding, cleared)] = Mapping(contextId, grounding.toList())
+    }
+
+    /** Whether [grounding] is a list this extractor mapped in [contextId], still holding the ids it mapped. */
+    fun isMapped(grounding: List<String>, contextId: String): Boolean {
+        sweep()
+        if (grounding.isEmpty()) return false
+        val mapping = mappings[Key(grounding, null)] ?: return false
+        return mapping.contextId == contextId && mapping.ids == grounding
+    }
+
+    private fun sweep() {
+        while (true) {
+            val key = cleared.poll() ?: return
+            mappings.remove(key)
+        }
+    }
 }
 
 /** The built-in extraction template, the only one trusted to ask for item numbers. */

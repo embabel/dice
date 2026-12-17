@@ -149,7 +149,7 @@ class WindowItemOwnershipTest {
     }
 
     @Test
-    fun `d resolvePropositions keeps grounding only when every value is a UUID`() {
+    fun `d hand-built UUID grounding on an ordinary chunk falls back to the chunk id, as on main`() {
         val uuid = WindowItems.groundingId("A", "src", "msg-1")
         val otherUuid = WindowItems.groundingId("A", "src", "msg-2")
         val context = SourceAnalysisContext(
@@ -175,7 +175,7 @@ class WindowItemOwnershipTest {
         ).map { it.grounding }
 
         assertEquals(
-            listOf(listOf("ordinary"), listOf("ordinary"), listOf("ordinary"), listOf(uuid, otherUuid)),
+            listOf(listOf("ordinary"), listOf("ordinary"), listOf("ordinary"), listOf("ordinary")),
             groundings,
         )
     }

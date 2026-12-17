@@ -31,6 +31,7 @@ import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
 import com.embabel.dice.incremental.WindowItem
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.PropositionExtractor
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.SuggestedPropositions
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
@@ -434,5 +435,104 @@ class LlmPropositionExtractorGroundingTest {
         val ids = itemIds(3)
 
         assertEquals(listOf(listOf(ids[2]), listOf(ids[0], ids[1])), groundings(chunk, listOf("3"), listOf("1", "2")))
+    }
+
+    private val otherContext = SourceAnalysisContext(
+        schema = DataDictionary.fromClasses("test"),
+        entityResolver = AlwaysCreateEntityResolver,
+        contextId = ContextId("other"),
+    )
+
+    @Test
+    fun `R3 suggestions extracted in one context and resolved in another get the whole chunk grounding`() {
+        val chunk = labelledChunk(2)
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+
+        val suggested = stub.extractor.extract(chunk, context)
+        assertEquals(listOf(itemIds(2)[0]), suggested.propositions.single().grounding)
+        val propositions = stub.extractor.resolvePropositions(
+            suggested,
+            Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()),
+            otherContext,
+        )
+
+        assertEquals(listOf(chunk.id), propositions.single().grounding)
+    }
+
+    @Test
+    fun `R4 item ids this extractor did not map itself get the chunk id`() {
+        val chunk = labelledChunk(2)
+        val ids = itemIds(2)
+
+        // The right ids for this very window, but written by hand rather than mapped by extract.
+        assertEquals(listOf(chunk.id), resolveOnly(chunk.id, listOf(ids[0])))
+        assertEquals(listOf(chunk.id), resolveOnly(chunk.id, listOf(ids[0], ids[1])))
+    }
+
+    @Test
+    fun `R5 a delegating extractor's own UUID grounding on an ordinary chunk gets the chunk id, as on main`() {
+        val chunk = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src", id = "document-7")
+        val llm = stub(emptyList()).extractor
+        val delegating = object : PropositionExtractor by llm {
+            override fun extract(chunk: Chunk, context: SourceAnalysisContext) = SuggestedPropositions(
+                chunk.id,
+                listOf(statement("Alice works at Acme Corp", listOf("550e8400-e29b-41d4-a716-446655440000"))),
+            )
+        }
+
+        val suggested = delegating.extract(chunk, context)
+        val propositions = delegating.resolvePropositions(
+            suggested,
+            Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()),
+            context,
+        )
+
+        assertEquals(listOf("document-7"), propositions.single().grounding)
+    }
+
+    @Test
+    fun `R6 a copy of a mapped suggestion with other mentions keeps its item ids`() {
+        // The pipeline copies a suggestion when it drops a mention, so the copy must still count as mapped.
+        val chunk = labelledChunk(2)
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("2"))))
+
+        val suggested = stub.extractor.extract(chunk, context)
+        val copied = suggested.copy(propositions = suggested.propositions.map { it.copy(mentions = emptyList(), confidence = 0.5) })
+        val propositions = stub.extractor.resolvePropositions(
+            copied,
+            Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()),
+            context,
+        )
+
+        assertEquals(listOf(itemIds(2)[1]), propositions.single().grounding)
+    }
+
+    @Test
+    fun `R7 calls from many threads each keep only their own window's item ids`() {
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+        val contexts = listOf(context, otherContext)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        try {
+            val results = (0 until 200).map { n ->
+                pool.submit<Boolean> {
+                    val chunk = labelledChunk(2)
+                    val extractIn = contexts[n % 2]
+                    val resolveIn = contexts[(n / 2) % 2]
+                    val suggested = stub.extractor.extract(chunk, extractIn)
+                    val grounding = stub.extractor.resolvePropositions(
+                        suggested,
+                        Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()),
+                        resolveIn,
+                    ).single().grounding
+                    // The window only has items in "ctx", so only extract and resolve both there keep item ids.
+                    val expected = if (extractIn === context && resolveIn === context) listOf(itemIds(2)[0])
+                    else listOf(chunk.id)
+                    grounding == expected
+                }
+            }.map { it.get() }
+            assertTrue(results.all { it }, "mismatches: ${results.count { !it }}")
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

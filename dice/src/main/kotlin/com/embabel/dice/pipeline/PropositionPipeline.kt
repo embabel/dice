@@ -505,7 +505,7 @@ class PropositionPipeline private constructor(
         val stamped = stampProvenance(
             leaveUnresolved(
                 chunk.id,
-                groundOnThisWindow(extractor.resolvePropositions(suggestedPropositions, resolutions, context), chunk, context),
+                extractor.resolvePropositions(suggestedPropositions, resolutions, context),
                 suggestedPropositions,
                 extraction.screening.unresolved,
                 extraction.screening.rejected.any { it.handling != RejectedMentionHandling.KEEP },
@@ -584,51 +584,6 @@ class PropositionPipeline private constructor(
             rejectedMentions = extraction.screening.rejected,
         )
     }
-
-    /**
-     * Grounds a proposition on the whole chunk when its grounding names a window item that is not
-     * one of this chunk's items in this context.
-     *
-     * The LLM extractor keeps a suggestion's grounding when it is made of item ids, so a suggestion
-     * can arrive carrying item ids from another context (extracted in one context and resolved in
-     * another), an id for an item this window does not hold, or an item id on an ordinary chunk
-     * that has no items at all. Kept, those would point the fact at items this read never saw, so
-     * the fact falls back to the chunk id, just as it does when the extractor cannot map a label.
-     *
-     * Only item-style ids are checked (see [isItemStyleId]), and the chunk's own id is never
-     * counted as one, since the analyzer gives a window chunk a version 8 id of the same shape.
-     * Any other grounding, such as the ids a custom extractor writes for other chunks (random
-     * UUIDs from `Chunk.create` included), and an empty grounding, pass through exactly as the
-     * extractor wrote them, as they always have. A fact grounded on this window's own items keeps
-     * them, so reading an item again in a later window still counts as a replay.
-     *
-     * @param propositions the propositions the extractor resolved for [chunk]
-     * @param chunk the chunk they were read from
-     * @param context the analysis context the chunk is being read in
-     * @return [propositions], with any grounding that names someone else's items replaced by the chunk id
-     */
-    private fun groundOnThisWindow(
-        propositions: List<Proposition>,
-        chunk: Chunk,
-        context: SourceAnalysisContext,
-    ): List<Proposition> {
-        if (propositions.none { p -> p.grounding.any { it != chunk.id && isItemStyleId(it) } }) return propositions
-        val ownIds = WindowItems.of(chunk, context.contextId.value).mapTo(HashSet()) { it.id }
-        return propositions.map { proposition ->
-            val foreign = proposition.grounding.any { it != chunk.id && isItemStyleId(it) && it !in ownIds }
-            if (foreign) proposition.copy(grounding = listOf(chunk.id)) else proposition
-        }
-    }
-
-    /**
-     * Whether [id] looks like a window item's grounding id: a canonical UUID of version 8.
-     *
-     * [WindowItems.groundingId] always stamps version 8 onto its hash (see `versionEightUuid` in
-     * WindowItem.kt), while chunk ids from `Chunk.create` are random version 4 UUIDs. So
-     * checking the version keeps another chunk's id from being mistaken for a foreign item.
-     */
-    private fun isItemStyleId(id: String): Boolean =
-        WindowItems.isUuid(id) && java.util.UUID.fromString(id).version() == 8
 
     /**
      * Stamp each proposition with provenance linking it back to the chunk it came from.
