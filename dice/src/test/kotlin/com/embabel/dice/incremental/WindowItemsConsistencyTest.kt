@@ -156,4 +156,36 @@ class WindowItemsConsistencyTest {
 
         assertEquals(2, WindowItems.of(analyzer.chunks.single(), contextId).size)
     }
+
+    @Test
+    fun `a window with an empty message is accepted with the right spans`() {
+        // A formatter that writes the item as is, so an empty item adds no text at all.
+        class PlainSource(override val id: String, val items: List<String>) : IncrementalSource<String> {
+            override val size: Int get() = items.size
+            override fun getItems(start: Int, end: Int): List<String> = items.subList(start, end).toList()
+        }
+
+        val chunks = mutableListOf<Chunk>()
+        val analyzer = object : AbstractIncrementalAnalyzer<String, Chunk>(
+            historyStore = InMemoryChunkHistoryStore(),
+            formatter = object : IncrementalSourceFormatter<String> {
+                override fun format(items: List<String>): String = items.joinToString("\n")
+            },
+            config = WindowConfig(),
+        ) {
+            override fun processChunk(chunk: Chunk, context: SourceAnalysisContext): Chunk {
+                chunks += chunk
+                return chunk
+            }
+        }
+        analyzer.analyzeNow(PlainSource("conversation", listOf("one", "", "three")), context)
+        val chunk = chunks.single()
+
+        val items = WindowItems.of(chunk, contextId)
+
+        assertEquals(3, items.size)
+        val middle = items[1]
+        assertEquals(middle.startOffset, middle.endOffset, "the empty item should have an empty span")
+        assertEquals(entries(chunk).map { it["start"] to it["end"] }, items.map { it.startOffset to it.endOffset })
+    }
 }
