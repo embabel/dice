@@ -329,6 +329,19 @@ class LlmPropositionExtractorGroundingTest {
     }
 
     @Test
+    fun `a custom template on a labelled window gets the caller's model and no labelledWindow, as before`(@TempDir dir: Path) {
+        val chunk = labelledChunk(2)
+        val template = customTemplate(dir, "{{ model }}")
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+
+        stub.extractor.withTemplate(template)
+            .extract(chunk, context.withPromptVariables(mapOf("model" to "caller value")))
+
+        assertFalse(stub.model.captured.containsKey("labelledWindow"), stub.model.captured.keys.toString())
+        assertEquals("caller value", render(template, stub.model.captured))
+    }
+
+    @Test
     fun `the default template still maps item labels`() {
         val chunk = labelledChunk(3)
         val ids = itemIds(3)

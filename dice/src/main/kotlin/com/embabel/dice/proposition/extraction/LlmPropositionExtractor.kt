@@ -285,20 +285,22 @@ data class LlmPropositionExtractor(
             // extractor's instance default; otherwise unchanged.
             perspective = context.perspective ?: perspective,
         )
-        // Our own values go in after the caller's, so a caller variable of the same name
-        // cannot switch the item instructions off, or swap in other text, while the
-        // extractor still maps item labels. On an ordinary chunk a caller may still
-        // supply its own model, as before.
-        val variables = if (windowItems.isNotEmpty()) {
-            context.promptVariables + mapOf("model" to templateModel, "labelledWindow" to true)
-        } else {
-            mapOf("model" to templateModel) + context.promptVariables + ("labelledWindow" to false)
+        // Only the default template is known to ask the model for item numbers. A custom
+        // template may drop that instruction, and we cannot see what it renders, so it gets
+        // exactly the variables it got before item grounding existed, and its windows are
+        // grounded on the whole chunk.
+        val usesDefaultTemplate = template == DEFAULT_TEMPLATE
+        val variables = when {
+            !usesDefaultTemplate -> mapOf("model" to templateModel) + context.promptVariables
+            // Our own values go in after the caller's, so a caller variable of the same name
+            // cannot switch the item instructions off, or swap in other text, while the
+            // extractor still maps item labels.
+            windowItems.isNotEmpty() ->
+                context.promptVariables + mapOf("model" to templateModel, "labelledWindow" to true)
+            // On an ordinary chunk a caller may still supply its own model, as before.
+            else -> mapOf("model" to templateModel) + context.promptVariables + ("labelledWindow" to false)
         }
-        // Only the default template is known to ask the model for item numbers, because our
-        // own model and labelledWindow go in last above. A custom template may drop that
-        // instruction, and we cannot see what it renders, so its windows are grounded on the
-        // whole chunk, as they were before item grounding existed.
-        val items = if (template == DEFAULT_TEMPLATE) windowItems else emptyList()
+        val items = if (usesDefaultTemplate) windowItems else emptyList()
 
         val result = ai
             .withLlm(llmOptions)
