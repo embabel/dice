@@ -207,6 +207,24 @@ class WindowReplayCountTest {
         assertEquals(0, conversation.reinforcementEvents())
     }
 
+    /**
+     * A known limit: the retry keeps the chunk id but reads edited text, so its provenance entry
+     * is new and the fact counts once more.
+     */
+    @Test
+    fun `a retry after the saved message was edited counts the fact once more`() {
+        val conversation = Conversation()
+        conversation.messages += "Alice: I work at Acme."
+        conversation.windowSavedThenCrashed()
+
+        conversation.messages[0] = "Alice: I work at Acme now."
+        conversation.drain()
+
+        assertEquals(1, conversation.stored(alice).reinforceCount)
+        assertEquals(1, conversation.stored(alice).grounding.size, "one batch id, two provenance entries")
+        assertEquals(2, conversation.stored(alice).provenanceEntries.size)
+    }
+
     @Test
     fun `the same fact stated again in a new message counts once more`() {
         val conversation = Conversation(overlapSize = 1)
