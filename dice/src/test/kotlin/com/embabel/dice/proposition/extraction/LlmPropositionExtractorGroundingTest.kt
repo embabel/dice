@@ -15,6 +15,10 @@
  */
 package com.embabel.dice.proposition.extraction
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.embabel.agent.api.common.Ai
 import com.embabel.agent.api.common.CreationExample
 import com.embabel.agent.api.common.PromptRunner
@@ -42,6 +46,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.slf4j.LoggerFactory
 import org.springframework.core.io.DefaultResourceLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -292,6 +297,34 @@ class LlmPropositionExtractorGroundingTest {
         val stub = stub(listOf(statement("Alice plays piano", listOf("2"))))
 
         assertEquals(listOf(ids[1]), resolve(stub.extractor.withTemplate(template), chunk).single().grounding)
+    }
+
+    @Test
+    fun `labelled windows whose prompt check cannot render fall back each time and warn once`(@TempDir dir: Path) {
+        val missing = dir.resolve("missing.jinja").toUri().toString()
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+        val extractor = stub.extractor.withTemplate(missing)
+        val first = labelledChunk(2)
+        val second = labelledChunk(3)
+
+        val logger = LoggerFactory.getLogger(LlmPropositionExtractor::class.java) as Logger
+        val previous = logger.level
+        logger.level = Level.DEBUG
+        val appender = ListAppender<ILoggingEvent>().also {
+            it.start()
+            logger.addAppender(it)
+        }
+        val groundings = try {
+            listOf(first, second).map { resolve(extractor, it).single().grounding }
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+            logger.level = previous
+        }
+
+        assertEquals(listOf(listOf(first.id), listOf(second.id)), groundings)
+        val fallbacks = appender.list.filter { it.formattedMessage.startsWith("Could not render template") }
+        assertEquals(listOf(Level.WARN, Level.DEBUG), fallbacks.map { it.level })
     }
 
     @Test

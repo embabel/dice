@@ -41,6 +41,7 @@ import com.embabel.dice.proposition.SuggestedMention
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.SuggestedPropositions
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 
 
 /**
@@ -185,6 +186,10 @@ data class LlmPropositionExtractor(
     }
 
     private val logger = LoggerFactory.getLogger(LlmPropositionExtractor::class.java)
+
+    // An app whose templates the prompt check cannot load would hit the same failure on
+    // every labelled window, so only the first one is a warning.
+    private val promptCheckFailureWarned = AtomicBoolean(false)
 
     /**
      * Set the number of existing propositions to show in prompts.
@@ -332,11 +337,13 @@ data class LlmPropositionExtractor(
         val prompt = try {
             promptCheckRenderer.renderLoadedTemplate(template, variables)
         } catch (e: Exception) {
-            logger.warn(
-                "Could not render template {} to check for item label instructions, so item labels will not be mapped: {}",
-                template,
-                e.message,
-            )
+            val message =
+                "Could not render template {} to check for item label instructions, so item labels will not be mapped: {}"
+            if (promptCheckFailureWarned.compareAndSet(false, true)) {
+                logger.warn(message, template, e.message)
+            } else {
+                logger.debug(message, template, e.message)
+            }
             return false
         }
         if (ITEM_LABEL_INSTRUCTION in prompt) return true
