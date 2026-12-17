@@ -283,11 +283,11 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * source did not change while they were read.
      *
      * The source hands out bodies and ids in separate calls, so a source that reorders itself in
-     * between could pair a body with another item's id. After the ids are read, the source is
-     * read again, and the read only counts if the size is the same and every item in the window is
-     * still equal, or still formats to the same text. Otherwise it tries again, up to [MAX_WINDOW_READS] times. If the source is
-     * still changing after that, it gives up for this call and returns null without recording
-     * anything, so a later call reads the window again.
+     * between could pair a body with another item's id. After the ids are read, the source is read
+     * again, and the read only counts if the size is the same and every item in the window is still
+     * equal, or still formats to the same text. Otherwise it tries again, up to [MAX_WINDOW_READS]
+     * times. If the source is still changing after that, it gives up for this call and returns null
+     * without recording anything, so a later call reads the window again.
      *
      * A source that changes and then changes back between the two reads is not caught. Nothing
      * short of a snapshot from the source itself could catch that.
