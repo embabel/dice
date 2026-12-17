@@ -115,6 +115,50 @@ class SourceChangeDuringReadTest {
         assertEachBodyHasItsOwnId(analyzer.chunks.single(), mapOf(alice, bob))
     }
 
+    /**
+     * A source like the conversation one: it hands out a live view of its own list, so a swap shows
+     * up in a window that was already returned. The messages themselves never change.
+     */
+    private class LiveViewSource(
+        val messages: MutableList<Message>,
+        val ids: MutableList<String>,
+    ) : IncrementalSource<Message> {
+        var beforeItemId: () -> Unit = {}
+
+        override val id = "live-conversation"
+        override val size: Int get() = messages.size
+
+        override fun getItems(start: Int, end: Int): List<Message> = messages.subList(start, end)
+
+        override fun itemId(index: Int): String {
+            beforeItemId()
+            return ids[index]
+        }
+    }
+
+    @Test
+    fun `a live view that swaps before the ids are read still pairs each body with its own id`() {
+        val analyzer = RecordingAnalyzer(InMemoryChunkHistoryStore())
+        val source = LiveViewSource(
+            messages = mutableListOf(UserMessage(alice.second), UserMessage(bob.second)),
+            ids = mutableListOf(alice.first, bob.first),
+        )
+        var swapped = false
+        source.beforeItemId = {
+            if (!swapped) {
+                swapped = true
+                source.messages.reverse()
+                source.ids.reverse()
+            }
+        }
+
+        assertNotNull(analyzer.analyzeNow(source, context))
+
+        assertTrue(swapped, "the source was never swapped, so the test proves nothing")
+        assertEquals(1, analyzer.chunks.size)
+        assertEachBodyHasItsOwnId(analyzer.chunks.single(), mapOf(alice, bob))
+    }
+
     @Test
     fun `a source that keeps changing leaves the window unrecorded for a later call`() {
         val store = InMemoryChunkHistoryStore()

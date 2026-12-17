@@ -306,7 +306,10 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
                 source.id, startIndex, endIndex, size
             )
 
-            val items = source.getItems(startIndex, endIndex)
+            // A source may hand back a live view of its own list, which would change along with the
+            // source. Copying it keeps the first read fixed, so the second read has something to
+            // be compared against.
+            val items = source.getItems(startIndex, endIndex).toList()
             val bodies = formatEach(items)
             val itemIds = bodies.indices.map { source.itemId(startIndex + it) }
             if (source.size == size) {
