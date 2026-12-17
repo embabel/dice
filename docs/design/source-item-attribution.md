@@ -12,20 +12,24 @@ instead of with each new piece of evidence.
 
 | Part of the rule | Where it holds |
 | --- | --- |
-| Items, window text, already processed, one-time effect | `AbstractIncrementalAnalyzer.kt:218-258`, `WindowItemsTest` |
-| Matching labels to grounding ids | `LlmPropositionExtractor.kt:303-329` and `:403-404`, `LlmPropositionExtractorGroundingTest` |
+| Items, window text, already processed, one-time effect | `AbstractIncrementalAnalyzer.kt:211-358`, `WindowItemsTest`, `SourceChangeDuringReadTest`, `WindowChunkIdBoundaryTest` |
+| Checking window metadata against the text | `WindowItem.kt:128-170` (`WindowItems.of(chunk, contextId)`), `WindowItemsConsistencyTest` |
+| Matching labels to grounding ids | `LlmPropositionExtractor.kt:276-364` and `:438-461`, `LlmPropositionExtractorGroundingTest` |
 | The prompt for a labelled window | `existing_propositions.jinja:1-10`, `PropositionExtractionTemplateTest` |
-| Provenance of an attributed fact | `PropositionPipeline.kt:611-645` (`stampProvenance`), `ItemProvenanceStampTest` |
+| Grounding from another window | `PropositionPipeline.kt:595-640` (`groundOnThisWindow`), `PropositionPipelineGroundingTest` |
+| Provenance of an attributed fact | `PropositionPipeline.kt:655-727` (`stampProvenance`, `itemContentHash`), `ItemProvenanceStampTest`, `ItemHashMalformedTextTest` |
 | Replay through the reviser | `ItemAttributionReplayContractTest` |
 | Duplicates in one batch | `LlmPropositionReviser.kt:272-282` (`reviseAll`), `ReviseAllBatchMergeTest` |
-| Same-text collapse in the Drivine store | `DrivinePropositionRepository.kt:333-380`, `DrivineDuplicateGroundingIntegrationTest` |
+| Same-text collapse in the Drivine store | `DrivinePropositionRepository.kt:343-565`, `DrivineDuplicateGroundingIntegrationTest` |
 | Revision queries | `ItemEvidenceSourceQueryTest`, `DrivineItemEvidenceQueryIntegrationTest` |
 | End to end, graph edges, residual cases | `ReplayDoubleCountRegressionTest` |
-| Entities | `EntityIncrementalAnalyzer.kt:62`, `EntityLabelledWindowTest` |
+| Entities | `EntityIncrementalAnalyzer.kt:57`, `EntityLabelledWindowTest` |
 
 The extractor maps the item numbers the model returns in `grounding` to the grounding ids of those
 items. When no number is valid, the fact is grounded on the window chunk id. An ordinary chunk is
-unchanged: its facts are grounded on the chunk id.
+unchanged: its facts are grounded on the chunk id. Before it trusts any of that, the extractor checks
+that the window metadata matches the window text, and that the prompt really asked the model for item
+numbers. If either check fails, the window is treated as one undivided text, as on main.
 
 ## The problem
 
@@ -42,10 +46,10 @@ Attribution makes the source item, such as one message, the unit of evidence.
 
 `IncrementalSource.itemId(index)` defaults to `"<source id>#<index>"`, where the index is the
 absolute position in the source (`IncrementalSource.kt:60`). A blank id, or one repeated inside a
-window, is rejected (`AbstractIncrementalAnalyzer.kt:225-233`). There is no length limit.
+window, is rejected (`AbstractIncrementalAnalyzer.kt:226-234`). There is no length limit.
 
 Each item has a grounding id, `WindowItems.groundingId(contextId, sourceId, itemId)`
-(`WindowItem.kt:127`). It is a UUID scoped by context, so two tenants with the same conversation
+(`WindowItem.kt:179`). It is a UUID scoped by context, so two tenants with the same conversation
 id never share one. Ids never enter the prompt.
 
 Preconditions the host must meet:
@@ -56,9 +60,16 @@ Preconditions the host must meet:
 ### Window text
 
 Each item is formatted alone, under a line `--- item <n> ---`, where `n` is the 1-based position
-in this window (`AbstractIncrementalAnalyzer.kt:234-237`). Items are joined by a blank line.
-`WindowItems.of(chunk)` (`WindowItem.kt:91`) lists `WindowItem(id, itemId, startOffset, endOffset)`
+in this window (`AbstractIncrementalAnalyzer.kt:235-236`). Items are joined by a blank line.
+`WindowItems.of(chunk)` (`WindowItem.kt:91`) and `WindowItems.of(chunk, contextId)` (`:128`) list `WindowItem(id, itemId, startOffset, endOffset)`
 in window order. A formatter is called once per item.
+`WindowItems.of(chunk, contextId)` only returns items when the metadata still matches the window
+text (`WindowItem.kt:128-170`). It must find one `--- item N ---` line before each item's span, with
+N counting from 1, a blank line between items, nothing before the first label or after the last item,
+and an item count that agrees with the recorded `start_index` and `end_index`. Metadata that was
+edited or lost an entry fails the check. A window that fails is treated as one undivided text, as on
+main, so facts are grounded on the chunk id and no item is credited. Without the check, the surviving
+entries would be renumbered from 1 and facts would be pinned to the wrong message.
 
 ```
 --- item 1 ---
@@ -70,14 +81,33 @@ Bob: I work at Acme.
 
 ### Already processed
 
-The check hashes the item grounding ids together with the window text
-(`AbstractIncrementalAnalyzer.kt:247-255`). A recorded window is skipped. A window whose store
+The check hashes the item grounding ids, where each item starts and ends in the text, and the window
+text, as one key (`AbstractIncrementalAnalyzer.kt:248-250`, `windowKey`). A recorded window is skipped. A window whose store
 failed is analysed again. Equal message bodies at other positions, or in other sources, are
-analysed, because their item ids differ.
+analysed, because their item ids differ. An edit that moves text from one message into the next, with
+the text and ids unchanged, changes the item boundaries, so it is analysed too.
+
+### Window chunk id
+
+The window chunk id comes from the same key as the history hash: item ids, item boundaries and text,
+plus the context, the source id and the window bounds. So a boundary-moving edit gets a new chunk
+id. Before, only the bare text went in, and a fact the model named no item for was grounded on the
+same chunk id before and after the edit, so the edit counted as a replay. The id's version string went
+from `dice-incremental-window-v1` to `-v2`, so an old and a new id cannot clash. The same unchanged
+window still gets the same chunk id on every read.
+
+### Reading a window
+
+The analyzer reads a window twice (`readSettledWindow`). It reads the size, the item bodies and then
+the item ids. Then it checks that the size is the same and reads the items again. It accepts the
+window only if both reads agree: the items are equal, or they still format to the same text. If they
+disagree it tries again, up to 3 reads in all. A source that is still changing after that leaves the
+window unrecorded for this call, and a later call reads it again. This stops a source that reorders
+itself while it is read from pairing a message with another message's id.
 
 ### Entities
 
-`EntityIncrementalAnalyzer` extends the same analyzer (`EntityIncrementalAnalyzer.kt:62`), so
+`EntityIncrementalAnalyzer` extends the same analyzer (`EntityIncrementalAnalyzer.kt:57`), so
 entities share the windowing and see the labelled text. They get no attribution, and entity
 resolution keeps no growing count.
 
@@ -85,8 +115,13 @@ resolution keeps no growing count.
 
 The window text holds the `--- item N ---` labels and each item's formatted body. The item ids
 and their grounding ids sit in the chunk metadata, not in the text. The processed-window hash
-covers both the grounding ids and the text, so a window in flight across the upgrade has a new
-hash and counts once more.
+covers the grounding ids, the item boundaries and the text, so a window in flight across the
+upgrade has a new hash and counts once more.
+
+Every window's chunk id also changes once, because the id now comes from that key and its version
+went from v1 to v2. A fact grounded only on the chunk id, which is a fact the model named no item
+for, can count once more on its first replay after the upgrade. Facts grounded on items are not
+affected by the chunk id. Later windows behave normally.
 
 ## Contract for attributed facts
 
@@ -105,6 +140,22 @@ returns on a `SuggestedProposition` are compared with the label numbers of the c
 
 Any other chunk ignores the model's `grounding`.
 
+Two checks sit in front of the matching. First, the metadata must match the text (see Window text).
+Second, the prompt must ask for item numbers. The extractor renders the template with the exact
+variables it is about to send and looks for the sentence in `existing_propositions.jinja` that asks
+the model to put item numbers in `grounding`. If the sentence is missing, no labels are mapped, and
+grounding is the whole window, as on main. On a labelled window the extractor's own `model` and
+`labelledWindow` values go in after the caller's prompt variables, so a caller cannot swap in another
+chunk's text or switch the instructions off while the labels are still mapped. On an ordinary chunk a
+caller may still supply its own `model`.
+
+The pipeline adds a third check after the extractor resolves a suggestion (`groundOnThisWindow`). If
+the grounding holds a canonical version 8 UUID, the kind `WindowItems.groundingId` mints, that is not
+one of this window's item ids, the pipeline replaces the grounding with the chunk id. That covers
+item ids from another context, an id for an item this window does not hold, and an item id on an
+ordinary chunk. Every other grounding passes through as on main. That includes the random UUIDs other
+chunks get, an empty grounding, and a custom extractor's own ids.
+
 ### Provenance of an attributed fact
 
 An attributed fact gets one provenance entry for each item it cites:
@@ -118,6 +169,11 @@ An attributed fact gets one provenance entry for each item it cites:
 
 The fact holds no window chunk id. A window id, window offsets, or a growing conversation's
 revision would make the same item look new in every window.
+
+Well-formed text hashes with the shared SHA-256 hasher, as before. Text that holds a lone UTF-16
+surrogate is hashed from a marker byte followed by each code unit as two bytes. The plain UTF-8
+encoder would write a lone surrogate as `?`, so an edit to it would look the same as typing a real
+question mark. Now the two are different evidence.
 
 A replay needs the same item id, the same source locator, the same formatted item text (the body
 as the analyzer formats it, which is what gets hashed) and no additional evidence. Citing one more
@@ -159,15 +215,35 @@ window, because the history store keeps only the end bookmark and the window has
 - When one batch holds the same statement twice, the later copy is dropped, so its extra
   grounding is not merged into the fact that is kept. If the first copy replays a stored fact
   on m1 and the later one cites m2, the batch is a replay and m2 is lost.
-- A source that can reorder its items must keep the order stable while the analyzer reads it. The
-  analyzer asks for the items and then for each item id, so if the order changes in between, an id
-  can be paired with the wrong message. The new evidence then lands on the wrong item and can
-  reinforce a fact that was only a replay.
+- The two-read check (see Reading a window) cannot catch everything. A change that is undone between
+  the two reads looks like no change. Two different items that format to the same text and swap
+  places look the same too. An item that is changed in place, so that `getItems` hands back the same
+  object with new content on both reads, agrees with itself. A source that must be trusted for these
+  cases has to keep its order and its items stable while the analyzer reads them.
+- The prompt check renders a copy of the template with the default Jinja setup, under
+  `classpath:/prompts/`. An app whose templates live somewhere else cannot be rendered by that copy,
+  so it gets whole-window grounding, with one warning per extractor. A custom resolver that shadows a
+  classpath template name and drops the instruction can still pass the check, because the copy sees
+  the classpath template.
+- A direct caller of `resolvePropositions` that bypasses the pipeline has no chunk to check against,
+  so the foreign-grounding check does not run. A custom extractor that writes its own version 8 ids
+  that are not this window's items has them replaced with the chunk id.
+- A window analysed on a DICE version before round 8 has a different chunk id and hash, as described
+  under One-time effect.
 - A message body that contains a line like `--- item 3 ---` can mislead attribution. If that
   label keeps misleading the model, it can add or miss a count in each overlapping window that
   repeats it. For example, with `WindowConfig(3,2,1)`, a `--- item 3 ---` line inside m3 and a
   model that always answers `3`, three overlapping windows credit m3, m4 and m5, which is two
   extra counts.
+
+## Drivine store
+
+When the Drivine store collapses a duplicate onto its winner, and the winner was deleted before the
+merge, the recreate is a checked create. It writes only when no node has that id, and it writes
+nothing when one does. So two writers that both find the winner deleted and both recreate it each keep
+their grounding: the loser of the create merges into the other writer's copy. Recovery after a
+uniqueness race is unchanged. It still returns the winner with the loser's evidence added and adds no
+grounding (`DrivineDuplicateGroundingIntegrationTest`).
 
 ## Separate problems
 
