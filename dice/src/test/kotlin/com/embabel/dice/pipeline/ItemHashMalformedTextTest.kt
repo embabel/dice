@@ -34,6 +34,7 @@ import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalSource
 import com.embabel.dice.incremental.IncrementalSourceFormatter
 import com.embabel.dice.incremental.WindowConfig
+import com.embabel.dice.incremental.WindowItem
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.incremental.proposition.PropositionIncrementalAnalyzer
 import com.embabel.dice.proposition.Proposition
@@ -66,11 +67,19 @@ class ItemHashMalformedTextTest {
         val text = "--- item 1 ---\n$body"
         val start = "--- item 1 ---\n".length
         val entry = mapOf("id" to itemId, "itemId" to "msg-1", "start" to start, "end" to text.length)
+        // The chunk id is derived the way the analyzer derives it, because a window whose id does
+        // not match its items is not trusted.
+        val key = WindowItems.windowKey(listOf(WindowItem(itemId, "msg-1", start, text.length)), text)
         return Chunk.create(
             text = text,
             parentId = sourceId,
-            id = "window-1",
-            metadata = mapOf("source_id" to sourceId, WindowItems.METADATA_KEY to listOf(entry)),
+            id = WindowItems.windowChunkId(contextIdValue, sourceId, 0, 1, key),
+            metadata = mapOf(
+                "source_id" to sourceId,
+                "start_index" to 0,
+                "end_index" to 1,
+                WindowItems.METADATA_KEY to listOf(entry),
+            ),
         )
     }
 

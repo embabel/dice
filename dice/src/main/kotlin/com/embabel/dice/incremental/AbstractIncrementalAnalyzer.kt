@@ -20,10 +20,7 @@ import com.embabel.dice.common.ContentHasher
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.support.Sha256ContentHasher
 import org.slf4j.LoggerFactory
-import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.time.Instant
-import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 
@@ -193,10 +190,10 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * repeat earlier text at other positions, or whose text moved from one item into the next,
      * is still analysed.
      *
-     * The chunk id comes from [windowChunkId] over the same key, so analysing the same window again
-     * after a failed store gives the same id, and revision treats claims already stored from it as
-     * a replay. A window whose text moved from one item into the next gets a new id, so a fact the
-     * model names no item for counts as new evidence there.
+     * The chunk id comes from [WindowItems.windowChunkId] over the same key, so analysing the same
+     * window again after a failed store gives the same id, and revision treats claims already
+     * stored from it as a replay. A window whose text moved from one item into the next gets a new
+     * id, so a fact the model names no item for counts as new evidence there.
      *
      * The bodies and ids come from [readSettledWindow], which reads the window again if the source
      * changed while it was being read.
@@ -218,7 +215,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         val endIndex = read.endIndex
 
         val textBuilder = StringBuilder()
-        val windowItems = ArrayList<Map<String, Any>>(read.bodies.size)
+        val windowItems = ArrayList<WindowItem>(read.bodies.size)
         val positionOfItemId = HashMap<String, Int>()
         read.bodies.forEachIndexed { position, body ->
             val index = startIndex + position
@@ -236,16 +233,16 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
             textBuilder.append("--- item ").append(position + 1).append(" ---\n")
             val start = textBuilder.length
             textBuilder.append(body)
-            windowItems += mapOf(
-                "id" to WindowItems.groundingId(context.contextId.value, source.id, itemId),
-                "itemId" to itemId,
-                "start" to start,
-                "end" to textBuilder.length,
+            windowItems += WindowItem(
+                id = WindowItems.groundingId(context.contextId.value, source.id, itemId),
+                itemId = itemId,
+                startOffset = start,
+                endOffset = textBuilder.length,
             )
         }
         val text = textBuilder.toString()
 
-        val key = windowKey(windowItems, text)
+        val key = WindowItems.windowKey(windowItems, text)
         val contentHash = contentHasher.hash(key)
         if (historyStore.isProcessed(HashKey(context.contextId, contentHash))) {
             logger.debug("Content already processed (hash: {})", contentHash.take(8))
@@ -255,13 +252,15 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         val chunk = Chunk.Companion.create(
             text = text,
             parentId = source.id,
-            id = windowChunkId(context, source.id, startIndex, endIndex, key),
+            id = WindowItems.windowChunkId(context.contextId.value, source.id, startIndex, endIndex, key),
             metadata = mapOf(
                 "source_type" to "incremental",
                 "source_id" to source.id,
                 "start_index" to startIndex,
                 "end_index" to endIndex,
-                WindowItems.METADATA_KEY to windowItems,
+                WindowItems.METADATA_KEY to windowItems.map {
+                    mapOf("id" to it.id, "itemId" to it.itemId, "start" to it.startOffset, "end" to it.endOffset)
+                },
             )
         )
         return PreparedWindow(startIndex, endIndex, contentHash, chunk)
@@ -337,28 +336,6 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     private fun formatEach(items: List<T>): List<String> = items.map { formatter.format(listOf(it)) }
 
     /**
-     * Builds the key that says what a window holds: each item's grounding id, length-prefixed, with
-     * where the item starts and ends in the text, then the text itself.
-     *
-     * Both the already-processed hash and the chunk id come from this key. Without the ids, equal
-     * text at other positions would look like a repeat. Without the boundaries, an edit that moves
-     * text from one item into the next can leave the text and ids unchanged.
-     *
-     * @param windowItems The window's item entries, in order.
-     * @param text The formatted text of the window.
-     * @return The key.
-     */
-    private fun windowKey(windowItems: List<Map<String, Any>>, text: String): String {
-        val key = StringBuilder()
-        windowItems.forEach {
-            val id = it.getValue("id") as String
-            key.append(id.length).append(':').append(id)
-                .append(':').append(it.getValue("start")).append(':').append(it.getValue("end")).append('\n')
-        }
-        return key.append(text).toString()
-    }
-
-    /**
      * Marks [window] as done in the history store and tells [onProcessed] about it.
      */
     private fun recordWindow(
@@ -406,66 +383,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     ) {
         logger.error(message, window.startIndex, window.endIndex, source.id, context.contextId.value, failure)
     }
-
-    /**
-     * Derives a chunk id from the window itself, so the same window always gets the same id.
-     *
-     * The id is a SHA-256 of the context, the source id, the window bounds and the window key from
-     * [windowKey], shaped as a version 8 UUID. The key holds the item boundaries as well as the
-     * text, so moving text from one item into the next changes the id. Each field is
-     * length-prefixed so two different windows cannot run together into the same input. Strings
-     * are hashed as their UTF-16 code units, because a UTF-8 encoder turns a lone surrogate into
-     * `?` and two different strings would hash the same.
-     *
-     * @param context The context the window is analysed in.
-     * @param sourceId The id of the source the window comes from.
-     * @param startIndex The first item in the window.
-     * @param endIndex The item after the last one in the window.
-     * @param windowKey The window's item ids, item boundaries and text, from [windowKey].
-     * @return The chunk id.
-     */
-    private fun windowChunkId(
-        context: SourceAnalysisContext,
-        sourceId: String,
-        startIndex: Int,
-        endIndex: Int,
-        windowKey: String,
-    ): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        // A small buffer, flushed as it fills, so hashing a large window does not copy it whole.
-        val buffer = ByteBuffer.allocate(WINDOW_CHUNK_ID_BUFFER_BYTES)
-        fun flush() {
-            digest.update(buffer.array(), 0, buffer.position())
-            buffer.clear()
-        }
-        fun field(value: String) {
-            buffer.putInt(value.length)
-            value.forEach {
-                if (buffer.remaining() < Char.SIZE_BYTES) flush()
-                buffer.putChar(it)
-            }
-            flush()
-        }
-        field(WINDOW_CHUNK_ID_VERSION)
-        field(context.contextId.value)
-        field(sourceId)
-        field(startIndex.toString())
-        field(endIndex.toString())
-        field(windowKey)
-        val hash = ByteBuffer.wrap(digest.digest())
-        val most = (hash.long and VERSION_MASK.inv()) or VERSION_8
-        val least = (hash.long and VARIANT_MASK.inv()) or VARIANT_RFC
-        return UUID(most, least).toString()
-    }
 }
-
-/** Bumped if the inputs to the window chunk id ever change, so old and new ids cannot clash. */
-private const val WINDOW_CHUNK_ID_VERSION = "dice-incremental-window-v2"
-private const val WINDOW_CHUNK_ID_BUFFER_BYTES = 8192
-private const val VERSION_MASK = 0xF000L
-private const val VERSION_8 = 0x8000L
-private const val VARIANT_MASK = -0x4000000000000000L
-private const val VARIANT_RFC = Long.MIN_VALUE
 
 /** How many times a window is read before a source that keeps changing is left for a later call. */
 private const val MAX_WINDOW_READS = 3

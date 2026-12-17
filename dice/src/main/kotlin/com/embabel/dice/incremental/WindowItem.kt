@@ -116,9 +116,12 @@ object WindowItems {
      * context, those ids would ground facts on items that context never saw, so this checks that
      * the chunk names its source under `source_id` as a string (a blank one is fine, because the
      * analyzer accepts a blank source id) and that every item's id is the one
-     * [groundingId] gives for this context, that source and the item. If any check fails it
-     * returns an empty list, and the caller treats the chunk as one undivided text, just as
-     * [of] does for bad metadata.
+     * [groundingId] gives for this context, that source and the item. It also works out the
+     * window's chunk id again from the items in their recorded order, their spans, the text, the
+     * context, the source and the recorded `start_index` and `end_index`, the same way the analyzer
+     * did, and checks it against the chunk's own id. That is what catches items that swapped ids
+     * while keeping their places. If any check fails it returns an empty list, and the caller
+     * treats the chunk as one undivided text, just as [of] does for bad metadata.
      *
      * @param chunk A chunk, usually one an incremental analyzer built.
      * @param contextId The id value of the context the chunk is being read in.
@@ -129,7 +132,19 @@ object WindowItems {
         val sourceId = chunk.metadata[SOURCE_ID_KEY] as? String ?: return emptyList()
         val items = of(chunk)
         if (!items.all { it.id == groundingId(contextId, sourceId, it.itemId) }) return emptyList()
-        return if (matchesText(chunk, items)) items else emptyList()
+        if (!matchesText(chunk, items)) return emptyList()
+        return if (items.isEmpty() || matchesChunkId(chunk, contextId, sourceId, items)) items else emptyList()
+    }
+
+    /**
+     * Whether [chunk]'s id is the one the analyzer would have given a window with these items, in
+     * this order, over this text. The labels and spans alone say nothing about which item sits in
+     * which place, but the chunk id does, so this is what ties each item to its position.
+     */
+    private fun matchesChunkId(chunk: Chunk, contextId: String, sourceId: String, items: List<WindowItem>): Boolean {
+        val startIndex = chunk.metadata["start_index"] as? Int ?: return false
+        val endIndex = chunk.metadata["end_index"] as? Int ?: return false
+        return chunk.id == windowChunkId(contextId, sourceId, startIndex, endIndex, windowKey(items, chunk.text))
     }
 
     /**
@@ -176,15 +191,79 @@ object WindowItems {
      * @return The grounding id as a UUID string.
      */
     @JvmStatic
-    fun groundingId(contextId: String, sourceId: String, itemId: String): String {
+    fun groundingId(contextId: String, sourceId: String, itemId: String): String =
+        versionEightUuid(GROUNDING_ID_VERSION, contextId, sourceId, itemId)
+
+    /**
+     * Builds the key that says what a window holds: each item's grounding id, length-prefixed, with
+     * where the item starts and ends in the text, then the text itself.
+     *
+     * The analyzer's already-processed hash and the window chunk id both come from this key.
+     * Without the ids, equal text at other positions would look like a repeat. Without the
+     * boundaries, an edit that moves text from one item into the next can leave the text and ids
+     * unchanged.
+     *
+     * @param items The window's items, in order.
+     * @param text The formatted text of the window.
+     * @return The key.
+     */
+    internal fun windowKey(items: List<WindowItem>, text: String): String {
+        val key = StringBuilder()
+        items.forEach {
+            key.append(it.id.length).append(':').append(it.id)
+                .append(':').append(it.startOffset).append(':').append(it.endOffset).append('\n')
+        }
+        return key.append(text).toString()
+    }
+
+    /**
+     * Derives a window's chunk id from the window itself, so the same window always gets the same
+     * id.
+     *
+     * The id is a SHA-256 of the context, the source id, the window bounds and the window key from
+     * [windowKey], shaped as a version 8 UUID. The key holds the item ids in order and their
+     * boundaries as well as the text, so moving text from one item into the next, or swapping two
+     * items' ids, changes the id. The analyzer uses this to name the chunk, and [of] uses it to
+     * check that a chunk's items are the ones it was built from.
+     *
+     * @param contextId The id value of the context the window is analysed in.
+     * @param sourceId The id of the source the window comes from.
+     * @param startIndex The first item in the window.
+     * @param endIndex The item after the last one in the window.
+     * @param windowKey The window's key, from [windowKey].
+     * @return The chunk id.
+     */
+    internal fun windowChunkId(
+        contextId: String,
+        sourceId: String,
+        startIndex: Int,
+        endIndex: Int,
+        windowKey: String,
+    ): String = versionEightUuid(
+        WINDOW_CHUNK_ID_VERSION,
+        contextId,
+        sourceId,
+        startIndex.toString(),
+        endIndex.toString(),
+        windowKey,
+    )
+
+    /**
+     * A SHA-256 of [fields], shaped as a version 8 UUID.
+     *
+     * Each field is length-prefixed so different values cannot run together into the same input,
+     * and strings are hashed as UTF-16 code units, because a UTF-8 encoder turns a lone surrogate
+     * into `?` and two different strings would hash the same.
+     */
+    private fun versionEightUuid(vararg fields: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        // A small buffer, flushed as it fills, so hashing a long id does not copy it whole.
-        val buffer = ByteBuffer.allocate(GROUNDING_ID_BUFFER_BYTES)
+        // A small buffer, flushed as it fills, so hashing a large field does not copy it whole.
+        val buffer = ByteBuffer.allocate(HASH_BUFFER_BYTES)
         fun flush() {
             digest.update(buffer.array(), 0, buffer.position())
             buffer.clear()
         }
-        fun field(value: String) {
+        for (value in fields) {
             buffer.putInt(value.length)
             value.forEach {
                 if (buffer.remaining() < Char.SIZE_BYTES) flush()
@@ -192,13 +271,9 @@ object WindowItems {
             }
             flush()
         }
-        field(GROUNDING_ID_VERSION)
-        field(contextId)
-        field(sourceId)
-        field(itemId)
         val hash = ByteBuffer.wrap(digest.digest())
-        val most = (hash.long and GROUNDING_VERSION_MASK.inv()) or GROUNDING_VERSION_8
-        val least = (hash.long and GROUNDING_VARIANT_MASK.inv()) or GROUNDING_VARIANT_RFC
+        val most = (hash.long and UUID_VERSION_MASK.inv()) or UUID_VERSION_8
+        val least = (hash.long and UUID_VARIANT_MASK.inv()) or UUID_VARIANT_RFC
         return UUID(most, least).toString()
     }
 
@@ -230,8 +305,11 @@ private const val SOURCE_ID_KEY = "source_id"
 
 /** Bumped if the inputs to the grounding id ever change, so old and new ids cannot clash. */
 private const val GROUNDING_ID_VERSION = "dice-incremental-item-v1"
-private const val GROUNDING_ID_BUFFER_BYTES = 8192
-private const val GROUNDING_VERSION_MASK = 0xF000L
-private const val GROUNDING_VERSION_8 = 0x8000L
-private const val GROUNDING_VARIANT_MASK = -0x4000000000000000L
-private const val GROUNDING_VARIANT_RFC = Long.MIN_VALUE
+
+/** Bumped if the inputs to the window chunk id ever change, so old and new ids cannot clash. */
+private const val WINDOW_CHUNK_ID_VERSION = "dice-incremental-window-v2"
+private const val HASH_BUFFER_BYTES = 8192
+private const val UUID_VERSION_MASK = 0xF000L
+private const val UUID_VERSION_8 = 0x8000L
+private const val UUID_VARIANT_MASK = -0x4000000000000000L
+private const val UUID_VARIANT_RFC = Long.MIN_VALUE

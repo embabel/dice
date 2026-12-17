@@ -63,9 +63,20 @@ class WindowItemOwnershipTest {
                 "end" to text.length,
             )
         }
-        val metadata = mutableMapOf<String, Any>("source_type" to "incremental", WindowItems.METADATA_KEY to entries)
+        val metadata = mutableMapOf<String, Any>(
+            "source_type" to "incremental",
+            "start_index" to 0,
+            "end_index" to entries.size,
+            WindowItems.METADATA_KEY to entries,
+        )
         if (withSourceId) metadata["source_id"] = declaredSource
-        return Chunk.create(text = text.toString(), parentId = sourceId, metadata = metadata)
+        // The chunk id is derived the way the analyzer derives it, because a window whose id does
+        // not match its items is not trusted.
+        val items = entries.map { WindowItem(it["id"] as String, it["itemId"] as String, it["start"] as Int, it["end"] as Int) }
+        val chunkId = WindowItems.windowChunkId(
+            contextId, declaredSource, 0, entries.size, WindowItems.windowKey(items, text.toString()),
+        )
+        return Chunk.create(text = text.toString(), parentId = sourceId, id = chunkId, metadata = metadata)
     }
 
     @Test

@@ -74,10 +74,12 @@ class WindowItemsConsistencyTest {
     private fun entries(chunk: Chunk): List<Map<String, Any>> =
         chunk.metadata[WindowItems.METADATA_KEY] as List<Map<String, Any>>
 
+    /** The same chunk, id included, with its item entries replaced. */
     private fun withEntries(chunk: Chunk, entries: List<Map<String, Any>>): Chunk =
         Chunk.create(
             text = chunk.text,
             parentId = chunk.parentId,
+            id = chunk.id,
             metadata = chunk.metadata + (WindowItems.METADATA_KEY to entries),
         )
 
@@ -131,6 +133,49 @@ class WindowItemsConsistencyTest {
         val chunk = realWindow()
 
         assertTrue(WindowItems.of(withEntries(chunk, entries(chunk).reversed()), contextId).isEmpty())
+    }
+
+    @Test
+    fun `a window whose items swapped ids but kept their spans is rejected`() {
+        val chunk = realWindow()
+        val (first, second) = entries(chunk)
+        // The repro: each entry takes the other's id and item id, while text, spans, bounds and
+        // chunk id all stay. Every other check still passes, so label 1 would be credited to Bob.
+        fun identityOf(entry: Map<String, Any>) = mapOf("id" to entry.getValue("id"), "itemId" to entry.getValue("itemId"))
+        val swapped = listOf(first + identityOf(second), second + identityOf(first))
+        val edited = withEntries(chunk, swapped)
+        assertEquals(chunk.id, edited.id)
+        assertEquals(entries(chunk).map { it["start"] to it["end"] }, swapped.map { it["start"] to it["end"] })
+
+        assertTrue(WindowItems.of(edited, contextId).isEmpty())
+    }
+
+    @Test
+    fun `a window whose chunk id does not match its items is rejected`() {
+        val chunk = realWindow()
+        val edited = Chunk.create(text = chunk.text, parentId = chunk.parentId, metadata = chunk.metadata)
+
+        assertTrue(WindowItems.of(edited, contextId).isEmpty())
+    }
+
+    @Test
+    fun `every window the analyzer builds over a growing conversation is accepted`() {
+        val analyzer = RecordingAnalyzer()
+        val messages = mutableListOf<Message>()
+        val source = object : IncrementalSource<Message> {
+            override val id: String = "growing"
+            override val size: Int get() = messages.size
+            override fun getItems(start: Int, end: Int): List<Message> = messages.subList(start, end).toList()
+        }
+        repeat(12) { n ->
+            messages += UserMessage("message ${n + 1}, with --- item 1 --- inside it")
+            analyzer.analyzeNow(source, context)
+        }
+
+        assertTrue(analyzer.chunks.size > 1, "expected several windows, got ${analyzer.chunks.size}")
+        analyzer.chunks.forEach { chunk ->
+            assertEquals(entries(chunk).size, WindowItems.of(chunk, contextId).size, "window ${chunk.metadata}")
+        }
     }
 
     @Test

@@ -28,6 +28,7 @@ import com.embabel.dice.common.Resolutions
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.SuggestedEntityResolution
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.incremental.WindowItem
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.SuggestedProposition
@@ -80,10 +81,19 @@ class LlmPropositionExtractorGroundingTest {
             text.append(bodies[i])
             mapOf("id" to ids[i], "itemId" to "src#$i", "start" to start, "end" to text.length)
         }
+        // The chunk id is derived from the items the way the analyzer derives it, since a window
+        // whose id does not match its items is not trusted.
+        val items = entries.map { WindowItem(it["id"] as String, it["itemId"] as String, it["start"] as Int, it["end"] as Int) }
         val chunk = Chunk.create(
             text = text.toString(),
             parentId = "src",
-            metadata = mapOf("source_id" to "src", WindowItems.METADATA_KEY to entries),
+            id = WindowItems.windowChunkId("ctx", "src", 0, count, WindowItems.windowKey(items, text.toString())),
+            metadata = mapOf(
+                "source_id" to "src",
+                "start_index" to 0,
+                "end_index" to count,
+                WindowItems.METADATA_KEY to entries,
+            ),
         )
         assertEquals(count, WindowItems.of(chunk, "ctx").size, "fixture must be a valid window")
         return chunk

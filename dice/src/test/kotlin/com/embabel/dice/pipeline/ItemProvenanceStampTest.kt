@@ -26,6 +26,7 @@ import com.embabel.dice.common.EntityResolver
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
 import com.embabel.dice.common.support.Sha256ContentHasher
+import com.embabel.dice.incremental.WindowItem
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionExtractor
@@ -62,22 +63,37 @@ class ItemProvenanceStampTest {
     /** A window item as the analyzer writes it: a label line, then the item's own text. */
     private class Part(val id: String, val itemId: String, val text: String)
 
-    /** Builds a window chunk whose metadata spans cover each item's text, label excluded. */
-    private fun window(chunkId: String, vararg parts: Part): Chunk {
+    /**
+     * Builds a window chunk whose metadata spans cover each item's text, label excluded.
+     *
+     * The chunk id is derived from the items the way the analyzer derives it, because a window whose
+     * id does not match its items is not trusted. [name] only tells windows apart at the call site.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun window(name: String, vararg parts: Part): Chunk {
         val text = StringBuilder()
         val entries = mutableListOf<Map<String, Any>>()
+        val items = mutableListOf<WindowItem>()
         parts.forEachIndexed { index, part ->
             if (index > 0) text.append("\n\n")
             text.append("--- item ${index + 1} ---\n")
             val start = text.length
             text.append(part.text)
             entries += mapOf("id" to part.id, "itemId" to part.itemId, "start" to start, "end" to text.length)
+            items += WindowItem(part.id, part.itemId, start, text.length)
         }
         return Chunk.create(
             text = text.toString(),
             parentId = sourceId,
-            id = chunkId,
-            metadata = mapOf("source_id" to sourceId, WindowItems.METADATA_KEY to entries),
+            id = WindowItems.windowChunkId(
+                contextIdValue, sourceId, 0, parts.size, WindowItems.windowKey(items, text.toString()),
+            ),
+            metadata = mapOf(
+                "source_id" to sourceId,
+                "start_index" to 0,
+                "end_index" to parts.size,
+                WindowItems.METADATA_KEY to entries,
+            ),
         )
     }
 
@@ -184,7 +200,7 @@ class ItemProvenanceStampTest {
         val stamped = stamp(listOf(fact(listOf(chunk.id))), chunk, context).single()
 
         assertEquals(listOf(windowEntry(chunk, context)), stamped.provenanceEntries)
-        assertEquals("window-1", stamped.provenanceEntries.single().chunkId)
+        assertEquals(chunk.id, stamped.provenanceEntries.single().chunkId)
         assertEquals("revision-3", stamped.provenanceEntries.single().sourceRevision)
     }
 

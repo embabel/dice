@@ -22,6 +22,7 @@ import com.embabel.agent.rag.service.support.InMemoryNamedEntityDataRepository
 import com.embabel.dice.common.*
 import com.embabel.dice.common.filter.MentionFilter
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.incremental.WindowItem
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.*
 import com.embabel.dice.proposition.revision.LlmPropositionReviser
@@ -317,22 +318,38 @@ class PropositionPipelineGroundingTest {
 
     private fun itemId(contextId: String, item: String) = WindowItems.groundingId(contextId, sourceId, item)
 
-    /** A window chunk built for [contextId] the way the analyzer writes one: a label line, then each item's text. */
-    private fun window(chunkId: String, contextId: String, vararg items: Pair<String, String>): Chunk {
+    /**
+     * A window chunk built for [contextId] the way the analyzer writes one: a label line, then each
+     * item's text.
+     *
+     * The chunk id is derived from the items the way the analyzer derives it, because a window whose
+     * id does not match its items is not trusted. [name] only tells windows apart at the call site.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun window(name: String, contextId: String, vararg items: Pair<String, String>): Chunk {
         val text = StringBuilder()
         val entries = mutableListOf<Map<String, Any>>()
+        val windowItems = mutableListOf<WindowItem>()
         items.forEachIndexed { index, (item, body) ->
             if (index > 0) text.append("\n\n")
             text.append("--- item ${index + 1} ---\n")
             val start = text.length
             text.append(body)
             entries += mapOf("id" to itemId(contextId, item), "itemId" to item, "start" to start, "end" to text.length)
+            windowItems += WindowItem(itemId(contextId, item), item, start, text.length)
         }
         return Chunk.create(
             text = text.toString(),
             parentId = sourceId,
-            id = chunkId,
-            metadata = mapOf("source_id" to sourceId, WindowItems.METADATA_KEY to entries),
+            id = WindowItems.windowChunkId(
+                contextId, sourceId, 0, items.size, WindowItems.windowKey(windowItems, text.toString()),
+            ),
+            metadata = mapOf(
+                "source_id" to sourceId,
+                "start_index" to 0,
+                "end_index" to items.size,
+                WindowItems.METADATA_KEY to entries,
+            ),
         )
     }
 
