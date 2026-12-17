@@ -19,8 +19,6 @@ import com.embabel.agent.api.common.Ai
 import com.embabel.agent.api.common.CreationExample
 import com.embabel.agent.rag.model.Chunk
 import com.embabel.common.ai.model.LlmOptions
-import com.embabel.common.textio.template.JinjavaTemplateRenderer
-import com.embabel.common.textio.template.TemplateRenderer
 import com.embabel.dice.common.Resolutions
 import com.embabel.dice.common.SchemaAdherence
 import com.embabel.dice.common.SourceAnalysisContext
@@ -41,7 +39,6 @@ import com.embabel.dice.proposition.SuggestedMention
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.SuggestedPropositions
 import org.slf4j.LoggerFactory
-import java.util.concurrent.atomic.AtomicBoolean
 
 
 /**
@@ -139,6 +136,8 @@ data class TemplateModel(
  * The templates should expect an object of type [TemplateModel] as input with name "model".
  * The default is "dice/extract_propositions". Users can override this
  * or use it as an example for a custom template.
+ * Item numbers on a labelled window are only mapped to items with the default template. A custom
+ * template, even one that includes the default, gets statements grounded on the whole chunk.
  * @param examples Optional list of examples for few-shot prompting.
  * @param schemaAdherence Configuration for how strictly to adhere to the schema for entities and predicates.
  * @param existingPropositionsToShow Number of existing propositions to show in the prompt.
@@ -150,7 +149,7 @@ data class TemplateModel(
 data class LlmPropositionExtractor(
     private val llmOptions: LlmOptions,
     private val ai: Ai,
-    private val template: String = "dice/extract_propositions",
+    private val template: String = DEFAULT_TEMPLATE,
     private val examples: List<CreationExample<PropositionsResult>> = emptyList(),
     override val schemaAdherence: SchemaAdherence = SchemaAdherence.DEFAULT,
     val existingPropositionsToShow: Int = 100,
@@ -186,10 +185,6 @@ data class LlmPropositionExtractor(
     }
 
     private val logger = LoggerFactory.getLogger(LlmPropositionExtractor::class.java)
-
-    // An app whose templates the prompt check cannot load would hit the same failure on
-    // every labelled window, so only the first one is a warning.
-    private val promptCheckFailureWarned = AtomicBoolean(false)
 
     /**
      * Set the number of existing propositions to show in prompts.
@@ -299,9 +294,11 @@ data class LlmPropositionExtractor(
         } else {
             mapOf("model" to templateModel) + context.promptVariables + ("labelledWindow" to false)
         }
-        // A custom template can still drop the item instructions, so labels are only
-        // mapped when the prompt the model sees really asked for them.
-        val items = if (windowItems.isNotEmpty() && promptAsksForItemLabels(variables)) windowItems else emptyList()
+        // Only the default template is known to ask the model for item numbers, because our
+        // own model and labelledWindow go in last above. A custom template may drop that
+        // instruction, and we cannot see what it renders, so its windows are grounded on the
+        // whole chunk, as they were before item grounding existed.
+        val items = if (template == DEFAULT_TEMPLATE) windowItems else emptyList()
 
         val result = ai
             .withLlm(llmOptions)
@@ -319,39 +316,6 @@ data class LlmPropositionExtractor(
             chunkId = chunk.id,
             propositions = result.propositions.map { it.copy(grounding = itemGroundingIds(it.grounding, items)) },
         )
-    }
-
-    /**
-     * Renders the template with the same variables the model call gets and checks that the
-     * item label instruction from `existing_propositions.jinja` is in it.
-     *
-     * The model call renders through the platform's own renderer, which we cannot see, so this
-     * renders a copy with the default Jinja setup (templates under `classpath:/prompts/`). If that
-     * copy cannot be rendered, for example because the platform resolves templates somewhere
-     * else, the answer is no: whole-window grounding is the safe choice when we cannot tell.
-     *
-     * @param variables The template variables sent with the model call.
-     * @return true when the rendered prompt contains the item label instruction.
-     */
-    private fun promptAsksForItemLabels(variables: Map<String, Any>): Boolean {
-        val prompt = try {
-            promptCheckRenderer.renderLoadedTemplate(template, variables)
-        } catch (e: Exception) {
-            val message =
-                "Could not render template {} to check for item label instructions, so item labels will not be mapped: {}"
-            if (promptCheckFailureWarned.compareAndSet(false, true)) {
-                logger.warn(message, template, e.message)
-            } else {
-                logger.debug(message, template, e.message)
-            }
-            return false
-        }
-        if (ITEM_LABEL_INSTRUCTION in prompt) return true
-        logger.warn(
-            "Template {} did not include the item label instructions for a labelled window, so item labels will not be mapped",
-            template,
-        )
-        return false
     }
 
     /**
@@ -483,16 +447,8 @@ data class LlmPropositionExtractor(
 
 }
 
-/**
- * The sentence `existing_propositions.jinja` writes for a labelled window, telling the model to
- * put item numbers in `grounding`. If a rendered prompt lacks it, the model was never asked for
- * item numbers, so any it returns are not trusted.
- */
-private const val ITEM_LABEL_INSTRUCTION =
-    "For each statement, put in `grounding` the numbers of the items it was drawn from."
-
-/** Renders a copy of the extraction prompt so the extractor can check what was asked. */
-private val promptCheckRenderer: TemplateRenderer by lazy { JinjavaTemplateRenderer() }
+/** The built-in extraction template, the only one trusted to ask for item numbers. */
+private const val DEFAULT_TEMPLATE = "dice/extract_propositions"
 
 /**
  * Class for parsing LLM output.

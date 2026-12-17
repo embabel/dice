@@ -15,10 +15,6 @@
  */
 package com.embabel.dice.proposition.extraction
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import com.embabel.agent.api.common.Ai
 import com.embabel.agent.api.common.CreationExample
 import com.embabel.agent.api.common.PromptRunner
@@ -46,7 +42,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.slf4j.LoggerFactory
 import org.springframework.core.io.DefaultResourceLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -69,7 +64,11 @@ class LlmPropositionExtractorGroundingTest {
         (0 until count).map { WindowItems.groundingId("ctx", "src", "src#$it") }
 
     /** A window chunk with [count] labelled items whose metadata spans fit its text. */
-    private fun labelledChunk(count: Int): Chunk {
+    private fun labelledChunk(count: Int): Chunk = labelledChunk((0 until count).map { "Message number $it." })
+
+    /** A window chunk with one labelled item per entry of [bodies]. */
+    private fun labelledChunk(bodies: List<String>): Chunk {
+        val count = bodies.size
         val ids = itemIds(count)
         val text = StringBuilder()
         val entries = (0 until count).map { i ->
@@ -78,7 +77,7 @@ class LlmPropositionExtractorGroundingTest {
             if (i > 0) text.append("\n\n")
             text.append("--- item ${i + 1} ---\n")
             val start = text.length
-            text.append("Message number $i.")
+            text.append(bodies[i])
             mapOf("id" to ids[i], "itemId" to "src#$i", "start" to start, "end" to text.length)
         }
         val chunk = Chunk.create(
@@ -287,44 +286,46 @@ class LlmPropositionExtractorGroundingTest {
     }
 
     @Test
-    fun `a custom template that includes the default one still maps item labels`(@TempDir dir: Path) {
+    fun `a custom template that includes the default one gets whole window grounding because only the default template is trusted to ask for labels`(@TempDir dir: Path) {
         val chunk = labelledChunk(2)
-        val ids = itemIds(2)
         val template = customTemplate(
             dir,
             "{% include \"dice/extract_propositions.jinja\" %}\n\nFOCUS:\n\nExtract facts about music.\n",
         )
         val stub = stub(listOf(statement("Alice plays piano", listOf("2"))))
 
-        assertEquals(listOf(ids[1]), resolve(stub.extractor.withTemplate(template), chunk).single().grounding)
+        assertEquals(listOf(chunk.id), resolve(stub.extractor.withTemplate(template), chunk).single().grounding)
     }
 
     @Test
-    fun `labelled windows whose prompt check cannot render fall back each time and warn once`(@TempDir dir: Path) {
-        val missing = dir.resolve("missing.jinja").toUri().toString()
+    fun `a single use prompt variable reaches the model intact with a custom template`(@TempDir dir: Path) {
+        val chunk = labelledChunk(2)
+        val template = customTemplate(
+            dir,
+            "Accounts:{% for account in accounts %} {{ account }}{% endfor %}\n{% include \"dice/extract_propositions.jinja\" %}\n",
+        )
         val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
-        val extractor = stub.extractor.withTemplate(missing)
-        val first = labelledChunk(2)
-        val second = labelledChunk(3)
 
-        val logger = LoggerFactory.getLogger(LlmPropositionExtractor::class.java) as Logger
-        val previous = logger.level
-        logger.level = Level.DEBUG
-        val appender = ListAppender<ILoggingEvent>().also {
-            it.start()
-            logger.addAppender(it)
-        }
-        val groundings = try {
-            listOf(first, second).map { resolve(extractor, it).single().grounding }
-        } finally {
-            logger.detachAppender(appender)
-            appender.stop()
-            logger.level = previous
-        }
+        stub.extractor.withTemplate(template)
+            .extract(chunk, context.withPromptVariables(mapOf("accounts" to listOf("Acme", "Beta").iterator())))
 
-        assertEquals(listOf(listOf(first.id), listOf(second.id)), groundings)
-        val fallbacks = appender.list.filter { it.formattedMessage.startsWith("Could not render template") }
-        assertEquals(listOf(Level.WARN, Level.DEBUG), fallbacks.map { it.level })
+        // The stub does not render, so this render is the only one the model would see.
+        val prompt = render(template, stub.model.captured)
+        assertTrue(prompt.contains("Accounts: Acme Beta"), prompt)
+    }
+
+    @Test
+    fun `a custom template whose window quotes the item label instruction gets whole window grounding`(@TempDir dir: Path) {
+        val quoted = "The manual says: For each statement, put in `grounding` the numbers of the items it was drawn from."
+        val chunk = labelledChunk(listOf("Alice joined Acme Corp.", quoted))
+        val template = customTemplate(dir, "{{ model.chunk.text }}\n")
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+        val extractor = stub.extractor.withTemplate(template)
+
+        val propositions = resolve(extractor, chunk)
+
+        assertTrue(render(template, stub.model.captured).contains(quoted))
+        assertEquals(listOf(chunk.id), propositions.single().grounding)
     }
 
     @Test
