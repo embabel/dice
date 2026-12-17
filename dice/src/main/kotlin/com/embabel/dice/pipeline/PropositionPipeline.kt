@@ -505,7 +505,7 @@ class PropositionPipeline private constructor(
         val stamped = stampProvenance(
             leaveUnresolved(
                 chunk.id,
-                extractor.resolvePropositions(suggestedPropositions, resolutions, context),
+                groundOnThisWindow(extractor.resolvePropositions(suggestedPropositions, resolutions, context), chunk, context),
                 suggestedPropositions,
                 extraction.screening.unresolved,
                 extraction.screening.rejected.any { it.handling != RejectedMentionHandling.KEEP },
@@ -583,6 +583,37 @@ class PropositionPipeline private constructor(
             revisionResults = revisionResults,
             rejectedMentions = extraction.screening.rejected,
         )
+    }
+
+    /**
+     * Grounds a proposition on the whole chunk unless its grounding is made only of the ids of
+     * this chunk's window items in this context, the same test [stampProvenance] uses.
+     *
+     * An extractor hands back whatever item ids a suggestion carried. Those can belong to another
+     * context (suggestions extracted in one context and resolved in another), name an item this
+     * window does not hold, or turn up on an ordinary chunk that has no items at all. Kept, they
+     * would point the fact at items this read never saw, so the fact falls back to the chunk id,
+     * just as it does when the extractor cannot map a label. A fact grounded on this window's own
+     * items keeps them, so reading an item again in a later window still counts as a replay. An
+     * empty grounding names nothing, so it is left as it is.
+     *
+     * @param propositions the propositions the extractor resolved for [chunk]
+     * @param chunk the chunk they were read from
+     * @param context the analysis context the chunk is being read in
+     * @return [propositions], with any grounding that names other items replaced by the chunk id
+     */
+    private fun groundOnThisWindow(
+        propositions: List<Proposition>,
+        chunk: Chunk,
+        context: SourceAnalysisContext,
+    ): List<Proposition> {
+        if (propositions.isEmpty()) return propositions
+        val ownIds = WindowItems.of(chunk, context.contextId.value).mapTo(HashSet()) { it.id }
+        return propositions.map { proposition ->
+            val grounding = proposition.grounding
+            if (grounding.isEmpty() || ownIds.containsAll(grounding)) proposition
+            else proposition.copy(grounding = listOf(chunk.id))
+        }
     }
 
     /**
