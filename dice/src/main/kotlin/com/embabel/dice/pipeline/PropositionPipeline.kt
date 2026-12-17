@@ -586,33 +586,35 @@ class PropositionPipeline private constructor(
     }
 
     /**
-     * Grounds a proposition on the whole chunk unless its grounding is made only of the ids of
-     * this chunk's window items in this context, the same test [stampProvenance] uses.
+     * Grounds a proposition on the whole chunk when its grounding names a window item that is not
+     * one of this chunk's items in this context.
      *
-     * An extractor hands back whatever item ids a suggestion carried. Those can belong to another
-     * context (suggestions extracted in one context and resolved in another), name an item this
-     * window does not hold, or turn up on an ordinary chunk that has no items at all. Kept, they
-     * would point the fact at items this read never saw, so the fact falls back to the chunk id,
-     * just as it does when the extractor cannot map a label. A fact grounded on this window's own
-     * items keeps them, so reading an item again in a later window still counts as a replay. An
-     * empty grounding names nothing, so it is left as it is.
+     * The LLM extractor keeps a suggestion's grounding when it is made of item ids, so a suggestion
+     * can arrive carrying item ids from another context (extracted in one context and resolved in
+     * another), an id for an item this window does not hold, or an item id on an ordinary chunk
+     * that has no items at all. Kept, those would point the fact at items this read never saw, so
+     * the fact falls back to the chunk id, just as it does when the extractor cannot map a label.
+     *
+     * Only item-shaped ids (canonical UUIDs) are checked. Any other grounding, such as the ids a
+     * custom extractor writes for other chunks, and an empty grounding, pass through exactly as
+     * the extractor wrote them, as they always have. A fact grounded on this window's own items
+     * keeps them, so reading an item again in a later window still counts as a replay.
      *
      * @param propositions the propositions the extractor resolved for [chunk]
      * @param chunk the chunk they were read from
      * @param context the analysis context the chunk is being read in
-     * @return [propositions], with any grounding that names other items replaced by the chunk id
+     * @return [propositions], with any grounding that names someone else's items replaced by the chunk id
      */
     private fun groundOnThisWindow(
         propositions: List<Proposition>,
         chunk: Chunk,
         context: SourceAnalysisContext,
     ): List<Proposition> {
-        if (propositions.isEmpty()) return propositions
+        if (propositions.none { p -> p.grounding.any { WindowItems.isUuid(it) } }) return propositions
         val ownIds = WindowItems.of(chunk, context.contextId.value).mapTo(HashSet()) { it.id }
         return propositions.map { proposition ->
-            val grounding = proposition.grounding
-            if (grounding.isEmpty() || ownIds.containsAll(grounding)) proposition
-            else proposition.copy(grounding = listOf(chunk.id))
+            val foreign = proposition.grounding.any { WindowItems.isUuid(it) && it !in ownIds }
+            if (foreign) proposition.copy(grounding = listOf(chunk.id)) else proposition
         }
     }
 

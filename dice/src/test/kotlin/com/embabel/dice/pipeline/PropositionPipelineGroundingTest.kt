@@ -281,7 +281,10 @@ class PropositionPipelineGroundingTest {
      * Hands back one fact whose grounding is whatever the suggestion carried, the way the LLM
      * extractor keeps a suggestion's item ids, so a test can feed any grounding into the pipeline.
      */
-    private class GroundingExtractor(private val grounding: List<String>) : PropositionExtractor {
+    private class GroundingExtractor(
+        private val grounding: List<String>,
+        private val emptyMeansChunk: Boolean = true,
+    ) : PropositionExtractor {
         override fun extract(chunk: Chunk, context: SourceAnalysisContext): SuggestedPropositions =
             SuggestedPropositions(
                 chunkId = chunk.id,
@@ -305,7 +308,7 @@ class PropositionPipelineGroundingTest {
                 text = sp.text,
                 mentions = emptyList(),
                 confidence = sp.confidence,
-                grounding = sp.grounding.ifEmpty { listOf(suggestedPropositions.chunkId) },
+                grounding = if (emptyMeansChunk) sp.grounding.ifEmpty { listOf(suggestedPropositions.chunkId) } else sp.grounding,
             )
         }
     }
@@ -342,6 +345,11 @@ class PropositionPipelineGroundingTest {
         entityResolver = AlwaysCreateEntityResolver,
         contextId = ContextId(contextId),
     )
+
+    /** Runs [chunk] through the pipeline with [extractor], and returns the one fact. */
+    private fun groundedFact(chunk: Chunk, contextId: String, extractor: PropositionExtractor): Proposition =
+        (PropositionPipeline.withExtractor(extractor).processChunk(chunk, contextFor(contextId))
+            as ChunkPropositionResult.Success).propositions.single()
 
     /** Runs [chunk] through the pipeline with an extractor that suggests [grounding], and returns the one fact. */
     private fun groundedFact(chunk: Chunk, contextId: String, grounding: List<String>): Proposition =
@@ -405,6 +413,37 @@ class PropositionPipelineGroundingTest {
         val secondRead = pipeline.processChunk(second, contextFor("ctx-b")) as ChunkPropositionResult.Success
         assertEquals(onlyAsked, secondRead.propositions.single().grounding)
         assertTrue(secondRead.revisionResults.single().isReplay, "results: ${secondRead.revisionResults}")
+    }
+
+    @Test
+    fun `G5 a custom extractor's own non-UUID grounding on an ordinary chunk is kept as written`() {
+        val chunk = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src")
+        val own = listOf("other-chunk", "x-1")
+
+        val fact = groundedFact(chunk, "ctx-b", own)
+
+        assertEquals(own, fact.grounding)
+        assertEquals(listOf(chunk.id), fact.provenanceEntries.map { it.chunkId })
+    }
+
+    @Test
+    fun `G6 a custom extractor's own non-UUID grounding on a window chunk is kept as written`() {
+        val chunk = window("window-1", "ctx-b", moved, asked)
+        val own = listOf("other-chunk", "x-1")
+
+        val fact = groundedFact(chunk, "ctx-b", own)
+
+        assertEquals(own, fact.grounding)
+        assertEquals(listOf(chunk.id), fact.provenanceEntries.map { it.chunkId })
+    }
+
+    @Test
+    fun `G7 an empty grounding passes through on ordinary and window chunks`() {
+        val ordinary = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src")
+        val windowChunk = window("window-1", "ctx-b", moved, asked)
+
+        assertEquals(emptyList<String>(), groundedFact(ordinary, "ctx-b", GroundingExtractor(emptyList(), emptyMeansChunk = false)).grounding)
+        assertEquals(emptyList<String>(), groundedFact(windowChunk, "ctx-b", GroundingExtractor(emptyList(), emptyMeansChunk = false)).grounding)
     }
 
     private fun inMemoryRepo(): PropositionRepository = object : PropositionRepository {
