@@ -198,10 +198,14 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * a replay. A window whose text moved from one item into the next gets a new id, so a fact the
      * model names no item for counts as new evidence there.
      *
+     * The bodies and ids come from [readSettledWindow], which reads the window again if the source
+     * changed while it was being read.
+     *
      * @param source The source to read the window from.
      * @param context The context the window is analysed in.
      * @param lastIndex The bookmark position the window continues from.
-     * @return The prepared window, or null when it was already processed.
+     * @return The prepared window, or null when it was already processed or the source kept
+     * changing while it was read.
      * @throws IllegalArgumentException when an item id is blank or repeats within the window.
      */
     private fun prepareWindow(
@@ -209,22 +213,16 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         context: SourceAnalysisContext,
         lastIndex: Int,
     ): PreparedWindow? {
-        // Calculate window with overlap
-        val startIndex = max(0, lastIndex - config.overlapSize)
-        val endIndex = min(source.size, startIndex + config.windowSize)
+        val read = readSettledWindow(source, lastIndex) ?: return null
+        val startIndex = read.startIndex
+        val endIndex = read.endIndex
 
-        logger.debug(
-            "Analyzing source {} from {} to {} (size: {})",
-            source.id, startIndex, endIndex, source.size
-        )
-
-        val items = source.getItems(startIndex, endIndex)
         val textBuilder = StringBuilder()
-        val windowItems = ArrayList<Map<String, Any>>(items.size)
+        val windowItems = ArrayList<Map<String, Any>>(read.bodies.size)
         val positionOfItemId = HashMap<String, Int>()
-        items.forEachIndexed { position, item ->
+        read.bodies.forEachIndexed { position, body ->
             val index = startIndex + position
-            val itemId = source.itemId(index)
+            val itemId = read.itemIds[position]
             require(itemId.isNotBlank()) {
                 "Item $index of source ${source.id} has an id that cannot name a window item: the id is blank"
             }
@@ -237,7 +235,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
             if (position > 0) textBuilder.append("\n\n")
             textBuilder.append("--- item ").append(position + 1).append(" ---\n")
             val start = textBuilder.length
-            textBuilder.append(formatter.format(listOf(item)))
+            textBuilder.append(body)
             windowItems += mapOf(
                 "id" to WindowItems.groundingId(context.contextId.value, source.id, itemId),
                 "itemId" to itemId,
@@ -268,6 +266,72 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         )
         return PreparedWindow(startIndex, endIndex, contentHash, chunk)
     }
+
+    /**
+     * The window's items as one consistent read: where the window sits, each item's formatted body
+     * and each item's id, in the same order.
+     */
+    private class WindowRead(
+        val startIndex: Int,
+        val endIndex: Int,
+        val bodies: List<String>,
+        val itemIds: List<String>,
+    )
+
+    /**
+     * Reads the bodies and ids of the window that continues from [lastIndex], and makes sure the
+     * source did not change while they were read.
+     *
+     * The source hands out bodies and ids in separate calls, so a source that reorders itself in
+     * between could pair a body with another item's id. After the ids are read, the source is
+     * read again, and the read only counts if the size is the same and every item in the window is
+     * still equal, or still formats to the same text. Otherwise it tries again, up to [MAX_WINDOW_READS] times. If the source is
+     * still changing after that, it gives up for this call and returns null without recording
+     * anything, so a later call reads the window again.
+     *
+     * A source that changes and then changes back between the two reads is not caught. Nothing
+     * short of a snapshot from the source itself could catch that.
+     *
+     * @param source The source to read the window from.
+     * @param lastIndex The bookmark position the window continues from.
+     * @return The window's bodies and ids, or null when the source kept changing.
+     */
+    private fun readSettledWindow(source: IncrementalSource<T>, lastIndex: Int): WindowRead? {
+        val startIndex = max(0, lastIndex - config.overlapSize)
+        repeat(MAX_WINDOW_READS) { attempt ->
+            val size = source.size
+            val endIndex = min(size, startIndex + config.windowSize)
+            logger.debug(
+                "Analyzing source {} from {} to {} (size: {})",
+                source.id, startIndex, endIndex, size
+            )
+
+            val items = source.getItems(startIndex, endIndex)
+            val bodies = formatEach(items)
+            val itemIds = bodies.indices.map { source.itemId(startIndex + it) }
+            if (source.size == size) {
+                // Equal items need no second formatting. Items without value equality may come
+                // back as new objects on every read, so those are compared by their formatted text.
+                val again = source.getItems(startIndex, endIndex)
+                if (again == items || formatEach(again) == bodies) {
+                    return WindowRead(startIndex, endIndex, bodies, itemIds)
+                }
+            }
+            logger.debug(
+                "Source {} changed while items [{}, {}) were read (attempt {} of {})",
+                source.id, startIndex, endIndex, attempt + 1, MAX_WINDOW_READS
+            )
+        }
+        logger.debug(
+            "Source {} kept changing while its window from item {} was read, so this call skips it " +
+                "and records nothing",
+            source.id, startIndex
+        )
+        return null
+    }
+
+    /** Formats each item on its own, which is how the item appears in the window text. */
+    private fun formatEach(items: List<T>): List<String> = items.map { formatter.format(listOf(it)) }
 
     /**
      * Builds the key that says what a window holds: each item's grounding id, length-prefixed, with
@@ -399,3 +463,6 @@ private const val VERSION_MASK = 0xF000L
 private const val VERSION_8 = 0x8000L
 private const val VARIANT_MASK = -0x4000000000000000L
 private const val VARIANT_RFC = Long.MIN_VALUE
+
+/** How many times a window is read before a source that keeps changing is left for a later call. */
+private const val MAX_WINDOW_READS = 3

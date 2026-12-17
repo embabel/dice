@@ -56,9 +56,12 @@ interface IncrementalSource<T> {
      * the same window, and it must stay the same for the same item over time. If a later item
      * reuses an earlier item's id, their evidence is silently merged.
      *
-     * The item at an index must not change during one analysis call. A source that can reorder its
-     * items has to keep the order stable while it is being read, or an id can end up paired with
-     * the wrong message.
+     * The item at an index should not change during one analysis call. The analyzer reads bodies
+     * and ids in separate calls, so after reading the ids it reads the window again and checks that
+     * the size and the bodies are still the same. If the source changed, it reads again, and if
+     * the source keeps changing it skips the window for that call without recording it. A source
+     * that changes and then changes back between those two reads is not caught, so a source that
+     * can reorder its items should still keep the order stable while it is being read.
      *
      * @param index Position of the item in the source, starting at 0.
      * @return The item's id. The default is the source id, `#`, and [index].
