@@ -64,8 +64,12 @@ class LlmPropositionExtractorGroundingTest {
         val ids = itemIds(count)
         val text = StringBuilder()
         val entries = (0 until count).map { i ->
+            // Shaped like the analyzer's windows: a blank line between items, and the span
+            // starts after the label line.
+            if (i > 0) text.append("\n\n")
+            text.append("--- item ${i + 1} ---\n")
             val start = text.length
-            text.append("--- item ${i + 1} ---\nMessage number $i.\n")
+            text.append("Message number $i.")
             mapOf("id" to ids[i], "itemId" to "src#$i", "start" to start, "end" to text.length)
         }
         val chunk = Chunk.create(
@@ -73,7 +77,7 @@ class LlmPropositionExtractorGroundingTest {
             parentId = "src",
             metadata = mapOf("source_id" to "src", WindowItems.METADATA_KEY to entries),
         )
-        assertEquals(count, WindowItems.of(chunk).size, "fixture must be a valid window")
+        assertEquals(count, WindowItems.of(chunk, "ctx").size, "fixture must be a valid window")
         return chunk
     }
 
