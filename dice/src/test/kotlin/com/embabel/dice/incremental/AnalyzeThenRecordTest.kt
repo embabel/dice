@@ -46,10 +46,11 @@ import java.util.UUID
  * L1  After a successful call, a second call on the same unchanged source returns null.
  * J1  analyzeThenRecord is synthetic in bytecode, so Java source cannot call it.
  * C1  A window analysed again after a failed store gets the same chunk id as the first attempt.
- * C2  The chunk id is a UUID that depends only on the context, the source id, the window bounds
- *     and the window text, so a fresh analyzer and history store give the same id.
- * C3  Windows that differ in context, source id, text or bounds get different chunk ids, including
- *     strings the UTF-8 encoder would map to the same bytes.
+ * C2  The chunk id is a UUID that depends only on the context, the source id and where the batch
+ *     of new items starts, so a fresh analyzer and history store give the same id.
+ * C3  Windows that differ in context, source id or batch start get different chunk ids, including
+ *     strings the UTF-8 encoder would map to the same bytes. Different text from the same batch
+ *     start keeps the id.
  * C4  The chunk id for a known window is pinned, so a change to how it is derived fails a test.
  */
 class AnalyzeThenRecordTest {
@@ -312,13 +313,13 @@ class AnalyzeThenRecordTest {
     }
 
     @Test
-    fun `C3 windows that differ in context, source or text get different chunk ids, even where UTF-8 would not tell them apart`() {
+    fun `C3 windows that differ in context or source get different chunk ids, even where UTF-8 would not tell them apart`() {
         val base = chunkIdFor("src", fourItems)
         val otherContext = context.copy(contextId = ContextId("another-tenant"))
 
         assertNotEquals(base, chunkIdFor("src", fourItems, otherContext))
         assertNotEquals(base, chunkIdFor("other-src", fourItems))
-        assertNotEquals(base, chunkIdFor("src", listOf("a", "b", "c", "e")))
+        assertEquals(base, chunkIdFor("src", listOf("a", "b", "c", "e")), "same batch start, same id")
         assertNotEquals(chunkIdFor("src?", fourItems), chunkIdFor("src\uD800", fourItems))
     }
 
@@ -351,6 +352,6 @@ class AnalyzeThenRecordTest {
 
         assertEquals(8, id.version())
         assertEquals(2, id.variant())
-        assertEquals("e7b9969f-fb8f-828f-ae3b-95756deca1d0", id.toString())
+        assertEquals("0a85cfce-1a4b-88cc-8e54-0055d84099fc", id.toString())
     }
 }

@@ -1773,6 +1773,8 @@ public abstract class com/embabel/dice/incremental/AbstractChunkHistoryStore : c
 }
 
 public abstract class com/embabel/dice/incremental/AbstractIncrementalAnalyzer : com/embabel/dice/incremental/IncrementalAnalyzer {
+	public static final field Companion Lcom/embabel/dice/incremental/AbstractIncrementalAnalyzer$Companion;
+	public static final field PRECEDING_TEXT_KEY Ljava/lang/String;
 	public fun <init> (Lcom/embabel/dice/incremental/ChunkHistoryStore;Lcom/embabel/dice/incremental/IncrementalSourceFormatter;Lcom/embabel/dice/incremental/WindowConfig;Lcom/embabel/dice/common/ContentHasher;)V
 	public synthetic fun <init> (Lcom/embabel/dice/incremental/ChunkHistoryStore;Lcom/embabel/dice/incremental/IncrementalSourceFormatter;Lcom/embabel/dice/incremental/WindowConfig;Lcom/embabel/dice/common/ContentHasher;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun analyze (Lcom/embabel/dice/incremental/IncrementalSource;Lcom/embabel/dice/common/SourceAnalysisContext;)Ljava/lang/Object;
@@ -1783,6 +1785,9 @@ public abstract class com/embabel/dice/incremental/AbstractIncrementalAnalyzer :
 	protected final fun getHistoryStore ()Lcom/embabel/dice/incremental/ChunkHistoryStore;
 	protected fun onProcessed (Lcom/embabel/dice/incremental/IncrementalSource;IILjava/lang/Object;)V
 	protected abstract fun processChunk (Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SourceAnalysisContext;)Ljava/lang/Object;
+}
+
+public final class com/embabel/dice/incremental/AbstractIncrementalAnalyzer$Companion {
 }
 
 public final class com/embabel/dice/incremental/AnalysisBookmark {
