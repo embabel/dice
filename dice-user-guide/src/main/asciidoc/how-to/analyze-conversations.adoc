@@ -104,7 +104,7 @@ stored claim, the second builds on the first, so the saved claim keeps both sour
 
 `IncrementalPropositionExtraction` records a window as processed only after its claims are stored.
 If the store fails, the window stays unrecorded, and the next event for the same source analyses
-again from the same starting point. The window may end later if the source has grown since. One
+again from the same starting point, over the same batch of new items. One
 failure is the exception: with no writer bound, a failure at the run link step after the claims are
 saved records the window and is still thrown. Projection and grounding run after the window is
 recorded. An exception thrown by projection or grounding reaches the caller. A failure those
@@ -165,15 +165,16 @@ The next event for the same source analyses the window again. A store or pipelin
 A failure that reaches the caller lets a host transaction roll back. For one-time processing, keep the
 chunk history in the same transactional store as the claims. The Drivine stores do this. Call
 `extractPropositions` inside a transaction. Without a transaction, a write that fails part way is
-retried. Each window's chunk id is derived from the context, the source id, the window bounds and
-the window text, so a retry of the same window has the same chunk id. With revision on, a claim
+retried. Each window reads a fixed batch of new items, `triggerInterval` of them, capped so the
+window fits in `windowSize`. Its chunk id is derived from the context, the source id and where that
+batch starts, so a retry has the same chunk id and reads the same text even if the source has grown. With revision on, a claim
 the failed write already stored then comes back as a replay, as long as the reviser matches it to
 the stored claim and the retry carries the same source locator and source revision. Without
 revision, the retry saves that claim again, and the repository decides whether that makes a
 second copy: the in-memory repository keeps both, and the Drivine repository reuses the stored
-claim with the same text and writes nothing when it already holds the provenance. If the source has grown since and the retried window
-ends later, it gets a new chunk id, and the retry reinforces the stored claim again. So does the
-first retry of a window whose failed attempt ran on a DICE version that gave windows random ids.
+claim with the same text and writes nothing when it already holds the provenance. The first retry
+of a window whose failed attempt ran on an earlier DICE version, with a different chunk id,
+reinforces the stored claim again. So does a retry after an item in the batch was edited.
 
 A transaction alone does not stop two callers from analysing the same window. DICE releases its lock
 when `extractPropositions` returns, before the host commits, so a second transaction can still read
@@ -183,7 +184,7 @@ through the commit, for example with one worker per source.
 A window whose store or record step fails is logged at `error` with its source, its context and its
 item range, and the exception is attached. The same source and start index logged on every event
 means the window fails every time, so the source makes no progress and each event pays for the
-analysis again. The end of the range can grow with the source until the window is full. To stop that, stop publishing events for the source until the cause is fixed.
+analysis again. To stop that, stop publishing events for the source until the cause is fixed.
 
 ==== Scope per user
 

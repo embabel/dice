@@ -198,8 +198,11 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * [PRECEDING_TEXT_KEY], so the default prompt can show them as context without facts from them
      * being counted a second time.
      *
-     * The chunk id comes from [windowChunkId] and names the batch by where it starts, so a retry
-     * from the same bookmark gets the same id even if the source has grown since.
+     * The new items are a batch of [WindowConfig.triggerInterval] items, capped so the window fits
+     * in [WindowConfig.windowSize]. A call made with fewer waiting, through [analyzeNow], takes what
+     * is there. The chunk id comes from [windowChunkId] and names the batch by where it starts. So
+     * a retry from the same bookmark reads the same batch under the same id even if the source has
+     * grown since, and revision sees the facts the failed attempt saved as a replay.
      */
     private fun prepareWindow(
         source: IncrementalSource<T>,
@@ -207,7 +210,10 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         lastIndex: Int,
     ): PreparedWindow? {
         val startIndex = max(0, lastIndex - config.overlapSize)
-        val endIndex = min(source.size, startIndex + config.windowSize)
+        // The batch is a fixed number of new items, so its end does not move when the source grows
+        // between a failed attempt and its retry. The trigger guarantees that many are there.
+        val batchSize = max(1, min(config.triggerInterval, config.windowSize - config.overlapSize))
+        val endIndex = min(source.size, lastIndex + batchSize)
 
         logger.debug(
             "Analyzing source {} from {} to {} (new items from {}, size: {})",

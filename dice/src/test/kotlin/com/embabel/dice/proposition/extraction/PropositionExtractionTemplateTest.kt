@@ -29,6 +29,7 @@ import com.embabel.dice.common.Relations
 import com.embabel.dice.common.SchemaAdherence
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.incremental.AbstractIncrementalAnalyzer
 import com.embabel.dice.proposition.Proposition
 import com.fasterxml.jackson.annotation.JsonClassDescription
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -532,6 +533,39 @@ class PropositionExtractionTemplateTest {
                 result.contains("even when the workspace user is not a"),
                 "Default prompt must not mine non-user relationships",
             )
+        }
+
+        @Test
+        fun `shows earlier window text as context apart from the text to extract from`() {
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(
+                    text = "Bob: Good for you.",
+                    parentId = "source-1",
+                    metadata = mapOf(AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Alice: I work at Acme."),
+                ),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+
+            val result = renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+
+            val earlier = result.substringAfter("<earlier_text>").substringBefore("</earlier_text>")
+            val text = result.substringAfter("<text>").substringBefore("</text>")
+            assertTrue(earlier.contains("Alice: I work at Acme."), result)
+            assertTrue(text.contains("Bob: Good for you."), result)
+            assertFalse(text.contains("Acme"), result)
+            assertTrue(result.contains("Do NOT extract propositions that are stated only in the earlier text."))
+        }
+
+        @Test
+        fun `leaves out the earlier text block when a chunk has none`() {
+            val result = renderer.renderLoadedTemplate(
+                "dice/extract_propositions",
+                mapOf("model" to createTemplateModel(createTestContext())),
+            )
+
+            assertFalse(result.contains("<earlier_text>"), result)
         }
     }
 
