@@ -38,9 +38,13 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.springframework.core.io.DefaultResourceLoader
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * Grounding of extracted statements on the window items the model names, through the real
@@ -111,7 +115,11 @@ class LlmPropositionExtractorGroundingTest {
         return resolve(stub.extractor, chunk).map { it.grounding }
     }
 
-    private fun resolve(extractor: LlmPropositionExtractor, chunk: Chunk): List<Proposition> {
+    private fun resolve(
+        extractor: LlmPropositionExtractor,
+        chunk: Chunk,
+        context: SourceAnalysisContext = this.context,
+    ): List<Proposition> {
         val suggested = extractor.extract(chunk, context)
         return extractor.resolvePropositions(suggested, Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()), context)
     }
@@ -213,6 +221,88 @@ class LlmPropositionExtractorGroundingTest {
         )
 
         assertEquals(false, stub.model.captured["labelledWindow"])
+    }
+
+    private fun render(template: String, model: Map<String, Any>): String = JinjavaTemplateRenderer(
+        jinja = JinjaProperties(prefix = "classpath:/prompts/", suffix = ".jinja"),
+        resourceLoader = DefaultResourceLoader(),
+    ).renderLoadedTemplate(template, model)
+
+    /** Writes a custom template to [dir] and returns the name the extractor loads it by. */
+    private fun customTemplate(dir: Path, body: String): String {
+        val file = dir.resolve("custom.jinja")
+        Files.writeString(file, body)
+        return file.toUri().toString()
+    }
+
+    @Test
+    fun `caller prompt variables cannot replace the model on a labelled window`() {
+        val chunk = labelledChunk(2)
+        val ids = itemIds(2)
+        val carol = Chunk.create(text = "Carol joined Initech.", parentId = "other")
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+        val callerModel = TemplateModel(
+            context = context,
+            chunk = carol,
+            schemaAdherence = stub.extractor.schemaAdherence,
+            existingPropositions = emptyList(),
+        )
+
+        val propositions = resolve(stub.extractor, chunk, context.withPromptVariables(mapOf("model" to callerModel)))
+
+        val sent = stub.model.captured["model"] as TemplateModel
+        assertEquals(chunk, sent.chunk)
+        val prompt = render("dice/extract_propositions", stub.model.captured)
+        assertTrue(prompt.contains("Message number 1."), prompt)
+        assertFalse(prompt.contains("Carol"), prompt)
+        assertEquals(listOf(ids[0]), propositions.single().grounding)
+    }
+
+    @Test
+    fun `a template that turns the labelled window flag off gets whole window grounding`(@TempDir dir: Path) {
+        val chunk = labelledChunk(2)
+        val template = customTemplate(
+            dir,
+            "{% set labelledWindow = false %}\n{% include \"dice/extract_propositions.jinja\" %}\n",
+        )
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("1"))))
+        val extractor = stub.extractor.withTemplate(template)
+
+        val suggested = extractor.extract(chunk, context)
+        val prompt = render(template, stub.model.captured)
+        assertFalse(prompt.contains("--- item 2 ---`"), prompt)
+        assertEquals(emptyList<String>(), suggested.propositions.single().grounding)
+
+        val propositions = extractor.resolvePropositions(
+            suggested,
+            Resolutions(setOf(chunk.id), emptyList<SuggestedEntityResolution>()),
+            context,
+        )
+        assertEquals(listOf(chunk.id), propositions.single().grounding)
+    }
+
+    @Test
+    fun `a custom template that includes the default one still maps item labels`(@TempDir dir: Path) {
+        val chunk = labelledChunk(2)
+        val ids = itemIds(2)
+        val template = customTemplate(
+            dir,
+            "{% include \"dice/extract_propositions.jinja\" %}\n\nFOCUS:\n\nExtract facts about music.\n",
+        )
+        val stub = stub(listOf(statement("Alice plays piano", listOf("2"))))
+
+        assertEquals(listOf(ids[1]), resolve(stub.extractor.withTemplate(template), chunk).single().grounding)
+    }
+
+    @Test
+    fun `the default template still maps item labels`() {
+        val chunk = labelledChunk(3)
+        val ids = itemIds(3)
+        val stub = stub(listOf(statement("Alice works at Acme Corp", listOf("3", "1"))))
+
+        assertEquals(listOf(ids[2], ids[0]), resolve(stub.extractor, chunk).single().grounding)
+        val prompt = render("dice/extract_propositions", stub.model.captured)
+        assertTrue(prompt.contains("The text is split into numbered items under lines like `--- item 2 ---`."), prompt)
     }
 
     @Test

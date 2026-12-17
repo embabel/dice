@@ -19,6 +19,8 @@ import com.embabel.agent.api.common.Ai
 import com.embabel.agent.api.common.CreationExample
 import com.embabel.agent.rag.model.Chunk
 import com.embabel.common.ai.model.LlmOptions
+import com.embabel.common.textio.template.JinjavaTemplateRenderer
+import com.embabel.common.textio.template.TemplateRenderer
 import com.embabel.dice.common.Resolutions
 import com.embabel.dice.common.SchemaAdherence
 import com.embabel.dice.common.SourceAnalysisContext
@@ -273,7 +275,28 @@ data class LlmPropositionExtractor(
         logger.debug("Extracting propositions from chunk {}", chunk.id)
 
         val existingPropositions = extractExistingPropositions(context)
-        val items = WindowItems.of(chunk, context.contextId.value)
+        val windowItems = WindowItems.of(chunk, context.contextId.value)
+        val templateModel = TemplateModel(
+            context = context,
+            chunk = chunk,
+            schemaAdherence = schemaAdherence,
+            existingPropositions = existingPropositions,
+            // A per-call perspective on the context overrides this
+            // extractor's instance default; otherwise unchanged.
+            perspective = context.perspective ?: perspective,
+        )
+        // Our own values go in after the caller's, so a caller variable of the same name
+        // cannot switch the item instructions off, or swap in other text, while the
+        // extractor still maps item labels. On an ordinary chunk a caller may still
+        // supply its own model, as before.
+        val variables = if (windowItems.isNotEmpty()) {
+            context.promptVariables + mapOf("model" to templateModel, "labelledWindow" to true)
+        } else {
+            mapOf("model" to templateModel) + context.promptVariables + ("labelledWindow" to false)
+        }
+        // A custom template can still drop the item instructions, so labels are only
+        // mapped when the prompt the model sees really asked for them.
+        val items = if (windowItems.isNotEmpty() && promptAsksForItemLabels(variables)) windowItems else emptyList()
 
         val result = ai
             .withLlm(llmOptions)
@@ -282,20 +305,7 @@ data class LlmPropositionExtractor(
             .withExamples(examples)
             .fromTemplate(
                 templateName = template,
-                model = mapOf(
-                    "model" to TemplateModel(
-                        context = context,
-                        chunk = chunk,
-                        schemaAdherence = schemaAdherence,
-                        existingPropositions = existingPropositions,
-                        // A per-call perspective on the context overrides this
-                        // extractor's instance default; otherwise unchanged.
-                        perspective = context.perspective ?: perspective,
-                    ),
-                ) + context.promptVariables +
-                    // Applied last so a caller variable of the same name cannot switch the
-                    // item instructions off while the extractor still maps item labels.
-                    ("labelledWindow" to items.isNotEmpty()),
+                model = variables,
             )
 
         logger.debug("Extracted {} propositions from chunk {}", result.propositions.size, chunk.id)
@@ -304,6 +314,37 @@ data class LlmPropositionExtractor(
             chunkId = chunk.id,
             propositions = result.propositions.map { it.copy(grounding = itemGroundingIds(it.grounding, items)) },
         )
+    }
+
+    /**
+     * Renders the template with the same variables the model call gets and checks that the
+     * item label instruction from `existing_propositions.jinja` is in it.
+     *
+     * The model call renders through the platform's own renderer, which we cannot see, so this
+     * renders a copy with the default Jinja setup (templates under `classpath:/prompts/`). If that
+     * copy cannot be rendered, for example because the platform resolves templates somewhere
+     * else, the answer is no: whole-window grounding is the safe choice when we cannot tell.
+     *
+     * @param variables The template variables sent with the model call.
+     * @return true when the rendered prompt contains the item label instruction.
+     */
+    private fun promptAsksForItemLabels(variables: Map<String, Any>): Boolean {
+        val prompt = try {
+            promptCheckRenderer.renderLoadedTemplate(template, variables)
+        } catch (e: Exception) {
+            logger.warn(
+                "Could not render template {} to check for item label instructions, so item labels will not be mapped: {}",
+                template,
+                e.message,
+            )
+            return false
+        }
+        if (ITEM_LABEL_INSTRUCTION in prompt) return true
+        logger.warn(
+            "Template {} did not include the item label instructions for a labelled window, so item labels will not be mapped",
+            template,
+        )
+        return false
     }
 
     /**
@@ -434,6 +475,17 @@ data class LlmPropositionExtractor(
     }
 
 }
+
+/**
+ * The sentence `existing_propositions.jinja` writes for a labelled window, telling the model to
+ * put item numbers in `grounding`. If a rendered prompt lacks it, the model was never asked for
+ * item numbers, so any it returns are not trusted.
+ */
+private const val ITEM_LABEL_INSTRUCTION =
+    "For each statement, put in `grounding` the numbers of the items it was drawn from."
+
+/** Renders a copy of the extraction prompt so the extractor can check what was asked. */
+private val promptCheckRenderer: TemplateRenderer by lazy { JinjavaTemplateRenderer() }
 
 /**
  * Class for parsing LLM output.
