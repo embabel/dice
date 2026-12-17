@@ -595,10 +595,11 @@ class PropositionPipeline private constructor(
      * that has no items at all. Kept, those would point the fact at items this read never saw, so
      * the fact falls back to the chunk id, just as it does when the extractor cannot map a label.
      *
-     * Only item-shaped ids (canonical UUIDs) are checked. Any other grounding, such as the ids a
-     * custom extractor writes for other chunks, and an empty grounding, pass through exactly as
-     * the extractor wrote them, as they always have. A fact grounded on this window's own items
-     * keeps them, so reading an item again in a later window still counts as a replay.
+     * Only item-style ids are checked (see [isItemStyleId]). Any other grounding, such as the ids
+     * a custom extractor writes for other chunks (random UUIDs from `Chunk.create` included), and
+     * an empty grounding, pass through exactly as the extractor wrote them, as they always have. A
+     * fact grounded on this window's own items keeps them, so reading an item again in a later
+     * window still counts as a replay.
      *
      * @param propositions the propositions the extractor resolved for [chunk]
      * @param chunk the chunk they were read from
@@ -610,13 +611,23 @@ class PropositionPipeline private constructor(
         chunk: Chunk,
         context: SourceAnalysisContext,
     ): List<Proposition> {
-        if (propositions.none { p -> p.grounding.any { WindowItems.isUuid(it) } }) return propositions
+        if (propositions.none { p -> p.grounding.any(::isItemStyleId) }) return propositions
         val ownIds = WindowItems.of(chunk, context.contextId.value).mapTo(HashSet()) { it.id }
         return propositions.map { proposition ->
-            val foreign = proposition.grounding.any { WindowItems.isUuid(it) && it !in ownIds }
+            val foreign = proposition.grounding.any { isItemStyleId(it) && it !in ownIds }
             if (foreign) proposition.copy(grounding = listOf(chunk.id)) else proposition
         }
     }
+
+    /**
+     * Whether [id] looks like a window item's grounding id: a canonical UUID of version 8.
+     *
+     * [WindowItems.groundingId] always stamps version 8 onto its hash (WindowItem.kt line 200,
+     * `or GROUNDING_VERSION_8`), while chunk ids from `Chunk.create` are random version 4 UUIDs. So
+     * checking the version keeps another chunk's id from being mistaken for a foreign item.
+     */
+    private fun isItemStyleId(id: String): Boolean =
+        WindowItems.isUuid(id) && java.util.UUID.fromString(id).version() == 8
 
     /**
      * Stamp each proposition with provenance linking it back to the chunk it came from.

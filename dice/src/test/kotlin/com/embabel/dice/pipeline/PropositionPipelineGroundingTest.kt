@@ -446,6 +446,19 @@ class PropositionPipelineGroundingTest {
         assertEquals(emptyList<String>(), groundedFact(windowChunk, "ctx-b", GroundingExtractor(emptyList(), emptyMeansChunk = false)).grounding)
     }
 
+    @Test
+    fun `G8 a custom extractor grounding on another chunk's random UUID id is kept`() {
+        val other = Chunk.create(text = "Bob joined Acme Corp.", parentId = "src")
+        // The premise: a chunk id is a random UUID, not the version 8 an item grounding id uses.
+        assertEquals(4, java.util.UUID.fromString(other.id).version())
+        val own = listOf(other.id)
+        val ordinary = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src")
+        val windowChunk = window("window-1", "ctx-b", moved, asked)
+
+        assertEquals(own, groundedFact(ordinary, "ctx-b", own).grounding)
+        assertEquals(own, groundedFact(windowChunk, "ctx-b", own).grounding)
+    }
+
     private fun inMemoryRepo(): PropositionRepository = object : PropositionRepository {
         private val store = mutableMapOf<String, Proposition>()
         override val luceneSyntaxNotes: String = "test"
