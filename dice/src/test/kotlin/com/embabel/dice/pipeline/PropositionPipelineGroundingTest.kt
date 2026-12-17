@@ -459,6 +459,29 @@ class PropositionPipelineGroundingTest {
         assertEquals(own, groundedFact(windowChunk, "ctx-b", own).grounding)
     }
 
+    @Test
+    fun `G9 the window's own version 8 chunk id is not a foreign item`() {
+        // The analyzer gives a window chunk a version 8 UUID id, the same shape as an item id.
+        val chunkId = itemId("ctx-b", "window-key")
+        assertEquals(8, java.util.UUID.fromString(chunkId).version())
+        val chunk = window(chunkId, "ctx-b", moved, asked)
+
+        // A custom extractor naming the chunk itself next to its own id keeps both.
+        val own = listOf(chunk.id, "receipt-42")
+        assertEquals(own, groundedFact(chunk, "ctx-b", own).grounding)
+
+        // A grounding whose only version 8 id is the chunk id passes straight through.
+        assertEquals(listOf(chunk.id), groundedFact(chunk, "ctx-b", listOf(chunk.id)).grounding)
+
+        // An item id from somewhere else is still replaced, even next to the chunk id.
+        val stranger = itemId("ctx-b", "msg-9")
+        assertEquals(listOf(chunk.id), groundedFact(chunk, "ctx-b", listOf(chunk.id, stranger)).grounding)
+
+        // The window's own item ids are still kept.
+        val items = listOf(itemId("ctx-b", "msg-1"), itemId("ctx-b", "msg-2"))
+        assertEquals(items, groundedFact(chunk, "ctx-b", items).grounding)
+    }
+
     private fun inMemoryRepo(): PropositionRepository = object : PropositionRepository {
         private val store = mutableMapOf<String, Proposition>()
         override val luceneSyntaxNotes: String = "test"

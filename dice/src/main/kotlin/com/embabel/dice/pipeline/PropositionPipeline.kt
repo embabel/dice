@@ -595,7 +595,9 @@ class PropositionPipeline private constructor(
      * that has no items at all. Kept, those would point the fact at items this read never saw, so
      * the fact falls back to the chunk id, just as it does when the extractor cannot map a label.
      *
-     * Only item-style ids are checked (see [isItemStyleId]). Any other grounding, such as the ids
+     * Only item-style ids are checked (see [isItemStyleId]), and the chunk's own id is never
+     * counted as one, since the analyzer gives a window chunk a version 8 id of the same shape.
+     * Any other grounding, such as the ids
      * a custom extractor writes for other chunks (random UUIDs from `Chunk.create` included), and
      * an empty grounding, pass through exactly as the extractor wrote them, as they always have. A
      * fact grounded on this window's own items keeps them, so reading an item again in a later
@@ -611,10 +613,10 @@ class PropositionPipeline private constructor(
         chunk: Chunk,
         context: SourceAnalysisContext,
     ): List<Proposition> {
-        if (propositions.none { p -> p.grounding.any(::isItemStyleId) }) return propositions
+        if (propositions.none { p -> p.grounding.any { it != chunk.id && isItemStyleId(it) } }) return propositions
         val ownIds = WindowItems.of(chunk, context.contextId.value).mapTo(HashSet()) { it.id }
         return propositions.map { proposition ->
-            val foreign = proposition.grounding.any { isItemStyleId(it) && it !in ownIds }
+            val foreign = proposition.grounding.any { it != chunk.id && isItemStyleId(it) && it !in ownIds }
             if (foreign) proposition.copy(grounding = listOf(chunk.id)) else proposition
         }
     }
