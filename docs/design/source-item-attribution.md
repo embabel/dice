@@ -12,12 +12,12 @@ instead of with each new piece of evidence.
 
 | Part of the rule | Where it holds |
 | --- | --- |
-| Items, window text, already processed, one-time effect | `AbstractIncrementalAnalyzer.kt:211-358`, `WindowItemsTest`, `SourceChangeDuringReadTest`, `WindowChunkIdBoundaryTest` |
-| Checking window metadata against the text | `WindowItem.kt:128-170` (`WindowItems.of(chunk, contextId)`), `WindowItemsConsistencyTest` |
-| Matching labels to grounding ids | `LlmPropositionExtractor.kt:276-364` and `:438-461`, `LlmPropositionExtractorGroundingTest` |
+| Items, window text, already processed, one-time effect | `AbstractIncrementalAnalyzer.kt:208-367`, `WindowItemsTest`, `SourceChangeDuringReadTest`, `WindowChunkIdBoundaryTest` |
+| Checking window metadata against the text | `WindowItem.kt:131-177` (`WindowItems.of(chunk, contextId)`), `WindowItemsConsistencyTest` |
+| Matching labels to grounding ids | `LlmPropositionExtractor.kt:271-347` and `:452-453`, `LlmPropositionExtractorGroundingTest` |
 | The prompt for a labelled window | `existing_propositions.jinja:1-10`, `PropositionExtractionTemplateTest` |
-| Grounding from another window | `PropositionPipeline.kt:595-640` (`groundOnThisWindow`), `PropositionPipelineGroundingTest` |
-| Provenance of an attributed fact | `PropositionPipeline.kt:655-727` (`stampProvenance`, `itemContentHash`), `ItemProvenanceStampTest`, `ItemHashMalformedTextTest` |
+| Grounding from another window | `PropositionPipeline.kt:588-632` (`groundOnThisWindow`), `PropositionPipelineGroundingTest` |
+| Provenance of an attributed fact | `PropositionPipeline.kt:633-725` (`stampProvenance`, `itemContentHash`), `ItemProvenanceStampTest`, `ItemHashMalformedTextTest` |
 | Replay through the reviser | `ItemAttributionReplayContractTest` |
 | Duplicates in one batch | `LlmPropositionReviser.kt:272-282` (`reviseAll`), `ReviseAllBatchMergeTest` |
 | Same-text collapse in the Drivine store | `DrivinePropositionRepository.kt:343-565`, `DrivineDuplicateGroundingIntegrationTest` |
@@ -28,8 +28,9 @@ instead of with each new piece of evidence.
 The extractor maps the item numbers the model returns in `grounding` to the grounding ids of those
 items. When no number is valid, the fact is grounded on the window chunk id. An ordinary chunk is
 unchanged: its facts are grounded on the chunk id. Before it trusts any of that, the extractor checks
-that the window metadata matches the window text, and that the prompt really asked the model for item
-numbers. If either check fails, the window is treated as one undivided text, as on main.
+that the window metadata matches the window text and the window chunk id, and that it uses its
+built-in extraction template. If either check fails, the window is treated as one undivided text, as
+on main.
 
 ## The problem
 
@@ -46,10 +47,10 @@ Attribution makes the source item, such as one message, the unit of evidence.
 
 `IncrementalSource.itemId(index)` defaults to `"<source id>#<index>"`, where the index is the
 absolute position in the source (`IncrementalSource.kt:69`). A blank id, or one repeated inside a
-window, is rejected (`AbstractIncrementalAnalyzer.kt:226-234`). There is no length limit.
+window, is rejected (`AbstractIncrementalAnalyzer.kt:223-231`). There is no length limit.
 
 Each item has a grounding id, `WindowItems.groundingId(contextId, sourceId, itemId)`
-(`WindowItem.kt:179`). It is a UUID scoped by context, so two tenants with the same conversation
+(`WindowItem.kt:194`). It is a UUID scoped by context, so two tenants with the same conversation
 id never share one. Ids never enter the prompt.
 
 Preconditions the host must meet:
@@ -60,11 +61,13 @@ Preconditions the host must meet:
 ### Window text
 
 Each item is formatted alone, under a line `--- item <n> ---`, where `n` is the 1-based position
-in this window (`AbstractIncrementalAnalyzer.kt:235-236`). Items are joined by a blank line.
-`WindowItems.of(chunk)` (`WindowItem.kt:91`) and `WindowItems.of(chunk, contextId)` (`:128`) list `WindowItem(id, itemId, startOffset, endOffset)`
-in window order. A formatter is called once per item.
+in this window (`AbstractIncrementalAnalyzer.kt:232-234`). Items are joined by a blank line.
+`WindowItems.of(chunk)` (`WindowItem.kt:91`) and `WindowItems.of(chunk, contextId)` (`:131`) list `WindowItem(id, itemId, startOffset, endOffset)`
+in window order. Each item is formatted on its own. It may be formatted again when the analyzer
+reads the window a second time to check it did not change, so a source that returns new objects on
+every read gets its items formatted twice.
 `WindowItems.of(chunk, contextId)` only returns items when the metadata still matches the window
-text (`WindowItem.kt:128-170`). It must find one `--- item N ---` line before each item's span, with
+text and the chunk id (`WindowItem.kt:131-177`). It must find one `--- item N ---` line before each item's span, with
 N counting from 1, a blank line between items, nothing before the first label or after the last item,
 and an item count that agrees with the recorded `start_index` and `end_index`. Metadata that was
 edited or lost an entry fails the check. A window that fails is treated as one undivided text, as on
@@ -82,7 +85,7 @@ Bob: I work at Acme.
 ### Already processed
 
 The check hashes the item grounding ids, where each item starts and ends in the text, and the window
-text, as one key (`AbstractIncrementalAnalyzer.kt:248-250`, `windowKey`). A recorded window is skipped. A window whose store
+text, as one key (`AbstractIncrementalAnalyzer.kt:245-246`, `windowKey`). A recorded window is skipped. A window whose store
 failed is analysed again. Equal message bodies at other positions, or in other sources, are
 analysed, because their item ids differ. An edit that moves text from one message into the next, with
 the text and ids unchanged, changes the item boundaries, so it is analysed too.
@@ -103,7 +106,12 @@ the item ids. Then it checks that the size is the same and reads the items again
 window only if both reads agree: the items are equal, or they still format to the same text. If they
 disagree it tries again, up to 3 reads in all. A source that is still changing after that leaves the
 window unrecorded for this call, and a later call reads it again. This stops a source that reorders
-itself while it is read from pairing a message with another message's id.
+itself while it is read from pairing a message with another message's id. The first read is copied
+into a list before it is formatted, so a source that hands back a live view of its own list cannot
+change the first read after the fact. The window's item metadata is also checked against the window
+chunk id, which is derived from the items in order, their spans and the text, so items that were
+swapped or edited after the window was built fall back to whole-window grounding. A custom
+extractor's grounding that names the window's own chunk id next to ids of its own is kept as written.
 
 ### Entities
 
@@ -141,10 +149,11 @@ returns on a `SuggestedProposition` are compared with the label numbers of the c
 Any other chunk ignores the model's `grounding`.
 
 Two checks sit in front of the matching. First, the metadata must match the text (see Window text).
-Second, the prompt must ask for item numbers. The extractor renders the template with the exact
-variables it is about to send and looks for the sentence in `existing_propositions.jinja` that asks
-the model to put item numbers in `grounding`. If the sentence is missing, no labels are mapped, and
-grounding is the whole window, as on main. On a labelled window the extractor's own `model` and
+Second, the extractor must be using its built-in extraction template, `dice/extract_propositions`.
+That template is the only one trusted to ask the model for item numbers in `grounding`. Any custom
+template, including one that includes the built-in one, gets whole-window grounding, as on main, and
+the same prompt variables as before. Nothing is rendered ahead of the model call and no prompt text
+is searched. On a labelled window the extractor's own `model` and
 `labelledWindow` values go in after the caller's prompt variables, so a caller cannot swap in another
 chunk's text or switch the instructions off while the labels are still mapped. On an ordinary chunk a
 caller may still supply its own `model`.
@@ -173,7 +182,9 @@ revision would make the same item look new in every window.
 Well-formed text hashes with the shared SHA-256 hasher, as before. Text that holds a lone UTF-16
 surrogate is hashed from a marker byte followed by each code unit as two bytes. The plain UTF-8
 encoder would write a lone surrogate as `?`, so an edit to it would look the same as typing a real
-question mark. Now the two are different evidence.
+question mark. Now the two are different evidence. This covers item provenance hashes and window
+chunk ids. The processed-window history key still uses the shared UTF-8 hasher, so a window that
+differs only by a lone surrogate can be skipped as already processed, as on main.
 
 A replay needs the same item id, the same source locator, the same formatted item text (the body
 as the analyzer formats it, which is what gets hashed) and no additional evidence. Citing one more
@@ -220,11 +231,8 @@ window, because the history store keeps only the end bookmark and the window has
   places look the same too. An item that is changed in place, so that `getItems` hands back the same
   object with new content on both reads, agrees with itself. A source that must be trusted for these
   cases has to keep its order and its items stable while the analyzer reads them.
-- The prompt check renders a copy of the template with the default Jinja setup, under
-  `classpath:/prompts/`. An app whose templates live somewhere else cannot be rendered by that copy,
-  so it gets whole-window grounding, with one warning per extractor. A custom resolver that shadows a
-  classpath template name and drops the instruction can still pass the check, because the copy sees
-  the classpath template.
+- Item numbers are trusted by template name. An app that maps the built-in template's name to a
+  different template through its own resolver still gets item mapping.
 - A direct caller of `resolvePropositions` that bypasses the pipeline has no chunk to check against,
   so the foreign-grounding check does not run. A custom extractor that writes its own version 8 ids
   that are not this window's items has them replaced with the chunk id.

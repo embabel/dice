@@ -597,11 +597,10 @@ class PropositionPipeline private constructor(
      *
      * Only item-style ids are checked (see [isItemStyleId]), and the chunk's own id is never
      * counted as one, since the analyzer gives a window chunk a version 8 id of the same shape.
-     * Any other grounding, such as the ids
-     * a custom extractor writes for other chunks (random UUIDs from `Chunk.create` included), and
-     * an empty grounding, pass through exactly as the extractor wrote them, as they always have. A
-     * fact grounded on this window's own items keeps them, so reading an item again in a later
-     * window still counts as a replay.
+     * Any other grounding, such as the ids a custom extractor writes for other chunks (random
+     * UUIDs from `Chunk.create` included), and an empty grounding, pass through exactly as the
+     * extractor wrote them, as they always have. A fact grounded on this window's own items keeps
+     * them, so reading an item again in a later window still counts as a replay.
      *
      * @param propositions the propositions the extractor resolved for [chunk]
      * @param chunk the chunk they were read from
@@ -624,8 +623,8 @@ class PropositionPipeline private constructor(
     /**
      * Whether [id] looks like a window item's grounding id: a canonical UUID of version 8.
      *
-     * [WindowItems.groundingId] always stamps version 8 onto its hash (WindowItem.kt line 200,
-     * `or GROUNDING_VERSION_8`), while chunk ids from `Chunk.create` are random version 4 UUIDs. So
+     * [WindowItems.groundingId] always stamps version 8 onto its hash (see `versionEightUuid` in
+     * WindowItem.kt), while chunk ids from `Chunk.create` are random version 4 UUIDs. So
      * checking the version keeps another chunk's id from being mistaken for a foreign item.
      */
     private fun isItemStyleId(id: String): Boolean =

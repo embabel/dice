@@ -188,7 +188,9 @@ with no item number is grounded on the window chunk id, so a retried window that
 reinforces it again. So does the first retry of a window whose failed attempt ran on a DICE version
 that gave windows random ids. A stored claim the model repeats without an item number, although the
 prompt asks for one, also counts again. The window text puts a `--- item <n> ---` line before each
-message, and the entity extractor sees the same text. A custom formatter is called once per item.
+message, and the entity extractor sees the same text. Each item is formatted on its own. An item may be formatted again when the analyzer re-reads the
+window to check it did not change, so a source that returns new objects on every read gets its items
+formatted twice.
 The window text holds only the `--- item <n> ---` labels and each item's formatted body. The item
 ids and their grounding ids sit in the chunk metadata. The hash DICE records for a processed
 window covers the grounding ids, the item boundaries and the text. The window chunk id comes from the
@@ -202,27 +204,33 @@ left unrecorded for this call and a later call analyses it. The check cannot see
 undone between the two reads, two different messages that format to the same text swapping places,
 or a message changed in place. Keep a source's order and items stable while an analysis runs.
 
-Item numbers are only trusted when the window and the prompt both support them. DICE checks that the
-window's item metadata still matches the window text, and treats the window as one undivided text if
-it does not. Before the model call it renders the extraction template and looks for the instruction
-that asks for item numbers. If a custom template drops that instruction, grounding is the whole
-window, as it was before item attribution. On a window with items, DICE's own `model` and
-`labelledWindow` prompt values win over the ones you pass, so a prompt variable cannot swap in other
-text. DICE can only render templates it finds on the classpath. If your templates live somewhere
-else, windows get whole-window grounding and DICE logs one warning for each extractor. A custom
-template resolver that reuses a classpath template name and drops the instruction can slip past the
-check.
+Item numbers are only trusted when the window and the extractor both support them. DICE checks that
+the window's item metadata still matches the window text and the window chunk id, and treats the
+window as one undivided text if it does not. So items that were swapped or edited after the window
+was built fall back to whole-window grounding. The first read of a window is copied before it is
+checked, so a source that returns a live view of its own list is handled.
+
+The extractor trusts item numbers only when it uses its built-in extraction template. Any custom
+template, including one that includes the built-in one, gets whole-window grounding, as it did
+before item attribution, and the same prompt variables as before. On a window with items, DICE's own
+`model` and `labelledWindow` prompt values win over the ones you pass, so a prompt variable cannot
+swap in other text. The check goes by template name, so an application that maps the built-in
+template's name to a different template through its own resolver still gets item mapping.
 
 After extraction, `PropositionPipeline` replaces a claim's grounding with the window chunk id when it
 holds a version 8 UUID that is not one of this window's item ids. That is the kind of id DICE makes
-for window items, so it catches items from another context or another window. Any other grounding,
-including a custom extractor's own ids, passes through unchanged. A custom extractor that writes its
+for window items, so it catches items from another context or another window. The window's own chunk
+id is never counted as a foreign item, so a custom extractor's grounding that names it alongside its
+own ids is kept as written. Any other grounding, including a custom extractor's own ids, passes
+through unchanged. A custom extractor that writes its
 own version 8 ids that are not this window's items has them replaced. If you call
 `resolvePropositions` yourself, outside the pipeline, there is no chunk to check against and nothing
 is replaced.
 
-Text with a lone UTF-16 surrogate is hashed so that it stays distinct from the same text with a
-question mark in its place. Well-formed text hashes as before.
+Item provenance hashes and window chunk ids tell text with a lone UTF-16 surrogate apart from the
+same text with a question mark in its place. Well-formed text hashes as before. The hash DICE
+records for a processed window still uses the shared UTF-8 hasher, so a window that differs only by
+a lone surrogate can be skipped as already processed, as on main.
 
 On the Drivine stores, when a duplicate's winning claim was deleted before the merge, the claim is
 recreated with a checked create that writes only if no node has that id. Two writers that both
