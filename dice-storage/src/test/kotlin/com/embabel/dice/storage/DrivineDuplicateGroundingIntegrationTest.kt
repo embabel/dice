@@ -31,6 +31,7 @@ import com.embabel.dice.proposition.revision.RevisionResult
 import com.embabel.dice.provenance.ProvenanceEntry
 import com.embabel.dice.provenance.UriLocator
 import com.embabel.dice.storage.model.PropositionView
+import org.drivine.StaleObjectException
 import org.drivine.manager.PersistenceManager
 import org.drivine.manager.StatelessGraphObjectManager
 import org.drivine.manager.load
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -629,6 +631,47 @@ class DrivineDuplicateGroundingIntegrationTest {
         val reloaded = repository.findById(stored.id)!!
         assertEquals(listOf("g1", "g9", "g2"), reloaded.grounding, "the other writer's g9 is not overwritten")
         assertEquals(setOf(e1, e2), reloaded.provenanceEntries.toSet())
+        assertEquals(1, nodesWithText())
+    }
+
+    /**
+     * Writer A finds W and goes to merge g2 into it, but every time A loads W again it has been
+     * deleted, and every time A goes to make it again another proposition under W's id is already
+     * there. A gives up after its last attempt with a stale-object error instead of writing over that
+     * proposition. The deletes and the competing writes are made on A's thread, so they join A's
+     * transaction, and the error rolls all of it back.
+     */
+    @Test
+    fun `E17 a recreate that loses every time fails as stale after the last attempt`() {
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
+        val loads = AtomicInteger()
+        val creates = AtomicInteger()
+        val otherCopyFirst = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                // A embeds only to make W again, so each call comes just before one of A's creates.
+                if (loads.get() > creates.get()) {
+                    creates.incrementAndGet()
+                    repository.save(stored.copy(grounding = listOf("g9"), provenanceEntries = emptyList()))
+                }
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, otherCopyFirst, transactionManager)
+        writerA.beforeCheckedLoad = {
+            loads.incrementAndGet()
+            assertTrue(repository.delete(stored.id), "W is there to delete before each of A's loads")
+        }
+
+        assertThrows<StaleObjectException> {
+            writerA.save(prop(grounding = listOf("g2"), provenance = listOf(e2)))
+        }
+
+        assertEquals(3, loads.get(), "one load per attempt")
+        assertEquals(3, creates.get(), "every attempt went on to a create, and every create lost")
+        assertEquals(emptyList<String>(), repository.findByGrounding("g2").map { it.id }, "nothing holds A's grounding")
+        val after = repository.findById(stored.id)!!
+        assertEquals(listOf("g1"), after.grounding, "the failed save is rolled back")
+        assertEquals(setOf(e1), after.provenanceEntries.toSet())
         assertEquals(1, nodesWithText())
     }
 
