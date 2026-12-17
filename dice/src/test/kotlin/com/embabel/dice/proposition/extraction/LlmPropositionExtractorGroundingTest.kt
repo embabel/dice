@@ -31,6 +31,7 @@ import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
 import com.embabel.dice.incremental.WindowItems
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.SuggestedProposition
+import com.embabel.dice.proposition.SuggestedPropositions
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
 import io.mockk.CapturingSlot
 import io.mockk.every
@@ -256,5 +257,31 @@ class LlmPropositionExtractorGroundingTest {
         assertTrue(prompt.contains("    - Alice works at Acme Corp"), prompt)
         assertTrue(prompt.contains("The text is split into numbered items under lines like `--- item 2 ---`."), prompt)
         assertTrue(prompt.contains(chunk.text.lines().first()), prompt)
+    }
+
+    /** Resolves hand-built suggestions for [chunkId] directly, the way a separate caller would. */
+    private fun resolveOnly(chunkId: String, grounding: List<String>): List<String> {
+        val stub = stub(emptyList())
+        val suggested = SuggestedPropositions(chunkId, listOf(statement("Fact", grounding)))
+        return stub.extractor.resolvePropositions(
+            suggested,
+            Resolutions(setOf(chunkId), emptyList<SuggestedEntityResolution>()),
+            context,
+        ).single().grounding
+    }
+
+    @Test
+    fun `R1 a loose UUID such as 1-2-3-4-5 gets the chunk id`() {
+        val chunk = Chunk.create(text = "Alice joined Acme Corp.", parentId = "src")
+
+        assertEquals(listOf(chunk.id), resolveOnly(chunk.id, listOf("1-2-3-4-5")))
+    }
+
+    @Test
+    fun `R2 the labelled path still grounds on this window's item ids`() {
+        val chunk = labelledChunk(3)
+        val ids = itemIds(3)
+
+        assertEquals(listOf(listOf(ids[2]), listOf(ids[0], ids[1])), groundings(chunk, listOf("3"), listOf("1", "2")))
     }
 }
