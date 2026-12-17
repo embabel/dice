@@ -12,15 +12,16 @@ instead of with each new piece of evidence.
 
 | Part of the rule | Where it holds |
 | --- | --- |
-| Items, window text, already processed, one-time effect | `AbstractIncrementalAnalyzer.kt:208-367`, `WindowItemsTest`, `SourceChangeDuringReadTest`, `WindowChunkIdBoundaryTest` |
+| Items, window text, already processed, one-time effect | `AbstractIncrementalAnalyzer.kt:182-428`, `WindowItemsTest`, `SourceChangeDuringReadTest`, `WindowChunkIdBoundaryTest` |
 | Checking window metadata against the text | `WindowItem.kt:131-177` (`WindowItems.of(chunk, contextId)`), `WindowItemsConsistencyTest` |
-| Matching labels to grounding ids | `LlmPropositionExtractor.kt:271-347` and `:452-453`, `LlmPropositionExtractorGroundingTest` |
+| Matching labels to grounding ids | `LlmPropositionExtractor.kt:278-359` (`extract`, `itemGroundingIds`), `LlmPropositionExtractorGroundingTest` |
 | The prompt for a labelled window | `existing_propositions.jinja:1-10`, `PropositionExtractionTemplateTest` |
-| Grounding from another window | `PropositionPipeline.kt:588-632` (`groundOnThisWindow`), `PropositionPipelineGroundingTest` |
-| Provenance of an attributed fact | `PropositionPipeline.kt:633-725` (`stampProvenance`, `itemContentHash`), `ItemProvenanceStampTest`, `ItemHashMalformedTextTest` |
+| Keeping only ids the extractor mapped | `LlmPropositionExtractor.kt:416-441` (`resolvePropositions`) and `:461-512` (`MappedGroundings`), `LlmPropositionExtractorGroundingTest`, `PropositionPipelineGroundingTest` |
+| Formatters that are not item-wise | `AbstractIncrementalAnalyzer.kt:279-313` (`prepareWholeWindow`) and `:388-394` (`formatsItemwise`), `RetriedWindowReplayTest` |
+| Provenance of an attributed fact | `PropositionPipeline.kt:588-680` (`stampProvenance`, `itemContentHash`), `ItemProvenanceStampTest`, `ItemHashMalformedTextTest` |
 | Replay through the reviser | `ItemAttributionReplayContractTest` |
 | Duplicates in one batch | `LlmPropositionReviser.kt:272-282` (`reviseAll`), `ReviseAllBatchMergeTest` |
-| Same-text collapse in the Drivine store | `DrivinePropositionRepository.kt:343-565`, `DrivineDuplicateGroundingIntegrationTest` |
+| Same-text collapse in the Drivine store | `DrivinePropositionRepository.kt:292-583`, `DrivineDuplicateGroundingIntegrationTest` |
 | Revision queries | `ItemEvidenceSourceQueryTest`, `DrivineItemEvidenceQueryIntegrationTest` |
 | End to end, graph edges, residual cases | `ReplayDoubleCountRegressionTest` |
 | Entities | `EntityIncrementalAnalyzer.kt:57`, `EntityLabelledWindowTest` |
@@ -30,7 +31,8 @@ items. When no number is valid, the fact is grounded on the window chunk id. An 
 unchanged: its facts are grounded on the chunk id. Before it trusts any of that, the extractor checks
 that the window metadata matches the window text and the window chunk id, and that it uses its
 built-in extraction template. If either check fails, the window is treated as one undivided text, as
-on main.
+on main. Windows are labelled at all only when the formatter is DICE's built-in `MessageFormatter`.
+Any other formatter gets the window as on main (see Window text).
 
 ## The problem
 
@@ -47,7 +49,7 @@ Attribution makes the source item, such as one message, the unit of evidence.
 
 `IncrementalSource.itemId(index)` defaults to `"<source id>#<index>"`, where the index is the
 absolute position in the source (`IncrementalSource.kt:69`). A blank id, or one repeated inside a
-window, is rejected (`AbstractIncrementalAnalyzer.kt:223-231`). There is no length limit.
+window, is rejected (`AbstractIncrementalAnalyzer.kt:227-239`). There is no length limit.
 
 Each item has a grounding id, `WindowItems.groundingId(contextId, sourceId, itemId)`
 (`WindowItem.kt:194`). It is a UUID scoped by context, so two tenants with the same conversation
@@ -60,8 +62,18 @@ Preconditions the host must meet:
 
 ### Window text
 
-Each item is formatted alone, under a line `--- item <n> ---`, where `n` is the 1-based position
-in this window (`AbstractIncrementalAnalyzer.kt:232-234`). Items are joined by a blank line.
+Item labels are used only with DICE's built-in conversation formatter (`MessageFormatter`) and the
+built-in extraction template. Any other formatter is called once per read of the window, with all its items,
+exactly as before: its text has no labels and no `window_items` metadata, the text alone is the
+processed-window hash, the chunk id is the one main made (`wholeWindowChunkId`, version tag
+`dice-incremental-window-v1`), and its facts are grounded on the whole window. A custom formatter
+has no public way to opt in yet. The marker the analyzer would check is internal, and
+`MessageFormatter` is recognised by its type so that its public API stays as it was
+(`formatsItemwise`, `AbstractIncrementalAnalyzer.kt:394`). The rest of this note describes item-wise
+windows.
+
+With the built-in formatter, each item is formatted alone, under a line `--- item <n> ---`, where
+`n` is the 1-based position in this window (`AbstractIncrementalAnalyzer.kt:243`). Items are joined by a blank line.
 `WindowItems.of(chunk)` (`WindowItem.kt:91`) and `WindowItems.of(chunk, contextId)` (`:131`) list `WindowItem(id, itemId, startOffset, endOffset)`
 in window order. Each item is formatted on its own. It may be formatted again when the analyzer
 reads the window a second time to check it did not change, so a source that returns new objects on
@@ -85,7 +97,7 @@ Bob: I work at Acme.
 ### Already processed
 
 The check hashes the item grounding ids, where each item starts and ends in the text, and the window
-text, as one key (`AbstractIncrementalAnalyzer.kt:245-246`, `windowKey`). A recorded window is skipped. A window whose store
+text, as one key (`AbstractIncrementalAnalyzer.kt:255-256`, `windowKey`). A recorded window is skipped. A window whose store
 failed is analysed again. Equal message bodies at other positions, or in other sources, are
 analysed, because their item ids differ. An edit that moves text from one message into the next, with
 the text and ids unchanged, changes the item boundaries, so it is analysed too.
@@ -97,7 +109,8 @@ plus the context, the source id and the window bounds. So a boundary-moving edit
 id. Before, only the bare text went in, and a fact the model named no item for was grounded on the
 same chunk id before and after the edit, so the edit counted as a replay. The id's version string went
 from `dice-incremental-window-v1` to `-v2`, so an old and a new id cannot clash. The same unchanged
-window still gets the same chunk id on every read.
+window still gets the same chunk id on every read. This is for item-wise windows only. A window
+from any other formatter keeps main's `-v1` id over the bare text.
 
 ### Reading a window
 
@@ -110,13 +123,12 @@ itself while it is read from pairing a message with another message's id. The fi
 into a list before it is formatted, so a source that hands back a live view of its own list cannot
 change the first read after the fact. The window's item metadata is also checked against the window
 chunk id, which is derived from the items in order, their spans and the text, so items that were
-swapped or edited after the window was built fall back to whole-window grounding. A custom
-extractor's grounding that names the window's own chunk id next to ids of its own is kept as written.
+swapped or edited after the window was built fall back to whole-window grounding.
 
 ### Entities
 
 `EntityIncrementalAnalyzer` extends the same analyzer (`EntityIncrementalAnalyzer.kt:57`), so
-entities share the windowing and see the labelled text. They get no attribution, and entity
+entities share the windowing and, with the built-in formatter, see the labelled text. They get no attribution, and entity
 resolution keeps no growing count.
 
 ### One-time effect
@@ -124,9 +136,10 @@ resolution keeps no growing count.
 The window text holds the `--- item N ---` labels and each item's formatted body. The item ids
 and their grounding ids sit in the chunk metadata, not in the text. The processed-window hash
 covers the grounding ids, the item boundaries and the text, so a window in flight across the
-upgrade has a new hash and counts once more.
+upgrade has a new hash and counts once more. A window from a formatter that is not item-wise keeps
+main's hash and chunk id, so it is not affected.
 
-Every window's chunk id also changes once, because the id now comes from that key and its version
+Every item-wise window's chunk id also changes once, because the id now comes from that key and its version
 went from v1 to v2. A fact grounded only on the chunk id, which is a fact the model named no item
 for, can count once more on its first replay after the upgrade. Facts grounded on items are not
 affected by the chunk id. Later windows behave normally.
@@ -153,17 +166,27 @@ Second, the extractor must be using its built-in extraction template, `dice/extr
 That template is the only one trusted to ask the model for item numbers in `grounding`. Any custom
 template, including one that includes the built-in one, gets whole-window grounding, as on main, and
 the same prompt variables as before. Nothing is rendered ahead of the model call and no prompt text
-is searched. On a labelled window the extractor's own `model` and
+is searched. With the built-in template, on a labelled window, the extractor's own `model` and
 `labelledWindow` values go in after the caller's prompt variables, so a caller cannot swap in another
 chunk's text or switch the instructions off while the labels are still mapped. On an ordinary chunk a
 caller may still supply its own `model`.
 
-The pipeline adds a third check after the extractor resolves a suggestion (`groundOnThisWindow`). If
-the grounding holds a canonical version 8 UUID, the kind `WindowItems.groundingId` mints, that is not
-one of this window's item ids, the pipeline replaces the grounding with the chunk id. That covers
-item ids from another context, an id for an item this window does not hold, and an item id on an
-ordinary chunk. Every other grounding passes through as on main. That includes the random UUIDs other
-chunks get, an empty grounding, and a custom extractor's own ids.
+The extractor keeps item ids through resolution only when it mapped them itself. `extract` records
+each grounding list it builds from labels, together with the context, and `resolvePropositions`
+keeps a suggestion's grounding only when that very list was recorded, in the same context, and still
+holds the ids that were recorded (`MappedGroundings`). Anything else gets the chunk id, as on main:
+ids from another context, ids written by hand, and a list a delegating extractor built itself, even
+with the same ids. The memory is keyed by the list object, not the suggestion, so a copy of the
+suggestion that screening makes when it drops a mention keeps its item ids.
+
+The pipeline no longer replaces grounding. Whatever a custom extractor returns from
+`resolvePropositions` is kept exactly as written, including its own UUIDs, an empty grounding, and
+ids that belong to another window. Provenance is still stamped from the grounding: it is item level
+only when every id is one of this window's items, and whole-chunk otherwise.
+
+Known limit: an extractor made with `copy` or `withTemplate` starts with its own memory, so
+extracting on one instance and resolving on another falls back to whole-window grounding. Delegating
+with `by` shares the instance, so it keeps working.
 
 ### Provenance of an attributed fact
 
@@ -233,9 +256,9 @@ window, because the history store keeps only the end bookmark and the window has
   cases has to keep its order and its items stable while the analyzer reads them.
 - Item numbers are trusted by template name. An app that maps the built-in template's name to a
   different template through its own resolver still gets item mapping.
-- A direct caller of `resolvePropositions` that bypasses the pipeline has no chunk to check against,
-  so the foreign-grounding check does not run. A custom extractor that writes its own version 8 ids
-  that are not this window's items has them replaced with the chunk id.
+- A direct caller of `resolvePropositions` with suggestions built by hand gets the chunk id, because
+  the extractor did not map them. The same happens when `extract` ran on a different extractor
+  instance, for example one made with `copy` or `withTemplate`.
 - A window analysed on a DICE version before round 8 has a different chunk id and hash, as described
   under One-time effect.
 - A message body that contains a line like `--- item 3 ---` can mislead attribution. If that
@@ -249,8 +272,16 @@ window, because the history store keeps only the end bookmark and the window has
 When the Drivine store collapses a duplicate onto its winner, and the winner was deleted before the
 merge, the recreate is a checked create. It writes only when no node has that id, and it writes
 nothing when one does. So two writers that both find the winner deleted and both recreate it each keep
-their grounding: the loser of the create merges into the other writer's copy. Recovery after a
-uniqueness race is unchanged. It still returns the winner with the loser's evidence added and adds no
+their grounding: the loser of the create merges into the other writer's copy.
+
+The second look for a new proposition works the same way. If its duplicate was rewritten before the
+merge, the lookup is repeated. A duplicate that still holds the text gets the checked merge as before.
+When none is left, the new proposition is written with a checked create (`reselectInsert`), so it
+stays an insert and never overwrites a proposition another writer made under its id. An id another
+writer already took is a conflict, and the save fails with `StaleObjectException`
+(`DrivineDuplicateGroundingIntegrationTest`, E18).
+
+Recovery after a uniqueness race is unchanged. It still returns the winner with the loser's evidence added and adds no
 grounding (`DrivineDuplicateGroundingIntegrationTest`).
 
 ## Separate problems
