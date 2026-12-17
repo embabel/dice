@@ -631,7 +631,7 @@ class PropositionPipeline private constructor(
                 proposition.withProvenanceEntries(
                     grounding.map { id ->
                         val item = itemsById.getValue(id)
-                        val itemHash = Sha256ContentHasher.hash(chunk.text.substring(item.startOffset, item.endOffset))
+                        val itemHash = itemContentHash(chunk.text.substring(item.startOffset, item.endOffset))
                         ProvenanceEntry(
                             locator = context.sourceLocator ?: ContentAddressedLocator(itemHash),
                             chunkId = item.id,
@@ -641,6 +641,42 @@ class PropositionPipeline private constructor(
                 )
             }
         }
+    }
+
+    /**
+     * The content hash of one item's text.
+     *
+     * Well-formed text hashes exactly as the shared hasher does, so hashes already stored stay
+     * valid. Text with a lone surrogate would be written as a plain question mark by the UTF-8
+     * encoder, making it look the same as an edit that really typed a question mark. So that text
+     * is hashed from a marker byte (0xFF, which never appears in UTF-8) followed by each UTF-16 code
+     * unit as two bytes, which keep every character and cannot match the bytes of any well-formed text.
+     */
+    private fun itemContentHash(text: String): String {
+        if (!hasLoneSurrogate(text)) return Sha256ContentHasher.hash(text)
+        // The charset encoders would swap a lone surrogate for a replacement, so write the code units directly.
+        val bytes = ByteArray(1 + text.length * 2)
+        bytes[0] = 0xFF.toByte()
+        text.forEachIndexed { i, c ->
+            bytes[1 + i * 2] = (c.code shr 8).toByte()
+            bytes[2 + i * 2] = c.code.toByte()
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        return digest.digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun hasLoneSurrogate(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (Character.isHighSurrogate(c) && i + 1 < text.length && Character.isLowSurrogate(text[i + 1])) {
+                i += 2
+                continue
+            }
+            if (Character.isSurrogate(c)) return true
+            i++
+        }
+        return false
     }
 
     /**
