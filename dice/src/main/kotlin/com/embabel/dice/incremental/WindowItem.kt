@@ -128,7 +128,37 @@ object WindowItems {
     fun of(chunk: Chunk, contextId: String): List<WindowItem> {
         val sourceId = chunk.metadata[SOURCE_ID_KEY] as? String ?: return emptyList()
         val items = of(chunk)
-        return if (items.all { it.id == groundingId(contextId, sourceId, it.itemId) }) items else emptyList()
+        if (!items.all { it.id == groundingId(contextId, sourceId, it.itemId) }) return emptyList()
+        return if (matchesText(chunk, items)) items else emptyList()
+    }
+
+    /**
+     * Whether [items] still describe the window text the way the analyzer wrote it: one
+     * `--- item N ---` label line right before each item's span (N counting from 1), items
+     * separated by a blank line, nothing before the first label or after the last item, and a
+     * count that agrees with the window's recorded `start_index` and `end_index`.
+     *
+     * This catches metadata that was edited or lost an entry. Without it, the surviving entries
+     * would be renumbered from 1 and facts would be pinned to the wrong message.
+     */
+    private fun matchesText(chunk: Chunk, items: List<WindowItem>): Boolean {
+        val text = chunk.text
+        val startIndex = chunk.metadata["start_index"]
+        val endIndex = chunk.metadata["end_index"]
+        if (startIndex is Int && endIndex is Int && endIndex - startIndex != items.size) return false
+        if (items.isEmpty()) return text.isEmpty()
+        var labelStart = 0
+        items.forEachIndexed { position, item ->
+            val label = "--- item ${position + 1} ---\n"
+            if (position > 0) {
+                if (!text.startsWith(ITEM_SEPARATOR, labelStart)) return false
+                labelStart += ITEM_SEPARATOR.length
+            }
+            if (!text.startsWith(label, labelStart)) return false
+            if (item.startOffset != labelStart + label.length) return false
+            labelStart = item.endOffset
+        }
+        return labelStart == text.length
     }
 
     /**
@@ -191,6 +221,9 @@ object WindowItems {
     private val CANONICAL_UUID =
         Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 }
+
+/** What the analyzer writes between one item's text and the next item's label. */
+private const val ITEM_SEPARATOR = "\n\n"
 
 /** Chunk metadata key under which the analyzer stores the id of the window's source. */
 private const val SOURCE_ID_KEY = "source_id"
