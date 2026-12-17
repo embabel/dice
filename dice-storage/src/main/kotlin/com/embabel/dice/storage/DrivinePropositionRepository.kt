@@ -420,7 +420,7 @@ class DrivinePropositionRepository(
         // is there, when another writer changed the winner in between.
         // Grounding is unioned in the same checked write, so a concurrent writer's grounding is read
         // again on a refused save rather than overwritten.
-        val revisedWinner = reviseChecked(winner.id) { current ->
+        val revise = { current: Proposition ->
             requireSameClaim(current)
             val held = current.provenanceEntries.toHashSet()
             val novel = incomingEntries.filterNot(held::contains)
@@ -430,11 +430,20 @@ class DrivinePropositionRepository(
             if (grounded.isNotEmpty()) revised = revised.withGrounding(grounded)
             revised
         }
-            // The winner was deleted in between: make it again, as an unchecked save does, with the
-            // union of its grounding and the incoming grounding.
-            ?: return persistValidated(winner.withProvenanceEntries(novelEntries).withGrounding(novelGrounding))
-        persistBeyondNode(revisedWinner)
-        return findById(winner.id) ?: revisedWinner
+        repeat(STALE_SAVE_ATTEMPTS) {
+            val revisedWinner = reviseChecked(winner.id, revise = revise)
+            if (revisedWinner != null) {
+                persistBeyondNode(revisedWinner)
+                return findById(winner.id) ?: revisedWinner
+            }
+            // The winner was deleted in between: make it again, with the union of its grounding and
+            // the incoming grounding, but only while no node has its id. If another writer made it
+            // again first, its copy stays, and the next time round merges into it with a checked save.
+            val remade = winner.withProvenanceEntries(novelEntries).withGrounding(novelGrounding)
+            if (createNode(remade)) return persistBeyondNode(remade)
+            logger.debug("Dedup: {} was made again by another writer; merging into that copy", winner.id)
+        }
+        throw StaleObjectException(PropositionView::class.java, winner.id, "", null, false, false, null, false)
     }
 
     /**
@@ -543,6 +552,15 @@ class DrivinePropositionRepository(
     ) {
         graphObjectManager.save(PropositionGraphMapper.toView(proposition, embedding, stamp), REPLACE_MENTIONS)
     }
+
+    /**
+     * The node-and-mentions write for a node that must not exist yet. It writes only when no node has
+     * the proposition's id, so it never overwrites what another writer made meanwhile.
+     *
+     * @return false, having written nothing, when a node with that id is already there
+     */
+    private fun createNode(proposition: Proposition): Boolean =
+        graphObjectManager.create(PropositionGraphMapper.toView(proposition, embeddingFor(proposition))) != null
 
     /** What a save writes outside the view, after [saveNode]: stale metadata keys and evidence. */
     private fun persistBeyondNode(proposition: Proposition): Proposition {

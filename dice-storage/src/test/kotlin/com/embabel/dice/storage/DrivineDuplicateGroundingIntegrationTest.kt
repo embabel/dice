@@ -473,6 +473,165 @@ class DrivineDuplicateGroundingIntegrationTest {
         assertEquals(0L, nodesWithId(incoming.id), "the incoming id has no node")
     }
 
+    /**
+     * Writers A and B each find the stored fact W and go to merge their grounding into it. W is
+     * deleted before either loads it again, so both make W again. B makes it first and commits, then
+     * A makes it. A must not overwrite B's copy: it reloads W and merges into it, so W ends with the
+     * grounding and evidence of both writers.
+     */
+    @Test
+    fun `E14 two writers that both find the winner deleted each keep their grounding`() {
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
+        val eA = evidence("https://example.com/dup-grounding/a")
+        val eB = evidence("https://example.com/dup-grounding/b")
+        val bFoundW = CountDownLatch(1)
+        val releaseB = CountDownLatch(1)
+        val bThread = Executors.newSingleThreadExecutor()
+        val helper = Executors.newSingleThreadExecutor()
+        val deleter = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val writerB = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val bLoads = AtomicInteger()
+        writerB.beforeCheckedLoad = {
+            if (bLoads.incrementAndGet() == 1) {
+                bFoundW.countDown()
+                assertTrue(releaseB.await(60, TimeUnit.SECONDS), "B is let go while A makes W again")
+            }
+        }
+        val aLoads = AtomicInteger()
+        var bResult: java.util.concurrent.Future<String>? = null
+        val aEmbeds = AtomicInteger()
+        val letBRecreateFirst = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                // A's first embed after its load found W gone is the one for its own remake of W.
+                if (aLoads.get() >= 1 && aEmbeds.getAndIncrement() == 0) {
+                    releaseB.countDown()
+                    bResult!!.get(60, TimeUnit.SECONDS)
+                }
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, letBRecreateFirst, transactionManager)
+        writerA.beforeCheckedLoad = {
+            if (aLoads.incrementAndGet() == 1) {
+                assertTrue(bFoundW.await(60, TimeUnit.SECONDS), "B must have found W first")
+                // Deleted on another thread, so it commits rather than joining A's transaction.
+                assertTrue(helper.submit<Boolean> { deleter.delete(stored.id) }.get(60, TimeUnit.SECONDS))
+            }
+        }
+        val returnedA = try {
+            bResult = bThread.submit<String> {
+                writerB.save(prop(grounding = listOf("gB"), provenance = listOf(eB))).id
+            }
+            writerA.save(prop(grounding = listOf("gA"), provenance = listOf(eA)))
+        } finally {
+            releaseB.countDown()
+            bThread.shutdown()
+            helper.shutdownNow()
+        }
+
+        assertEquals(stored.id, bResult!!.get(60, TimeUnit.SECONDS))
+        assertEquals(stored.id, returnedA.id)
+        assertTrue(aEmbeds.get() >= 1, "A must have made W again")
+        val winner = repository.findById(stored.id)!!
+        assertEquals(listOf("g1", "gB", "gA"), winner.grounding, "neither writer's grounding is overwritten")
+        assertEquals(setOf(e1, eB, eA), winner.provenanceEntries.toSet())
+        assertEquals(1L, edgeCount(stored.id, "HAS_MENTION"))
+        assertEquals(1, nodesWithText())
+    }
+
+    /**
+     * Writer A finds S and loads it to merge g2. While A embeds, between that load and its checked
+     * save, another writer rewrites S's text and commits. A's save is refused as stale, and the retry's
+     * load sees the new text, so g2 goes onto a fresh node with the old text rather than onto the
+     * rewritten claim.
+     */
+    @Test
+    fun `E15 a rewrite committed while A embeds forces a stale retry that attaches nothing to it`() {
+        val alice = "Alice works at Acme"
+        val bob = "Bob left Acme"
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1), text = alice))
+        val stampBefore = stampOf(stored.id)
+        val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+        val loads = AtomicInteger()
+        val rewrites = AtomicInteger()
+        val rewriteWhileEmbedding = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                if (loads.get() == 1 && rewrites.getAndIncrement() == 0) {
+                    // Commits on another thread, because on A's thread the save would join A's transaction.
+                    executor.submit { other.save(other.findById(stored.id)!!.copy(text = bob)) }.get(60, TimeUnit.SECONDS)
+                }
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, rewriteWhileEmbedding, transactionManager)
+        writerA.beforeCheckedLoad = { loads.incrementAndGet() }
+
+        val returned = try {
+            writerA.save(prop(grounding = listOf("g2"), provenance = listOf(e1), text = alice))
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(1, rewrites.get(), "the rewrite committed once, during A's embed")
+        assertTrue(loads.get() >= 2, "the refused save is retried with a new load; loads=${loads.get()}")
+        val rewritten = repository.findById(stored.id)!!
+        assertEquals(bob, rewritten.text)
+        assertEquals(listOf("g1"), rewritten.grounding, "the rewritten claim must not get g2")
+        assertTrue(stampBefore != stampOf(stored.id))
+        assertEquals(1, nodesWithText(alice), "the old text is held by a new node")
+        val fresh = repository.findById(idOfNodeWithText(alice))!!
+        assertEquals(fresh.id, returned.id)
+        assertTrue(fresh.id != stored.id)
+        assertEquals(listOf("g2"), fresh.grounding)
+    }
+
+    /**
+     * W carries an empty stamp, which no Drivine write gives a node. Writer A loads W to merge g2, and
+     * while A embeds, another writer adds g9 and commits. A's save is still refused and tried again,
+     * so g9 survives: the empty stamp is checked like any other.
+     */
+    @Test
+    fun `E16 a winner with an empty stamp is still merged with a checked save`() {
+        val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
+        persistenceManager.execute(
+            QuerySpecification.withStatement("MATCH (p:Proposition {id: \$id}) SET p.`__drivine.stamp` = ''")
+                .bind(mapOf("id" to stored.id)),
+        )
+        assertEquals("", stampOf(stored.id))
+        val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+        val loads = AtomicInteger()
+        val writes = AtomicInteger()
+        val writeWhileEmbedding = object : EmbeddingService by embeddingService {
+            override fun embed(text: String): FloatArray {
+                if (loads.get() >= 1 && writes.getAndIncrement() == 0) {
+                    // Commits on another thread, because on A's thread the save would join A's transaction.
+                    executor.submit {
+                        val current = other.findById(stored.id)!!
+                        other.save(current.copy(grounding = current.grounding + "g9"))
+                    }.get(60, TimeUnit.SECONDS)
+                }
+                return embeddingService.embed(text)
+            }
+        }
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, writeWhileEmbedding, transactionManager)
+        writerA.beforeCheckedLoad = { loads.incrementAndGet() }
+
+        val returned = try {
+            writerA.save(prop(grounding = listOf("g2"), provenance = listOf(e2)))
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(1, writes.get(), "the other writer committed once, during A's embed")
+        assertEquals(stored.id, returned.id)
+        val reloaded = repository.findById(stored.id)!!
+        assertEquals(listOf("g1", "g9", "g2"), reloaded.grounding, "the other writer's g9 is not overwritten")
+        assertEquals(setOf(e1, e2), reloaded.provenanceEntries.toSet())
+        assertEquals(1, nodesWithText())
+    }
+
     /** Saves S (grounding g1, entry e1), then P with a new id (grounding g2, entry e2). */
     private fun collapseSecondOntoFirst(): Pair<Proposition, Proposition> {
         val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))
