@@ -675,6 +675,56 @@ class DrivineDuplicateGroundingIntegrationTest {
         assertEquals(1, nodesWithText())
     }
 
+    /**
+     * Writer A inserts P with the text alice and finds W, which holds that text. Just before A loads
+     * W again to merge, another writer rewrites W to bob, saves a proposition of its own under P's id
+     * with the text carol and grounding g9, and commits. A sees W was rewritten and looks again.
+     * Nothing holds alice now, but P's id is taken. A set out to insert P, so it must not write over
+     * the other writer's proposition: it fails as stale, and P still reads carol with g9.
+     */
+    @Test
+    fun `E18 an insert that looks again after its duplicate is rewritten leaves a proposition made under its id alone`() {
+        val alice = "Alice works at Acme"
+        val bob = "Bob left Acme"
+        val carol = "Carol works at Acme"
+        val winner = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1), text = alice))
+        val incoming = prop(grounding = listOf("g2"), provenance = listOf(e2), text = alice)
+        val other = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+        val writerA = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager)
+        val loads = AtomicInteger()
+        writerA.beforeCheckedLoad = {
+            if (loads.incrementAndGet() == 1) {
+                // Commits on another thread, because on A's thread the save would join A's transaction.
+                executor.submit {
+                    other.save(other.findById(winner.id)!!.copy(text = bob))
+                    other.save(incoming.copy(text = carol, grounding = listOf("g9"), provenanceEntries = emptyList()))
+                }.get(60, TimeUnit.SECONDS)
+            }
+        }
+
+        val outcome = try {
+            runCatching { writerA.save(incoming) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(1, loads.get(), "A reached its checked load once, and the second look found no duplicate")
+        val claimed = repository.findById(incoming.id)!!
+        assertEquals(carol, claimed.text, "A must not write over the proposition under P's id")
+        assertEquals(listOf("g9"), claimed.grounding)
+        assertEquals(emptyList<ProvenanceEntry>(), claimed.provenanceEntries)
+        assertTrue(
+            outcome.exceptionOrNull() is StaleObjectException,
+            "a taken id is a conflict; got ${outcome.exceptionOrNull() ?: outcome.getOrNull()}",
+        )
+        val rewritten = repository.findById(winner.id)!!
+        assertEquals(bob, rewritten.text)
+        assertEquals(listOf("g1"), rewritten.grounding)
+        assertEquals(0, nodesWithText(alice), "nothing of A's save was written")
+        assertEquals(emptyList<String>(), repository.findByGrounding("g2").map { it.id })
+    }
+
     /** Saves S (grounding g1, entry e1), then P with a new id (grounding g2, entry e2). */
     private fun collapseSecondOntoFirst(): Pair<Proposition, Proposition> {
         val stored = repository.save(prop(grounding = listOf("g1"), provenance = listOf(e1)))

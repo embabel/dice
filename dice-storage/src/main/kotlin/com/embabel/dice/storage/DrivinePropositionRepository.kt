@@ -289,12 +289,7 @@ class DrivinePropositionRepository(
         }
     }
 
-    private fun findOrPersist(
-        proposition: Proposition,
-        contextId: String,
-        text: String,
-        reselected: Boolean = false,
-    ): Proposition {
+    private fun findOrPersist(proposition: Proposition, contextId: String, text: String): Proposition {
         val existingId = findDuplicateId(proposition)
         val existing = existingId?.let(::findById)
         val isUpdate = existsById(proposition.id)
@@ -308,7 +303,7 @@ class DrivinePropositionRepository(
                 "Dedup: proposition already present as {} in context {} — reusing: '{}'",
                 existingId, contextId, text,
             )
-            mergeIntoDuplicate(existing, proposition, reselected)
+            mergeIntoDuplicate(existing, proposition, reselected = false)
         } else {
             // An update lands on its own node even when a same-text sibling exists. If that sibling is
             // also ACTIVE, this mints a second live copy of the same fact (only reachable without the
@@ -370,8 +365,25 @@ class DrivinePropositionRepository(
                 throw StaleObjectException(PropositionView::class.java, winner.id, "", null, false, false, null, false)
             }
             logger.debug("Dedup: {} no longer has the text it was found by; looking again: '{}'", winner.id, text)
-            findOrPersist(proposition, contextId, text, reselected = true)
+            reselectInsert(proposition, text)
         }
+    }
+
+    /**
+     * The second look for an insert whose duplicate was rewritten. The proposition was new when the
+     * save began, and it stays an insert here: by now another writer may have made a different
+     * proposition under its id, and that one must not be written over. So with no duplicate left, the
+     * proposition is only created while its id is free, and a taken id fails the save as stale.
+     */
+    private fun reselectInsert(proposition: Proposition, text: String): Proposition {
+        val existing = findDuplicateId(proposition)?.let(::findById)
+        if (existing != null) return mergeIntoDuplicate(existing, proposition, reselected = true)
+        validateSourceIdentities(proposition.provenanceEntries)
+        if (!createNode(proposition)) {
+            logger.debug("Dedup: id {} was taken by another writer; not saving over it: '{}'", proposition.id, text)
+            throw StaleObjectException(PropositionView::class.java, proposition.id, "", null, false, false, null, false)
+        }
+        return persistBeyondNode(proposition)
     }
 
     /** Raised before any write when a duplicate's context or text no longer matches the incoming proposition. */
