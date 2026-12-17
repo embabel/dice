@@ -193,8 +193,10 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * repeat earlier text at other positions, or whose text moved from one item into the next,
      * is still analysed.
      *
-     * The chunk id comes from [windowChunkId], so analysing the same window again after a failed
-     * store gives the same id, and revision treats claims already stored from it as a replay.
+     * The chunk id comes from [windowChunkId] over the same key, so analysing the same window again
+     * after a failed store gives the same id, and revision treats claims already stored from it as
+     * a replay. A window whose text moved from one item into the next gets a new id, so a fact the
+     * model names no item for counts as new evidence there.
      *
      * @param source The source to read the window from.
      * @param context The context the window is analysed in.
@@ -245,17 +247,8 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         }
         val text = textBuilder.toString()
 
-        // The ids, the item boundaries and the text all go into the hash. Without the ids, equal
-        // text at other positions would look like a repeat. Without the boundaries, an edit that
-        // moves text from one item into the next can leave the text and ids unchanged.
-        val hashKey = StringBuilder()
-        windowItems.forEach {
-            val id = it.getValue("id") as String
-            hashKey.append(id.length).append(':').append(id)
-                .append(':').append(it.getValue("start")).append(':').append(it.getValue("end")).append('\n')
-        }
-        hashKey.append(text)
-        val contentHash = contentHasher.hash(hashKey.toString())
+        val key = windowKey(windowItems, text)
+        val contentHash = contentHasher.hash(key)
         if (historyStore.isProcessed(HashKey(context.contextId, contentHash))) {
             logger.debug("Content already processed (hash: {})", contentHash.take(8))
             return null
@@ -264,7 +257,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         val chunk = Chunk.Companion.create(
             text = text,
             parentId = source.id,
-            id = windowChunkId(context, source.id, startIndex, endIndex, text),
+            id = windowChunkId(context, source.id, startIndex, endIndex, key),
             metadata = mapOf(
                 "source_type" to "incremental",
                 "source_id" to source.id,
@@ -274,6 +267,28 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
             )
         )
         return PreparedWindow(startIndex, endIndex, contentHash, chunk)
+    }
+
+    /**
+     * Builds the key that says what a window holds: each item's grounding id, length-prefixed, with
+     * where the item starts and ends in the text, then the text itself.
+     *
+     * Both the already-processed hash and the chunk id come from this key. Without the ids, equal
+     * text at other positions would look like a repeat. Without the boundaries, an edit that moves
+     * text from one item into the next can leave the text and ids unchanged.
+     *
+     * @param windowItems The window's item entries, in order.
+     * @param text The formatted text of the window.
+     * @return The key.
+     */
+    private fun windowKey(windowItems: List<Map<String, Any>>, text: String): String {
+        val key = StringBuilder()
+        windowItems.forEach {
+            val id = it.getValue("id") as String
+            key.append(id.length).append(':').append(id)
+                .append(':').append(it.getValue("start")).append(':').append(it.getValue("end")).append('\n')
+        }
+        return key.append(text).toString()
     }
 
     /**
@@ -328,16 +343,18 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     /**
      * Derives a chunk id from the window itself, so the same window always gets the same id.
      *
-     * The id is a SHA-256 of the context, the source id, the window bounds and the text, shaped as
-     * a version 8 UUID. Each field is length-prefixed so two different windows cannot run together
-     * into the same input. Strings are hashed as their UTF-16 code units, because a UTF-8 encoder
-     * turns a lone surrogate into `?` and two different strings would hash the same.
+     * The id is a SHA-256 of the context, the source id, the window bounds and the window key from
+     * [windowKey], shaped as a version 8 UUID. The key holds the item boundaries as well as the
+     * text, so moving text from one item into the next changes the id. Each field is
+     * length-prefixed so two different windows cannot run together into the same input. Strings
+     * are hashed as their UTF-16 code units, because a UTF-8 encoder turns a lone surrogate into
+     * `?` and two different strings would hash the same.
      *
      * @param context The context the window is analysed in.
      * @param sourceId The id of the source the window comes from.
      * @param startIndex The first item in the window.
      * @param endIndex The item after the last one in the window.
-     * @param text The formatted text of the window.
+     * @param windowKey The window's item ids, item boundaries and text, from [windowKey].
      * @return The chunk id.
      */
     private fun windowChunkId(
@@ -345,7 +362,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         sourceId: String,
         startIndex: Int,
         endIndex: Int,
-        text: String,
+        windowKey: String,
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         // A small buffer, flushed as it fills, so hashing a large window does not copy it whole.
@@ -367,7 +384,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         field(sourceId)
         field(startIndex.toString())
         field(endIndex.toString())
-        field(text)
+        field(windowKey)
         val hash = ByteBuffer.wrap(digest.digest())
         val most = (hash.long and VERSION_MASK.inv()) or VERSION_8
         val least = (hash.long and VARIANT_MASK.inv()) or VARIANT_RFC
@@ -376,7 +393,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
 }
 
 /** Bumped if the inputs to the window chunk id ever change, so old and new ids cannot clash. */
-private const val WINDOW_CHUNK_ID_VERSION = "dice-incremental-window-v1"
+private const val WINDOW_CHUNK_ID_VERSION = "dice-incremental-window-v2"
 private const val WINDOW_CHUNK_ID_BUFFER_BYTES = 8192
 private const val VERSION_MASK = 0xF000L
 private const val VERSION_8 = 0x8000L

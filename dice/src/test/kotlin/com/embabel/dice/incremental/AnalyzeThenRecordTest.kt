@@ -46,8 +46,9 @@ import java.util.UUID
  * L1  After a successful call, a second call on the same unchanged source returns null.
  * J1  analyzeThenRecord is synthetic in bytecode, so Java source cannot call it.
  * C1  A window analysed again after a failed store gets the same chunk id as the first attempt.
- * C2  The chunk id is a UUID that depends only on the context, the source id, the window bounds
- *     and the window text, so a fresh analyzer and history store give the same id.
+ * C2  The chunk id is a UUID that depends only on the context, the source id, the window bounds,
+ *     the window's item ids and boundaries, and the window text, so a fresh analyzer and history
+ *     store give the same id.
  * C3  Windows that differ in context, source id, text or bounds get different chunk ids, including
  *     strings the UTF-8 encoder would map to the same bytes.
  * C4  The chunk id for a known window is pinned, so a change to how it is derived fails a test.
@@ -370,6 +371,6 @@ class AnalyzeThenRecordTest {
 
         assertEquals(8, id.version())
         assertEquals(2, id.variant())
-        assertEquals("6accb973-ee48-88ca-9321-b6586d114761", id.toString())
+        assertEquals("33e395c3-901c-86dd-8497-c568f7030912", id.toString())
     }
 }
