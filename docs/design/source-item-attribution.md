@@ -45,7 +45,7 @@ Attribution makes the source item, such as one message, the unit of evidence.
 ### Items
 
 `IncrementalSource.itemId(index)` defaults to `"<source id>#<index>"`, where the index is the
-absolute position in the source (`IncrementalSource.kt:60`). A blank id, or one repeated inside a
+absolute position in the source (`IncrementalSource.kt:69`). A blank id, or one repeated inside a
 window, is rejected (`AbstractIncrementalAnalyzer.kt:226-234`). There is no length limit.
 
 Each item has a grounding id, `WindowItems.groundingId(contextId, sourceId, itemId)`
