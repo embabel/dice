@@ -61,6 +61,11 @@ import java.util.UUID
  * B1  A batch is triggerInterval new items, capped at windowSize. The earlier items give way when
  *     the window is full, so a first batch that fills the window is read whole.
  * B2  With triggerInterval 0 a batch is everything waiting, up to windowSize items.
+ * B3  The earlier items fill the room the batch actually read leaves, so a short batch (trigger 0,
+ *     or analyzeNow with fewer items waiting than the trigger) still shows earlier items.
+ * B4  The largest allowed windowSize does not overflow when working out where a batch ends.
+ * F1  A formatter that changes the list it is given cannot move items between the earlier text
+ *     and the new text.
  */
 class AnalyzeThenRecordTest {
 
@@ -86,11 +91,12 @@ class AnalyzeThenRecordTest {
     private class RecordingAnalyzer(
         store: ChunkHistoryStore,
         config: WindowConfig = WindowConfig(),
-    ) : AbstractIncrementalAnalyzer<String, String>(
-        historyStore = store,
-        formatter = object : IncrementalSourceFormatter<String> {
+        formatter: IncrementalSourceFormatter<String> = object : IncrementalSourceFormatter<String> {
             override fun format(items: List<String>): String = items.joinToString("\n")
         },
+    ) : AbstractIncrementalAnalyzer<String, String>(
+        historyStore = store,
+        formatter = formatter,
         config = config,
     ) {
         val chunks = mutableListOf<Chunk>()
@@ -427,6 +433,81 @@ class AnalyzeThenRecordTest {
 
         assertEquals(listOf("a\nb\nc", "d\ne"), analyzer.chunks.map { it.text })
         assertEquals(5, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
+    }
+
+    @Test
+    fun `B3 with triggerInterval 0 a short batch still shows the earlier items`() {
+        val config = WindowConfig(windowSize = 4, overlapSize = 2, triggerInterval = 0)
+        val analyzer = RecordingAnalyzer(InMemoryChunkHistoryStore(), config)
+        val source = ListSource("src", mutableListOf("Alice joined Acme."))
+        assertNotNull(analyzer.analyze(source, context))
+        source.items += "She works in Paris."
+
+        assertNotNull(analyzer.analyze(source, context))
+
+        val second = analyzer.chunks[1]
+        assertEquals("She works in Paris.", second.text)
+        assertEquals("Alice joined Acme.", second.metadata[AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY])
+    }
+
+    @Test
+    fun `B3 analyzeNow with fewer items waiting than the trigger still shows the earlier items`() {
+        val store = InMemoryChunkHistoryStore()
+        val config = WindowConfig(windowSize = 4, overlapSize = 2, triggerInterval = 4)
+        val analyzer = RecordingAnalyzer(store, config)
+        val source = ListSource("src", fourItems.toMutableList())
+        assertNotNull(analyzer.analyze(source, context))
+        source.items += "e"
+
+        assertNotNull(analyzer.analyzeNow(source, context))
+
+        val forced = analyzer.chunks[1]
+        assertEquals("e", forced.text)
+        assertEquals("c\nd", forced.metadata[AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY])
+        assertEquals(5, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
+    }
+
+    @Test
+    fun `B4 the largest windowSize does not overflow on the second batch`() {
+        val store = InMemoryChunkHistoryStore()
+        val config = WindowConfig(windowSize = Int.MAX_VALUE, overlapSize = 1, triggerInterval = 0)
+        val analyzer = RecordingAnalyzer(store, config)
+        val source = ListSource("src", mutableListOf("a"))
+        assertNotNull(analyzer.analyze(source, context))
+        source.items += "b"
+
+        assertNotNull(analyzer.analyze(source, context))
+
+        assertEquals("b", analyzer.chunks[1].text)
+        assertEquals("a", analyzer.chunks[1].metadata[AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY])
+        assertEquals(2, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
+    }
+
+    @Test
+    fun `F1 a formatter that reverses its input does not swap earlier and new items`() {
+        val reversing = object : IncrementalSourceFormatter<String> {
+            override fun format(items: List<String>): String {
+                java.util.Collections.reverse(items)
+                return items.joinToString("\n")
+            }
+        }
+        val mutableSource = object : IncrementalSource<String> {
+            val items = mutableListOf("A")
+            override val id = "src"
+            override val size: Int get() = items.size
+            override fun getItems(start: Int, end: Int): List<String> = ArrayList(items.subList(start, end))
+        }
+        val store = InMemoryChunkHistoryStore()
+        val config = WindowConfig(windowSize = 4, overlapSize = 1, triggerInterval = 1)
+        val analyzer = RecordingAnalyzer(store, config, reversing)
+        assertNotNull(analyzer.analyze(mutableSource, context))
+        mutableSource.items += "B"
+
+        assertNotNull(analyzer.analyze(mutableSource, context))
+
+        assertEquals("B", analyzer.chunks[1].text)
+        assertEquals("A", analyzer.chunks[1].metadata[AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY])
+        assertEquals(2, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
     }
 
     @Test

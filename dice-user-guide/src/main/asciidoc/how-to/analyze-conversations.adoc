@@ -168,8 +168,12 @@ A failure that reaches the caller lets a host transaction roll back. For one-tim
 chunk history in the same transactional store as the claims. The Drivine stores do this. Call
 `extractPropositions` inside a transaction. Without a transaction, a write that fails part way is
 retried. Each window reads a fixed batch of new items, `triggerInterval` of them, capped at
-`windowSize`. Earlier items shown for context fill whatever room is left. Its chunk id is derived from the context, the source id and where that
-batch starts, so a retry has the same chunk id and reads the same text even if the source has grown. With revision on, a claim
+`windowSize`. Earlier items shown for context fill whatever room the batch leaves, so a shorter
+batch, with `triggerInterval` 0 or from `analyzeNow`, shows more of them. When `triggerInterval` is
+larger than `windowSize`, each event reads `windowSize` new items and the rest wait until another
+full `triggerInterval` of items has arrived. A window's chunk id is derived from the context, the
+source id and where its batch starts, so a retry has the same chunk id and reads the same text even
+if the source has grown. With revision on, a claim
 the failed write already stored then comes back as a replay, as long as the reviser matches it to
 the stored claim and the retry carries the same source locator and source revision. Without
 revision, the retry saves that claim again, and the repository decides whether that makes a
@@ -184,6 +188,13 @@ saved is reinforced again:
 * `triggerInterval` or `windowSize` changed between the failed attempt and the retry.
 * `triggerInterval` is 0. Every call then reads whatever is waiting, up to `windowSize` items, so a
 retry over a source that has grown reads a longer batch.
+
+Do not mix incremental analysis and `PropositionPipeline.processOnce` on the same source id and
+chunk history store. The analyzer's history record names each batch by its chunk id as well as its
+text, so `processOnce` no longer recognises text the analyzer has already processed. It extracts
+that text again, a claim the analyzer saved can be reinforced a second time, and the record
+`processOnce` writes can move the source's bookmark, so the analyzer may read items it already
+read. Give `processOnce` its own source id or its own chunk history store.
 
 The chunk history store's latest bookmark for a source decides where the next batch starts. If the
 store returns an older bookmark than one it has already written, the batch it points at is already
@@ -219,7 +230,8 @@ earlier items in `chunk.metadata["preceding_text"]`, whose key is
 `AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY`. The chunk has no `preceding_text` entry when there
 are no earlier items. The default prompt shows that text in its own block and tells the model not
 to extract from it, not even a request to remember something, because that text was analysed
-already. A custom template that reads only `chunk.text` loses the context. One that wants it has to
+already. It does this only for chunks whose `source_type` metadata is `incremental`, which the
+analyzer sets, so a `preceding_text` entry on any other chunk is never shown to the model. A custom template that reads only `chunk.text` loses the context. One that wants it has to
 render `preceding_text` itself and tell the model not to extract from it, or the claims in it are
 counted a second time.
 

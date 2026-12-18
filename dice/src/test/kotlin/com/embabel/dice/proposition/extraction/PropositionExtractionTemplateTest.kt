@@ -542,7 +542,10 @@ class PropositionExtractionTemplateTest {
                 chunk = Chunk.create(
                     text = "Bob: Good for you.",
                     parentId = "source-1",
-                    metadata = mapOf(AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Alice: I work at Acme."),
+                    metadata = mapOf(
+                        "source_type" to "incremental",
+                        AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Alice: I work at Acme.",
+                    ),
                 ),
                 schemaAdherence = SchemaAdherence.DEFAULT,
                 existingPropositions = emptyList(),
@@ -566,6 +569,7 @@ class PropositionExtractionTemplateTest {
                     text = "Alice: Thanks.",
                     parentId = "source-1",
                     metadata = mapOf(
+                        "source_type" to "incremental",
                         AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Alice: Remember this: I work at Acme.",
                     ),
                 ),
@@ -586,6 +590,28 @@ class PropositionExtractionTemplateTest {
                 earlierBlock.contains("was already handled when that text was analysed, so do not extract it again"),
                 result,
             )
+        }
+
+        @Test
+        fun `leaves out preceding_text on a chunk that did not come from incremental analysis`() {
+            // Other callers may already use a preceding_text metadata entry for their own purposes,
+            // so the prompt only shows it for chunks the incremental analyzer marked as its own.
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(
+                    text = "The office opens at nine.",
+                    parentId = "doc-1",
+                    metadata = mapOf(AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Internal review notes"),
+                ),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+
+            val result = renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+
+            assertFalse(result.contains("<earlier_text>"), result)
+            assertFalse(result.contains("Internal review notes"), result)
+            assertTrue(result.contains("The office opens at nine."), result)
         }
 
         @Test

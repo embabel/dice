@@ -646,6 +646,11 @@ class PropositionPipeline private constructor(
      * With a history store, it records the text as processed in that store once extraction succeeds.
      * It saves no propositions and no entities.
      *
+     * Don't use the same source id and history store here as an incremental analyzer does. The
+     * analyzer keys its history by chunk id as well as text, so this method won't see that the
+     * text was already analysed. It extracts it again, which can reinforce a claim a second time,
+     * and the record it writes can move the analyzer's bookmark for that source.
+     *
      * @param text The text to process
      * @param sourceId Identifier for the source (used for chunk metadata and bookmark tracking)
      * @param context Analysis context with schema, entity resolver, etc.
