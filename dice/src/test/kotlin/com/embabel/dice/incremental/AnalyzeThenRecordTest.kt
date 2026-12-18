@@ -35,8 +35,9 @@ import java.util.UUID
  * Contract for AbstractIncrementalAnalyzer.analyzeThenRecord and the analyze behaviour it shares.
  *
  * R1  The source must have at least triggerInterval new items past the bookmark to be analysed.
- * R2  The batch must not already be recorded to be analysed. The recorded hash covers the source
- *     id, where the batch starts and the window text.
+ * R2  The batch must not already be recorded to be analysed. The recorded hash covers the batch's
+ *     chunk id and the window text, so it never matches a hash of text alone, and two sources whose
+ *     ids only UTF-8 would confuse are both analysed.
  * E1  When the window is ready and new, the result of processChunk is returned.
  * E2  The result is handed to the store before anything is recorded.
  * E3  If the store throws, nothing is recorded, onProcessed is not called, and the exception
@@ -57,6 +58,9 @@ import java.util.UUID
  * W1  analyzeNow with no new items past the bookmark returns null and runs nothing.
  * W2  A window never reads more than windowSize items, earlier items included, even when
  *     overlapSize leaves no room for new ones.
+ * B1  A batch is triggerInterval new items, capped at windowSize. The earlier items give way when
+ *     the window is full, so a first batch that fills the window is read whole.
+ * B2  With triggerInterval 0 a batch is everything waiting, up to windowSize items.
  */
 class AnalyzeThenRecordTest {
 
@@ -114,17 +118,11 @@ class AnalyzeThenRecordTest {
     }
 
     /**
-     * The history key the analyzer records for one batch: the source id, where the batch starts
-     * and the window text, each prefixed with its length. Spelled out here so a change to the
-     * format fails a test.
+     * The history key the analyzer records for one batch: the batch's chunk id, a newline, then the
+     * window text. Spelled out here so a change to the format fails a test.
      */
-    private fun hashOf(text: String, sourceId: String = "src", batchStart: Int = 0): HashKey =
-        HashKey(
-            contextId,
-            Sha256ContentHasher.hash(
-                listOf(sourceId, batchStart.toString(), text).joinToString("") { "${it.length}:$it" }
-            ),
-        )
+    private fun hashOf(chunkId: String, text: String): HashKey =
+        HashKey(contextId, Sha256ContentHasher.hash(chunkId + "\n" + text))
 
     private val fourItems = listOf("a", "b", "c", "d")
     private val fourItemText = fourItems.joinToString("\n")
@@ -170,7 +168,7 @@ class AnalyzeThenRecordTest {
         }
 
         assertNull(store.getLastBookmark(BookmarkKey(contextId, "src")))
-        assertEquals(false, store.isProcessed(hashOf(fourItemText)))
+        assertEquals(false, store.isProcessed(hashOf(analyzer.chunks.single().id, fourItemText)))
         assertEquals(emptyList<String>(), analyzer.events)
     }
 
@@ -207,7 +205,7 @@ class AnalyzeThenRecordTest {
         assertEquals(listOf<Any?>(null), bookmarkSeenByStore)
         assertEquals(listOf("store:result-1", "onProcessed:result-1"), analyzer.events)
         assertEquals(4, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
-        assertEquals(true, store.isProcessed(hashOf(fourItemText)))
+        assertEquals(true, store.isProcessed(hashOf(analyzer.chunks.single().id, fourItemText)))
     }
 
     // E1, L1: after success, a second call on the same source returns null and does not
@@ -269,7 +267,7 @@ class AnalyzeThenRecordTest {
 
         assertEquals("result-1", result)
         assertEquals(4, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
-        assertEquals(true, store.isProcessed(hashOf(fourItemText)))
+        assertEquals(true, store.isProcessed(hashOf(analyzer.chunks.single().id, fourItemText)))
         assertEquals(listOf("onProcessed:result-1"), analyzer.events)
     }
 
@@ -348,7 +346,7 @@ class AnalyzeThenRecordTest {
         afterOne.recordProcessed(
             ProcessedChunkRecord(
                 bookmarkKey = BookmarkKey(contextId, "src"),
-                hashKey = hashOf("z"),
+                hashKey = HashKey(contextId, Sha256ContentHasher.hash("z")),
                 startIndex = 0,
                 endIndex = 1,
                 processedAt = java.time.Instant.EPOCH,
@@ -401,5 +399,70 @@ class AnalyzeThenRecordTest {
         }
         assertEquals("c", analyzer.chunks[2].text)
         assertEquals("b", analyzer.chunks[2].metadata[AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY])
+    }
+
+    @Test
+    fun `B1 a first batch that fills the window is read whole, with no room left for earlier items`() {
+        val store = InMemoryChunkHistoryStore()
+        val config = WindowConfig(windowSize = 4, overlapSize = 2, triggerInterval = 4)
+        val analyzer = RecordingAnalyzer(store, config)
+        val source = ListSource("src", fourItems.toMutableList())
+
+        assertNotNull(analyzer.analyze(source, context))
+
+        assertEquals(1, analyzer.chunks.size)
+        assertEquals(fourItemText, analyzer.chunks.single().text)
+        assertEquals(4, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
+        assertTrue(AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY !in analyzer.chunks.single().metadata)
+    }
+
+    @Test
+    fun `B2 with triggerInterval 0 a batch is everything waiting, up to windowSize`() {
+        val store = InMemoryChunkHistoryStore()
+        val config = WindowConfig(windowSize = 3, overlapSize = 1, triggerInterval = 0)
+        val analyzer = RecordingAnalyzer(store, config)
+        val source = ListSource("src", mutableListOf("a", "b", "c", "d", "e"))
+
+        while (analyzer.analyze(source, context) != null) Unit
+
+        assertEquals(listOf("a\nb\nc", "d\ne"), analyzer.chunks.map { it.text })
+        assertEquals(5, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
+    }
+
+    @Test
+    fun `R2 two sources whose ids UTF-8 cannot tell apart are both analysed from one history`() {
+        val store = InMemoryChunkHistoryStore()
+        val analyzer = RecordingAnalyzer(store)
+
+        assertNotNull(analyzer.analyze(ListSource("src?", fourItems.toMutableList()), context))
+        assertNotNull(analyzer.analyze(ListSource("src\uD800", fourItems.toMutableList()), context))
+
+        assertEquals(2, analyzer.chunks.size)
+    }
+
+    @Test
+    fun `R2 a hash of text alone already in the history does not stop a batch`() {
+        val store = InMemoryChunkHistoryStore()
+        // A text-only hash of the window, as older versions recorded, and a text-only hash of the
+        // string an earlier build of this branch hashed for the same batch.
+        val textOnly = listOf(
+            fourItemText,
+            listOf("src", "0", fourItemText).joinToString("") { "${it.length}:$it" },
+        )
+        textOnly.forEachIndexed { i, text ->
+            store.recordProcessed(
+                ProcessedChunkRecord(
+                    bookmarkKey = BookmarkKey(contextId, "elsewhere-$i"),
+                    hashKey = HashKey(contextId, Sha256ContentHasher.hash(text)),
+                    startIndex = 0,
+                    endIndex = 4,
+                    processedAt = java.time.Instant.EPOCH,
+                )
+            )
+        }
+        val analyzer = RecordingAnalyzer(store)
+
+        assertNotNull(analyzer.analyze(ListSource("src", fourItems.toMutableList()), context))
+        assertEquals(1, analyzer.chunks.size)
     }
 }

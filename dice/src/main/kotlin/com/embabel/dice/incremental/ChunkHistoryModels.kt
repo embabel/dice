@@ -93,8 +93,8 @@ data class HashKey(
  * - start the next window with optional overlap ([WindowConfig.overlapSize]) for LLM context
  *
  * Bookmarks complement content-hash deduplication ([ChunkHistoryStore.isProcessed]).
- * For incremental analysis the hash names one batch of one source, from the source id,
- * where the batch starts and the window text, so it stops the same batch being
+ * For incremental analysis the hash names one batch of one source, from the batch's
+ * chunk id and the window text, so it stops the same batch being
  * processed twice. The bookmark stops the analyzer re-scanning from index zero when
  * new items append to the same source.
  *
@@ -147,8 +147,8 @@ data class ProcessedChunkRecord(
 data class WindowConfig(
     /**
      * The most items one window reads, counting the earlier items shown as context and the new
-     * ones together. The batch of new items shrinks to leave room for the earlier items, but
-     * keeps at least one item, and when even that does not fit, fewer earlier items are shown.
+     * ones together. When the batch of new items and the earlier items do not both fit, fewer
+     * earlier items are shown; the batch itself is never cut to make room for them.
      */
     val windowSize: Int = 20,
 
@@ -160,7 +160,13 @@ data class WindowConfig(
 
     /**
      * How many new items must arrive before a window is analysed. It is also how many new items
-     * each window reads, capped at [windowSize] minus [overlapSize] and never fewer than one.
+     * each window reads, capped at [windowSize].
+     *
+     * With 0, any call analyses what is waiting, up to [windowSize] items at a time. A known limit
+     * of that setting: the batch then depends on how many items were there, so a retry after a
+     * failed save over a source that has grown reads a longer batch under the same chunk id, and a
+     * fact the failed attempt saved counts again. The same happens if this value or [windowSize]
+     * changes between a failed attempt and its retry.
      */
     val triggerInterval: Int = 4,
 )

@@ -43,9 +43,11 @@ interface IncrementalAnalyzer<T, R> {
      * Implementations may still skip if content was already processed.
      *
      * In [AbstractIncrementalAnalyzer] a forced call reads a short batch under the same chunk id as
-     * the full batch that starts at the same place. So if the result is saved but the window is not
-     * recorded, a later retry through [analyze] reads more text under that id and a fact the failed
-     * attempt saved counts once more. Prefer [analyze] when a failed save has to be retried safely.
+     * the full batch that starts at the same place. So if facts from it are saved but the window is
+     * not recorded, a later retry through [analyze] reads more text under that id and a fact the
+     * failed attempt saved counts once more. That needs a `processChunk` that saves on its own, or
+     * saves that commit separately from the history record. A caller that saves the returned
+     * result cannot hit it that way, because the window is recorded before the result comes back.
      *
      * @param source The incremental source to analyze
      * @param context Analysis context including schema, entity resolver, etc.

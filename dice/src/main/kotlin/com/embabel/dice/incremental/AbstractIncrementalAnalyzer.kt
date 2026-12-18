@@ -98,13 +98,16 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
 
     /**
      * Analyses whatever new items are waiting, even fewer than [WindowConfig.triggerInterval], and
-     * records the window before it returns. Returns null when there is nothing new.
+     * records the window before it returns. Returns null when there is nothing new, or when this
+     * batch was already processed.
      *
      * A known limit: a short batch read here keeps the chunk id of the full batch that starts at
-     * the same place. If a caller saves what this call found and then fails before the window is
-     * recorded, a later [analyze] after more items arrive reads the longer batch under that same id
-     * with different text, so a fact the failed attempt saved counts once more. The built-in
-     * `IncrementalPropositionExtraction` never calls this method, so it is not affected.
+     * the same place. If facts from it are saved but the window is not recorded, a later [analyze]
+     * after more items arrive reads the longer batch under that same id with different text, so a
+     * fact the failed attempt saved counts once more. That takes a [processChunk] that saves on its
+     * own, or saves that commit separately from the history record. A caller that saves the
+     * returned result cannot hit it that way, because the window is recorded before the result
+     * comes back. The built-in `IncrementalPropositionExtraction` never calls this method.
      */
     override fun analyzeNow(
         source: IncrementalSource<T>,
@@ -208,13 +211,22 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
      * prompt can show them as context without facts from them being counted a second time.
      *
      * The new items are a batch of [WindowConfig.triggerInterval] items, capped at
-     * [WindowConfig.windowSize] minus [WindowConfig.overlapSize] and never fewer than one. The
-     * earlier items are up to [WindowConfig.overlapSize] of them, cut down when needed so the
-     * window never reads more than [WindowConfig.windowSize] items in all. The chunk id comes from
+     * [WindowConfig.windowSize], or with a trigger interval of 0 up to [WindowConfig.windowSize] of
+     * whatever is waiting. The earlier items are up to [WindowConfig.overlapSize] of them, cut down
+     * when needed so the window never reads more than [WindowConfig.windowSize] items in all. The chunk id comes from
      * [windowChunkId] and names the batch by where it starts. So a retry of a full batch from the
      * same bookmark reads the same items under the same id even if the source has grown since, and
      * revision sees the facts the failed attempt saved as a replay. A short batch forced through
      * [analyzeNow] does not get that promise: a later retry reads a longer batch under the same id.
+     * Nor does a retry after [WindowConfig.triggerInterval] or [WindowConfig.windowSize] changed, or
+     * any retry with a trigger interval of 0 over a source that grew, because the batch is then a
+     * different length.
+     *
+     * The history store's latest bookmark decides where the batch starts. If the store hands back an
+     * older bookmark than one it has already written, for example because the clock went backwards
+     * and it orders records by processing time, the batch it points at is already recorded and the
+     * source stays stuck there. Clearing the context's history, or fixing the clock and the record
+     * order, gets it moving again.
      *
      * In the chunk metadata, `start_index` is the first new item and `context_start_index` is where
      * the earlier items begin.
@@ -229,8 +241,13 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
             return null
         }
         // The batch is a fixed number of new items, so its end does not move when the source grows
-        // between a failed attempt and its retry. The trigger guarantees that many are there.
-        val batchSize = max(1, min(config.triggerInterval, config.windowSize - config.overlapSize))
+        // between a failed attempt and its retry. It is never more than triggerInterval, so the
+        // trigger always has a whole batch waiting. With triggerInterval 0 it is up to windowSize
+        // of whatever is there.
+        val batchSize = max(
+            1,
+            if (config.triggerInterval > 0) min(config.triggerInterval, config.windowSize) else config.windowSize,
+        )
         // The earlier items fill whatever room the batch leaves, so the window stays in windowSize.
         val overlapRead = max(0, min(config.overlapSize, config.windowSize - batchSize))
         val startIndex = max(0, lastIndex - overlapRead)
@@ -246,7 +263,12 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         val precedingItems = items.subList(0, newFrom)
         val newItems = items.subList(newFrom, items.size)
 
-        val contentHash = windowContentHash(source.id, lastIndex, formatter.format(items))
+        val chunkId = windowChunkId(context, source.id, lastIndex)
+        // The history hash names this batch of this source through its chunk id, then covers the
+        // text. A hash of text alone would skip a batch that repeats an earlier one word for word,
+        // "ping" twice say, without moving the bookmark, and the source would never get past it.
+        // The chunk id in front also keeps it apart from text-only hashes recorded elsewhere.
+        val contentHash = contentHasher.hash(chunkId + "\n" + formatter.format(items))
         if (historyStore.isProcessed(HashKey(context.contextId, contentHash))) {
             logger.debug("Batch already processed (hash: {})", contentHash.take(8))
             return null
@@ -265,7 +287,7 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         val chunk = Chunk.Companion.create(
             text = formatter.format(newItems),
             parentId = source.id,
-            id = windowChunkId(context, source.id, lastIndex),
+            id = chunkId,
             metadata = metadata,
         )
         return PreparedWindow(startIndex, endIndex, contentHash, chunk)
@@ -319,30 +341,6 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     ) {
         logger.error(message, window.startIndex, window.endIndex, source.id, context.contextId.value, failure)
     }
-
-    /**
-     * Hashes one batch of one source for the history store's record of processed windows.
-     *
-     * The hash covers the source id and where the batch starts as well as the window text. Text
-     * alone is not enough: a short batch can repeat an earlier one word for word, say "ping" and
-     * "pong" said twice, and a text-only hash would then skip that batch on every call without
-     * moving the bookmark, so the source would never get past it. With the source and position in
-     * the hash, the same text in another source or further along is analysed, and only a second
-     * read of the same batch of the same source is skipped. Each part is prefixed with its length
-     * so two different batches cannot run together into the same input.
-     *
-     * @param sourceId The id of the source the window comes from.
-     * @param batchStart The index of the first new item in the window.
-     * @param text The formatted text of everything the window read.
-     * @return The hash to record and check.
-     */
-    private fun windowContentHash(
-        sourceId: String,
-        batchStart: Int,
-        text: String,
-    ): String = contentHasher.hash(
-        listOf(sourceId, batchStart.toString(), text).joinToString("") { "${it.length}:$it" }
-    )
 
     /**
      * Derives a chunk id for the batch of new items a window covers, from where that batch starts.
