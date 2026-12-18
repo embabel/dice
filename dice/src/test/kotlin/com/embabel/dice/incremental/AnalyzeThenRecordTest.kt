@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -34,7 +35,8 @@ import java.util.UUID
  * Contract for AbstractIncrementalAnalyzer.analyzeThenRecord and the analyze behaviour it shares.
  *
  * R1  The source must have at least triggerInterval new items past the bookmark to be analysed.
- * R2  The window must not already be recorded (by content hash) to be analysed.
+ * R2  The batch must not already be recorded to be analysed. The recorded hash covers the source
+ *     id, where the batch starts and the window text.
  * E1  When the window is ready and new, the result of processChunk is returned.
  * E2  The result is handed to the store before anything is recorded.
  * E3  If the store throws, nothing is recorded, onProcessed is not called, and the exception
@@ -52,6 +54,9 @@ import java.util.UUID
  *     strings the UTF-8 encoder would map to the same bytes. Different text from the same batch
  *     start keeps the id.
  * C4  The chunk id for a known window is pinned, so a change to how it is derived fails a test.
+ * W1  analyzeNow with no new items past the bookmark returns null and runs nothing.
+ * W2  A window never reads more than windowSize items, earlier items included, even when
+ *     overlapSize leaves no room for new ones.
  */
 class AnalyzeThenRecordTest {
 
@@ -108,8 +113,18 @@ class AnalyzeThenRecordTest {
         ): String? = analyzeThenRecord(source, context, store)
     }
 
-    private fun hashOf(text: String): HashKey =
-        HashKey(contextId, Sha256ContentHasher.hash(text))
+    /**
+     * The history key the analyzer records for one batch: the source id, where the batch starts
+     * and the window text, each prefixed with its length. Spelled out here so a change to the
+     * format fails a test.
+     */
+    private fun hashOf(text: String, sourceId: String = "src", batchStart: Int = 0): HashKey =
+        HashKey(
+            contextId,
+            Sha256ContentHasher.hash(
+                listOf(sourceId, batchStart.toString(), text).joinToString("") { "${it.length}:$it" }
+            ),
+        )
 
     private val fourItems = listOf("a", "b", "c", "d")
     private val fourItemText = fourItems.joinToString("\n")
@@ -353,5 +368,38 @@ class AnalyzeThenRecordTest {
         assertEquals(8, id.version())
         assertEquals(2, id.variant())
         assertEquals("0a85cfce-1a4b-88cc-8e54-0055d84099fc", id.toString())
+    }
+
+    @Test
+    fun `W1 analyzeNow with no new items returns null and runs nothing`() {
+        val store = InMemoryChunkHistoryStore()
+        val config = WindowConfig(windowSize = 4, overlapSize = 1, triggerInterval = 1)
+        val analyzer = RecordingAnalyzer(store, config)
+        val source = ListSource("src", mutableListOf("Acme", "Thanks"))
+        analyzer.analyze(source, context)
+        analyzer.analyze(source, context)
+
+        val forced = analyzer.analyzeNow(source, context)
+
+        assertNull(forced, "nothing new to analyse")
+        assertEquals(2, analyzer.chunks.size)
+        assertEquals(2, store.getLastBookmark(BookmarkKey(contextId, "src"))?.endIndex)
+    }
+
+    @Test
+    fun `W2 a window reads no more than windowSize items when the overlap fills it`() {
+        val config = WindowConfig(windowSize = 2, overlapSize = 2, triggerInterval = 1)
+        val analyzer = RecordingAnalyzer(InMemoryChunkHistoryStore(), config)
+        val source = ListSource("src", mutableListOf("a", "b", "c", "d"))
+
+        while (analyzer.analyze(source, context) != null) Unit
+
+        assertEquals(4, analyzer.chunks.size, "one new item per window")
+        analyzer.chunks.forEach { chunk ->
+            val read = (chunk.metadata["end_index"] as Int) - (chunk.metadata["context_start_index"] as Int)
+            assertTrue(read <= 2, "window read $read items: ${chunk.metadata}")
+        }
+        assertEquals("c", analyzer.chunks[2].text)
+        assertEquals("b", analyzer.chunks[2].metadata[AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY])
     }
 }

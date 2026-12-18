@@ -31,7 +31,7 @@ import kotlin.math.min
  * Handy base implementation of [IncrementalAnalyzer] providing:
  * - Tracking of what's been processed to avoid re-processing
  * - Windowing with overlap to maintain context
- * - Hash-based deduplication
+ * - A hash of each batch, so the same batch of the same source is not analysed twice
  *
  * Subclasses implement [processChunk] to produce their specific result type.
  *
@@ -96,6 +96,16 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         return result
     }
 
+    /**
+     * Analyses whatever new items are waiting, even fewer than [WindowConfig.triggerInterval], and
+     * records the window before it returns. Returns null when there is nothing new.
+     *
+     * A known limit: a short batch read here keeps the chunk id of the full batch that starts at
+     * the same place. If a caller saves what this call found and then fails before the window is
+     * recorded, a later [analyze] after more items arrive reads the longer batch under that same id
+     * with different text, so a fact the failed attempt saved counts once more. The built-in
+     * `IncrementalPropositionExtraction` never calls this method, so it is not affected.
+     */
     override fun analyzeNow(
         source: IncrementalSource<T>,
         context: SourceAnalysisContext,
@@ -116,11 +126,11 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     /**
      * Analyses the next window like [analyze], hands the result to [store], and records the window
      * only once [store] returns. If [store] throws, nothing is recorded and the exception goes up
-     * to the caller, so the next call analyses again from the same starting point. That window may
-     * end later if the source has grown since. A store or window record that throws an exception
-     * is logged at `error` with the source, its context and the window's item range, because a
-     * window that always fails is analysed again on every call and the caller's exception need not
-     * say which source it was.
+     * to the caller, so the next call analyses again from the same starting point. The retry reads
+     * the same batch of new items even if the source has grown since. A store or window record that
+     * throws an exception is logged at `error` with the source, its context and the window's item
+     * range, because a window that always fails is analysed again on every call and the caller's
+     * exception need not say which source it was.
      *
      * Only Kotlin code in this module can call it. The method is synthetic in bytecode, so Java
      * source cannot see it.
@@ -189,30 +199,41 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     )
 
     /**
-     * Works out the next window and builds its chunk. Returns null when the same text was already
-     * processed.
+     * Works out the next window and builds its chunk. Returns null when there are no new items
+     * past [lastIndex], or when this batch of this source was already processed.
      *
-     * The window reads up to [WindowConfig.overlapSize] items before [lastIndex] as well as the new
-     * items from [lastIndex] on. Only the new items become the chunk text, which is what the
-     * extractor extracts from. The earlier items ride along in the chunk metadata under
-     * [PRECEDING_TEXT_KEY], so the default prompt can show them as context without facts from them
-     * being counted a second time.
+     * The window reads some items before [lastIndex] as well as the new items from [lastIndex] on.
+     * Only the new items become the chunk text, which is what the extractor extracts from. The
+     * earlier items ride along in the chunk metadata under [PRECEDING_TEXT_KEY], so the default
+     * prompt can show them as context without facts from them being counted a second time.
      *
-     * The new items are a batch of [WindowConfig.triggerInterval] items, capped so the window fits
-     * in [WindowConfig.windowSize]. A call made with fewer waiting, through [analyzeNow], takes what
-     * is there. The chunk id comes from [windowChunkId] and names the batch by where it starts. So
-     * a retry from the same bookmark reads the same batch under the same id even if the source has
-     * grown since, and revision sees the facts the failed attempt saved as a replay.
+     * The new items are a batch of [WindowConfig.triggerInterval] items, capped at
+     * [WindowConfig.windowSize] minus [WindowConfig.overlapSize] and never fewer than one. The
+     * earlier items are up to [WindowConfig.overlapSize] of them, cut down when needed so the
+     * window never reads more than [WindowConfig.windowSize] items in all. The chunk id comes from
+     * [windowChunkId] and names the batch by where it starts. So a retry of a full batch from the
+     * same bookmark reads the same items under the same id even if the source has grown since, and
+     * revision sees the facts the failed attempt saved as a replay. A short batch forced through
+     * [analyzeNow] does not get that promise: a later retry reads a longer batch under the same id.
+     *
+     * In the chunk metadata, `start_index` is the first new item and `context_start_index` is where
+     * the earlier items begin.
      */
     private fun prepareWindow(
         source: IncrementalSource<T>,
         context: SourceAnalysisContext,
         lastIndex: Int,
     ): PreparedWindow? {
-        val startIndex = max(0, lastIndex - config.overlapSize)
+        if (lastIndex >= source.size) {
+            logger.debug("Source {} has no new items after {}", source.id, lastIndex)
+            return null
+        }
         // The batch is a fixed number of new items, so its end does not move when the source grows
         // between a failed attempt and its retry. The trigger guarantees that many are there.
         val batchSize = max(1, min(config.triggerInterval, config.windowSize - config.overlapSize))
+        // The earlier items fill whatever room the batch leaves, so the window stays in windowSize.
+        val overlapRead = max(0, min(config.overlapSize, config.windowSize - batchSize))
+        val startIndex = max(0, lastIndex - overlapRead)
         val endIndex = min(source.size, lastIndex + batchSize)
 
         logger.debug(
@@ -225,10 +246,9 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
         val precedingItems = items.subList(0, newFrom)
         val newItems = items.subList(newFrom, items.size)
 
-        // The dedup hash still covers everything the window read, as before.
-        val contentHash = contentHasher.hash(formatter.format(items))
+        val contentHash = windowContentHash(source.id, lastIndex, formatter.format(items))
         if (historyStore.isProcessed(HashKey(context.contextId, contentHash))) {
-            logger.debug("Content already processed (hash: {})", contentHash.take(8))
+            logger.debug("Batch already processed (hash: {})", contentHash.take(8))
             return null
         }
 
@@ -299,6 +319,30 @@ abstract class AbstractIncrementalAnalyzer<T, R>(
     ) {
         logger.error(message, window.startIndex, window.endIndex, source.id, context.contextId.value, failure)
     }
+
+    /**
+     * Hashes one batch of one source for the history store's record of processed windows.
+     *
+     * The hash covers the source id and where the batch starts as well as the window text. Text
+     * alone is not enough: a short batch can repeat an earlier one word for word, say "ping" and
+     * "pong" said twice, and a text-only hash would then skip that batch on every call without
+     * moving the bookmark, so the source would never get past it. With the source and position in
+     * the hash, the same text in another source or further along is analysed, and only a second
+     * read of the same batch of the same source is skipped. Each part is prefixed with its length
+     * so two different batches cannot run together into the same input.
+     *
+     * @param sourceId The id of the source the window comes from.
+     * @param batchStart The index of the first new item in the window.
+     * @param text The formatted text of everything the window read.
+     * @return The hash to record and check.
+     */
+    private fun windowContentHash(
+        sourceId: String,
+        batchStart: Int,
+        text: String,
+    ): String = contentHasher.hash(
+        listOf(sourceId, batchStart.toString(), text).joinToString("") { "${it.length}:$it" }
+    )
 
     /**
      * Derives a chunk id for the batch of new items a window covers, from where that batch starts.

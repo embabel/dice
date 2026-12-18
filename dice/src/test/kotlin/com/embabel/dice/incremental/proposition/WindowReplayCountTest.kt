@@ -28,7 +28,9 @@ import com.embabel.dice.common.PropositionMerged
 import com.embabel.dice.common.PropositionReinforced
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.incremental.AnalysisBookmark
 import com.embabel.dice.incremental.BookmarkKey
+import com.embabel.dice.incremental.ChunkHistoryStore
 import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalSource
 import com.embabel.dice.incremental.IncrementalSourceFormatter
@@ -46,6 +48,7 @@ import com.embabel.dice.text2graph.builder.Person
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -72,7 +75,7 @@ class WindowReplayCountTest {
         triggerInterval: Int = 1,
         sourceId: String = "conv",
         val repository: InMemoryPropositionRepository = InMemoryPropositionRepository(),
-        val historyStore: InMemoryChunkHistoryStore = InMemoryChunkHistoryStore(),
+        val historyStore: ChunkHistoryStore = InMemoryChunkHistoryStore(),
     ) {
         val messages = mutableListOf<String>()
         val events = mutableListOf<DiceEvent>()
@@ -239,7 +242,19 @@ class WindowReplayCountTest {
     }
 
     @Test
-    fun `a window whose text was already processed in the context is skipped`() {
+    fun `a batch whose text repeats an earlier batch does not stall the conversation`() {
+        val conversation = Conversation(windowSize = 4, overlapSize = 1, triggerInterval = 1)
+        conversation.messages += listOf("ping", "pong", "ping", "pong", "Alice: I work at Acme.")
+
+        conversation.drain()
+
+        assertEquals(5, conversation.bookmark(), "every message is read")
+        assertEquals(0, conversation.stored(alice).reinforceCount)
+        assertEquals("Alice: I work at Acme.", conversation.shown.last().chunk.text)
+    }
+
+    @Test
+    fun `the same text in another conversation in the same context is analysed`() {
         val repository = InMemoryPropositionRepository()
         val historyStore = InMemoryChunkHistoryStore()
         val first = Conversation(sourceId = "first", repository = repository, historyStore = historyStore)
@@ -248,8 +263,27 @@ class WindowReplayCountTest {
         second.messages += "Alice: I work at Acme."
         first.drain()
 
-        assertNull(second.window(), "the same text in the same context is not analysed again")
-        assertTrue(second.shown.isEmpty())
-        assertEquals(0, first.stored(alice).reinforceCount)
+        assertNotNull(second.window(), "a different conversation saying the same thing is analysed")
+        assertEquals(1, second.shown.size)
+        assertEquals(1, second.bookmark())
+        assertEquals(1, first.stored(alice).reinforceCount, "said in two conversations, so counted twice")
+    }
+
+    @Test
+    fun `the same batch of the same conversation is not analysed twice`() {
+        val inner = InMemoryChunkHistoryStore()
+        // A store that has the batch recorded but hands back no bookmark, so only the history of
+        // processed batches can stop the second read.
+        val forgetsBookmarks = object : ChunkHistoryStore by inner {
+            override fun getLastBookmark(key: BookmarkKey): AnalysisBookmark? = null
+        }
+        val conversation = Conversation(historyStore = forgetsBookmarks)
+        conversation.messages += "Alice: I work at Acme."
+        conversation.drain()
+        conversation.shown.clear()
+
+        assertNull(conversation.window(), "the batch was already recorded")
+        assertTrue(conversation.shown.isEmpty())
+        assertEquals(0, conversation.stored(alice).reinforceCount)
     }
 }
