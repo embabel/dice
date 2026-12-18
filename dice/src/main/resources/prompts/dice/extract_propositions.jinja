@@ -11,7 +11,7 @@ Each proposition should be a simple, self-contained English sentence expressing 
 
 6. **Speaker attribution**: {{ model.perspective.description }}
 
-{% if model.chunk.metadata.source_type == "incremental" and model.chunk.metadata.preceding_text %}
+{% if (model.chunk.metadata.source_type|string) == "incremental" and model.chunk.metadata.preceding_text %}
 The text below continues from earlier text that has already been analysed. The earlier text is
 given here only so you can understand the text below, for example who a pronoun refers to.
 Do NOT extract propositions that are stated only in the earlier text.

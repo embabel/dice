@@ -161,8 +161,8 @@ data class WindowConfig(
     /**
      * How many new items must arrive before a window is analysed. It is also how many new items
      * each window reads, capped at [windowSize]. When this is larger than [windowSize], each event
-     * reads [windowSize] new items and the rest wait until another full [triggerInterval] of items
-     * has arrived.
+     * reads [windowSize] new items, and the next event runs once [triggerInterval] items are waiting
+     * again, counting the ones left over.
      *
      * With 0, any call analyses what is waiting, up to [windowSize] items at a time. A known limit
      * of that setting: the batch then depends on how many items were there, so a retry after a

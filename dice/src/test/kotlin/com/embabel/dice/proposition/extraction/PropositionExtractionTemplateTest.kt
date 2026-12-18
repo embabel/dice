@@ -614,6 +614,44 @@ class PropositionExtractionTemplateTest {
             assertTrue(result.contains("The office opens at nine."), result)
         }
 
+        private fun renderWithSourceType(sourceType: Any?): String {
+            val metadata = mutableMapOf<String, Any>(
+                AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Internal review notes",
+            )
+            if (sourceType != null) metadata["source_type"] = sourceType
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(text = "The office opens at nine.", parentId = "doc-1", metadata = metadata),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+            return renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+        }
+
+        @Test
+        fun `renders a chunk whose source_type is a number, without an earlier text block`() {
+            val result = renderWithSourceType(7)
+
+            assertFalse(result.contains("<earlier_text>"), result)
+            assertTrue(result.contains("The office opens at nine."), result)
+        }
+
+        @Test
+        fun `leaves out the earlier text block when source_type is true`() {
+            val result = renderWithSourceType(true)
+
+            assertFalse(result.contains("<earlier_text>"), result)
+            assertFalse(result.contains("Internal review notes"), result)
+        }
+
+        @Test
+        fun `still shows the earlier text block when source_type is incremental`() {
+            val result = renderWithSourceType("incremental")
+
+            assertTrue(result.contains("<earlier_text>"), result)
+            assertTrue(result.contains("Internal review notes"), result)
+        }
+
         @Test
         fun `leaves out the earlier text block when a chunk has none`() {
             val result = renderer.renderLoadedTemplate(
