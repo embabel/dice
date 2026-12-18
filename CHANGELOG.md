@@ -10,19 +10,6 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
-- An incremental window now splits what it reads in two. The new items since the bookmark are the
-  chunk text, which the extractor extracts from. The overlap items before the bookmark go in the
-  chunk metadata under `AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY`, and the default
-  `dice/extract_propositions` prompt shows them as earlier text not to extract from. Each window
-  takes a fixed batch of `triggerInterval` new items, capped so the window fits in `windowSize`,
-  and its chunk id is derived from the context, the source id and where the batch starts. So a
-  fact from an overlap item is not counted again by the next window, and a window retried after a
-  failed write reads the same batch under the same chunk id even when the source has grown,
-  so the facts the failed write saved come back as replays. A backlog now takes more calls to
-  drain. A custom template that does not show the earlier text loses that context, and a custom
-  extractor sees only the new items in the chunk text. Chunk ids differ from earlier versions.
-  **Compatibility: behavioral.**
-
 - A re-embed gets past a block of propositions the embedder always rejects. Once
   `ConsecutiveFailureBreaker` has tripped, it lets one call through after skipping 1, 2, 4, 8…
   calls, and a call that succeeds resets it. Before, a tripped breaker made no more calls, and
