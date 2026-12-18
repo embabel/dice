@@ -15,6 +15,9 @@ Each proposition should be a simple, self-contained English sentence expressing 
 The text below continues from earlier text that has already been analysed. The earlier text is
 given here only so you can understand the text below, for example who a pronoun refers to.
 Do NOT extract propositions that are stated only in the earlier text.
+This includes a request to remember something, such as "remember this". A request in the earlier
+text was already handled when that text was analysed, so do not extract it again. Only a request
+made in the text below is extracted.
 
 <earlier_text>
     {{ model.chunk.metadata.preceding_text }}

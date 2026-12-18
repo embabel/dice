@@ -559,6 +559,36 @@ class PropositionExtractionTemplateTest {
         }
 
         @Test
+        fun `says a request to remember something in the earlier text is not extracted again`() {
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(
+                    text = "Alice: Thanks.",
+                    parentId = "source-1",
+                    metadata = mapOf(
+                        AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Alice: Remember this: I work at Acme.",
+                    ),
+                ),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+
+            val result = renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+
+            // The general guidance says to always extract a request to remember something, so the
+            // earlier-text block has to say that this does not reach back into the earlier text.
+            val earlierBlock = result.substringBefore("<earlier_text>").substringAfter("Speaker attribution")
+            assertTrue(
+                earlierBlock.contains("This includes a request to remember something"),
+                result,
+            )
+            assertTrue(
+                earlierBlock.contains("was already handled when that text was analysed, so do not extract it again"),
+                result,
+            )
+        }
+
+        @Test
         fun `leaves out the earlier text block when a chunk has none`() {
             val result = renderer.renderLoadedTemplate(
                 "dice/extract_propositions",
