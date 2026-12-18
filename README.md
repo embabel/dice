@@ -320,7 +320,8 @@ ChunkPropositionResult result = pipeline.processOnce(
 
 For growing sources (conversations, message streams), `AbstractIncrementalAnalyzer` applies
 dedup automatically within its windowed processing. Each window's formatted text is hashed
-together with its source id and where its batch of new items starts, and checked against the
+together with the chunk id of its batch of new items, which comes from the context, the source id
+and where the batch starts, and checked against the
 `ChunkHistoryStore` before processing. So the hash names one batch of one source: the same text in
 another source, or later in the same one, is still analysed:
 

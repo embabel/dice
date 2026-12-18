@@ -167,8 +167,8 @@ The next event for the same source analyses the window again. A store or pipelin
 A failure that reaches the caller lets a host transaction roll back. For one-time processing, keep the
 chunk history in the same transactional store as the claims. The Drivine stores do this. Call
 `extractPropositions` inside a transaction. Without a transaction, a write that fails part way is
-retried. Each window reads a fixed batch of new items, `triggerInterval` of them, capped so the
-window fits in `windowSize`. Its chunk id is derived from the context, the source id and where that
+retried. Each window reads a fixed batch of new items, `triggerInterval` of them, capped at
+`windowSize`. Earlier items shown for context fill whatever room is left. Its chunk id is derived from the context, the source id and where that
 batch starts, so a retry has the same chunk id and reads the same text even if the source has grown. With revision on, a claim
 the failed write already stored then comes back as a replay, as long as the reviser matches it to
 the stored claim and the retry carries the same source locator and source revision. Without
@@ -178,13 +178,28 @@ claim with the same text and writes nothing when it already holds the provenance
 of a window whose failed attempt ran on an earlier DICE version, with a different chunk id,
 reinforces the stored claim again. So does a retry after an item in the batch was edited.
 
+Some retries read a different batch from the same starting point, so a claim the failed attempt
+saved is reinforced again:
+
+* `triggerInterval` or `windowSize` changed between the failed attempt and the retry.
+* `triggerInterval` is 0. Every call then reads whatever is waiting, up to `windowSize` items, so a
+retry over a source that has grown reads a longer batch.
+
+The chunk history store's latest bookmark for a source decides where the next batch starts. If the
+store returns an older bookmark than one it has already written, the batch it points at is already
+recorded, and the source stays stuck there. The Drivine store orders records by processing time, so
+a clock that went backwards can do this. To recover, clear the context's chunk history, or fix the
+clock and the order of the records.
+
 `analyzeNow` analyses whatever new items are waiting, even fewer than `triggerInterval`. That short
-batch has the same chunk id as the full batch that starts at the same place. So if you call
-`analyzeNow`, save the result, and fail before the window is recorded, a later `analyze` after more
-items arrive reads the longer batch under the same id with different text, and a claim the failed
-attempt saved is reinforced again. `IncrementalPropositionExtraction` never calls `analyzeNow`, so
-it is not affected. If you call `analyzeNow` yourself and your writes can fail, keep the chunk
-history store in the same transaction as the write.
+batch has the same chunk id as the full batch that starts at the same place. If claims from it are
+saved but the window is not recorded, a later `analyze` after more items arrive reads the longer
+batch under the same id with different text, and a claim the failed attempt saved is reinforced
+again. That needs an analyzer whose `processChunk` saves claims itself, or saves that commit apart
+from the chunk history record. Saving the result `analyzeNow` returns cannot cause it, because the
+window is recorded before the result comes back. `IncrementalPropositionExtraction` never calls
+`analyzeNow`. If your `processChunk` saves claims, keep the chunk history store in the same
+transaction as those writes.
 
 A transaction alone does not stop two callers from analysing the same window. DICE releases its lock
 when `extractPropositions` returns, before the host commits, so a second transaction can still read
