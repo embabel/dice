@@ -20,7 +20,9 @@ result.persist(propositionRepository, entityRepository);
 ----
 
 Re-analysing the same conversation is cheap: `ChunkHistoryStore` reports what has already been
-processed and the analyser skips it.
+processed and the analyser skips it. It remembers each batch of new items by the conversation it
+came from, where the batch starts and the text read, so the same words in another conversation, or
+said again later in this one, are still analysed.
 
 ==== Tell the context who is talking
 
@@ -176,6 +178,14 @@ claim with the same text and writes nothing when it already holds the provenance
 of a window whose failed attempt ran on an earlier DICE version, with a different chunk id,
 reinforces the stored claim again. So does a retry after an item in the batch was edited.
 
+`analyzeNow` analyses whatever new items are waiting, even fewer than `triggerInterval`. That short
+batch has the same chunk id as the full batch that starts at the same place. So if you call
+`analyzeNow`, save the result, and fail before the window is recorded, a later `analyze` after more
+items arrive reads the longer batch under the same id with different text, and a claim the failed
+attempt saved is reinforced again. `IncrementalPropositionExtraction` never calls `analyzeNow`, so
+it is not affected. If you call `analyzeNow` yourself and your writes can fail, keep the chunk
+history store in the same transaction as the write.
+
 A transaction alone does not stop two callers from analysing the same window. DICE releases its lock
 when `extractPropositions` returns, before the host commits, so a second transaction can still read
 the old bookmark. If two transactions can extract from the same source at once, serialize them
@@ -185,6 +195,21 @@ A window whose store or record step fails is logged at `error` with its source, 
 item range, and the exception is attached. The same source and start index logged on every event
 means the window fails every time, so the source makes no progress and each event pays for the
 analysis again. To stop that, stop publishing events for the source until the cause is fixed.
+
+==== Custom extraction prompts
+
+A window shows the model a few earlier items for context, but only the new items are there to
+extract from. The chunk handed to the extraction prompt holds the new items in `chunk.text` and the
+earlier items in `chunk.metadata["preceding_text"]`, whose key is
+`AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY`. The chunk has no `preceding_text` entry when there
+are no earlier items. The default prompt shows that text in its own block and tells the model not
+to extract from it, not even a request to remember something, because that text was analysed
+already. A custom template that reads only `chunk.text` loses the context. One that wants it has to
+render `preceding_text` itself and tell the model not to extract from it, or the claims in it are
+counted a second time.
+
+In the chunk metadata, `start_index` is the first new item and `context_start_index` is where the
+earlier items begin.
 
 ==== Scope per user
 

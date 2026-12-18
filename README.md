@@ -320,7 +320,9 @@ ChunkPropositionResult result = pipeline.processOnce(
 
 For growing sources (conversations, message streams), `AbstractIncrementalAnalyzer` applies
 dedup automatically within its windowed processing. Each window's formatted text is hashed
-and checked against the `ChunkHistoryStore` before processing:
+together with its source id and where its batch of new items starts, and checked against the
+`ChunkHistoryStore` before processing. So the hash names one batch of one source: the same text in
+another source, or later in the same one, is still analysed:
 
 ```kotlin
 val analyzer = PropositionIncrementalAnalyzer(
@@ -331,7 +333,7 @@ val analyzer = PropositionIncrementalAnalyzer(
     contentHasher = Sha256ContentHasher,  // pluggable
 )
 
-// Returns null if window content was already processed
+// Returns null if this batch of this source was already processed
 val result = analyzer.analyze(source, context)
 ```
 

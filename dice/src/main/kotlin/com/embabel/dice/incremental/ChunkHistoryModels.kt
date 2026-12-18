@@ -92,9 +92,11 @@ data class HashKey(
  * - compute how many new items have arrived since the last run ([WindowConfig.triggerInterval])
  * - start the next window with optional overlap ([WindowConfig.overlapSize]) for LLM context
  *
- * Bookmarks complement content-hash deduplication ([ChunkHistoryStore.isProcessed]):
- * the hash prevents re-processing identical *text*, while the bookmark prevents
- * re-scanning from index zero when new items append to the same source.
+ * Bookmarks complement content-hash deduplication ([ChunkHistoryStore.isProcessed]).
+ * For incremental analysis the hash names one batch of one source, from the source id,
+ * where the batch starts and the window text, so it stops the same batch being
+ * processed twice. The bookmark stops the analyzer re-scanning from index zero when
+ * new items append to the same source.
  *
  * Cleared by [ChunkHistoryStore.clearByContext] when a session or tenant ends.
  *
@@ -144,17 +146,21 @@ data class ProcessedChunkRecord(
  */
 data class WindowConfig(
     /**
-     * Maximum number of items to process in one window.
+     * The most items one window reads, counting the earlier items shown as context and the new
+     * ones together. The batch of new items shrinks to leave room for the earlier items, but
+     * keeps at least one item, and when even that does not fit, fewer earlier items are shown.
      */
     val windowSize: Int = 20,
 
     /**
-     * Number of items to overlap between windows for context.
+     * How many earlier items a window shows for context before its new items. They are context
+     * only, so nothing is extracted from them a second time.
      */
     val overlapSize: Int = 2,
 
     /**
-     * Minimum number of new items required before triggering analysis.
+     * How many new items must arrive before a window is analysed. It is also how many new items
+     * each window reads, capped at [windowSize] minus [overlapSize] and never fewer than one.
      */
     val triggerInterval: Int = 4,
 )

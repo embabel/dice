@@ -42,9 +42,15 @@ interface IncrementalAnalyzer<T, R> {
      * Force analysis regardless of trigger interval.
      * Implementations may still skip if content was already processed.
      *
+     * In [AbstractIncrementalAnalyzer] a forced call reads a short batch under the same chunk id as
+     * the full batch that starts at the same place. So if the result is saved but the window is not
+     * recorded, a later retry through [analyze] reads more text under that id and a fact the failed
+     * attempt saved counts once more. Prefer [analyze] when a failed save has to be retried safely.
+     *
      * @param source The incremental source to analyze
      * @param context Analysis context including schema, entity resolver, etc.
-     * @return Processing result if analysis was performed, null if already processed
+     * @return Processing result if analysis was performed, null if there was nothing new or it was
+     *   already processed
      */
     fun analyzeNow(
         source: IncrementalSource<T>,
