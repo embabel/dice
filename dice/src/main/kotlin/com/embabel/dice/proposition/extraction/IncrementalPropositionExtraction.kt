@@ -742,8 +742,8 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * back another caller's work.
      *
      * A call made on the thread that already holds the lock, for example from a save listener, is
-     * queued by [extractPropositions] and run here after the current window is recorded, so the
-     * same window is not analysed twice. Those events belong to this caller, so their failures are
+     * queued by [extractPropositions] and run here after the current event's batches are recorded,
+     * so the same window is not analysed twice. Those events belong to this caller, so their failures are
      * this caller's too. After the first failure only the events queued at that moment run, so a
      * listener that keeps queueing cannot hold the failure back. Each later failure is logged at
      * `warn`, and the first is rethrown unchanged.

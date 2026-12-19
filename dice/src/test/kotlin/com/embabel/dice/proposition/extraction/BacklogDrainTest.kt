@@ -59,6 +59,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * One event reads the full batches of new items that are waiting, up to about `windowSize -
@@ -258,7 +259,20 @@ class BacklogDrainTest {
     private fun Harness.bookmarkEnd(source: String = sourceId) =
         history.getLastBookmark(BookmarkKey(tenant, source))?.endIndex
 
-    /** Shortens how long a direct call waits for the lock, which is private so a test sets it this way. */
+    /** Waits until another thread is queued for the extractor's lock, which is private. */
+    private fun IncrementalPropositionExtraction.awaitQueuedForLock() {
+        val lock = IncrementalPropositionExtraction::class.java.getDeclaredField("extractionLock").let {
+            it.isAccessible = true
+            it.get(this) as ReentrantLock
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LATCH_SECONDS)
+        while (!lock.hasQueuedThreads()) {
+            check(System.nanoTime() < deadline) { "no thread queued for the extraction lock" }
+            Thread.sleep(5)
+        }
+    }
+
+    /** Sets how long a direct call waits for the lock, which is private so a test sets it this way. */
     private fun IncrementalPropositionExtraction.waitForLockAtMost(millis: Long) {
         IncrementalPropositionExtraction::class.java.getDeclaredField("directCallLockWaitMillis").apply {
             isAccessible = true
@@ -367,46 +381,75 @@ class BacklogDrainTest {
     @Test
     fun `one event reads at most windowSize minus overlapSize new items, so another source's direct call gets the lock`() {
         // The default window: 20 items, 2 of context, a batch of 4. One event reads up to 18 new
-        // items, so at most ceil(18 / 4) = 5 batches.
-        val batchMillis = 300L
-        val firstBatchStarted = CountDownLatch(1)
+        // items, so at most ceil(18 / 4) = 5 batches. Latches order the threads, so nothing here
+        // depends on how fast the machine is.
+        val bound = 5
+        val callsOnA = AtomicInteger()
+        val lastBatchRunning = CountDownLatch(1)
+        val releaseLastBatch = CountDownLatch(1)
+        val directCallDone = CountDownLatch(1)
         val harness = harness(
             windowSize = 20,
             overlapSize = 2,
             triggerInterval = 4,
             onChunk = { chunk ->
                 if (chunk.metadata["source_id"] == "a") {
-                    firstBatchStarted.countDown()
-                    Thread.sleep(batchMillis)
+                    when (callsOnA.incrementAndGet()) {
+                        // The last batch the bound allows waits here until b is queued for the lock.
+                        bound -> {
+                            lastBatchRunning.countDown()
+                            releaseLastBatch.await(LATCH_SECONDS, TimeUnit.SECONDS)
+                        }
+                        // A batch past the bound in the same event would hold the lock until b gave
+                        // up, so b's call would fail.
+                        bound + 1 -> directCallDone.await(LATCH_SECONDS, TimeUnit.SECONDS)
+                    }
                 }
             },
         )
-        // Just longer than five batches of work, and well short of the ten the backlog holds.
-        harness.extraction.waitForLockAtMost(5 * batchMillis + 500)
+        // Far longer than one batch takes. The test never comes near it unless the drain overruns.
+        harness.extraction.waitForLockAtMost(10_000)
         val a = GrowingSource("a").apply { add(40) }
         val b = GrowingSource("b").apply { add(4) }
 
-        val failure = AtomicReference<Throwable>()
+        val drainFailure = AtomicReference<Throwable>()
         val drain = Thread {
             try {
                 harness.extraction.extractPropositions(event(a))
             } catch (e: Throwable) {
-                failure.set(e)
+                drainFailure.set(e)
+            }
+        }
+        val directFailure = AtomicReference<Throwable>()
+        val direct = Thread {
+            try {
+                harness.extraction.extractPropositions(event(b))
+            } catch (e: Throwable) {
+                directFailure.set(e)
+            } finally {
+                directCallDone.countDown()
             }
         }
         drain.start()
         try {
-            assertThat(firstBatchStarted.await(5, TimeUnit.SECONDS)).isTrue()
-            assertThatCode { harness.extraction.extractPropositions(event(b)) }.doesNotThrowAnyException()
+            assertThat(lastBatchRunning.await(LATCH_SECONDS, TimeUnit.SECONDS)).isTrue()
+            assertThat(harness.bookmarkEnd("a")).isEqualTo(16)
+            direct.start()
+            harness.extraction.awaitQueuedForLock()
+            releaseLastBatch.countDown()
         } finally {
-            drain.join(20_000)
+            releaseLastBatch.countDown()
+            direct.join(30_000)
+            drain.join(30_000)
         }
 
-        assertThat(failure.get()).isNull()
+        assertThat(directFailure.get()).isNull()
+        assertThat(drainFailure.get()).isNull()
+        assertThat(callsOnA.get()).isEqualTo(bound)
         assertThat(harness.bookmarkEnd("a")).isEqualTo(20)
         assertThat(harness.bookmarkEnd("b")).isEqualTo(4)
 
-        // The rest of the backlog waits for the next event on that source.
+        // The rest of the backlog waits for the next events on that source.
         harness.extraction.extractPropositions(event(a))
         assertThat(harness.bookmarkEnd("a")).isEqualTo(40)
     }
@@ -469,5 +512,10 @@ class BacklogDrainTest {
         assertThat(source.size).isEqualTo(96)
         assertThat(harness.bookmarkEnd()).isEqualTo(96)
         harness.assertEveryFactStoredOnce(96)
+    }
+
+    private companion object {
+        /** How long a latch waits before the test gives up. Only reached when something is broken. */
+        const val LATCH_SECONDS = 30L
     }
 }
