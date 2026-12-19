@@ -70,9 +70,11 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
 
 Each call reads one batch, and the loop saves each one before the event returns. The cap keeps one
 event to about one window of new items, so the transaction stays small, and the rest waits for the
-next event. With the defaults, that is five batches of four new items. The loop relies on the
-history store recording each batch. A store that records neither the bookmark nor the batch hash
-would loop forever. Anything short of a full batch waits for the next event.
+next event. With the defaults (`windowSize` 20, `overlapSize` 2, `triggerInterval` 4), five batches
+of four new items cover the 18 new items in a window. The loop relies on the history store
+recording each batch. A store that records neither the bookmark nor the batch hash would read the
+same batch again on every pass, up to the cap. Anything short of a full batch waits for the next
+event.
 
 `SourceAnalysisRequestEvent` is the general form for non-conversation sources.
 
@@ -90,7 +92,7 @@ var pipeline = PropositionPipeline
 ----
 
 Revision compares against what is already stored and classifies each new claim as new, merged,
-reinforced or contradicted. It still persists nothing — `hasRevision` tells you which set
+reinforced or contradicted. It still persists nothing; `hasRevision` tells you which set
 `propositionsToPersist()` will return.
 
 A restatement that names a source reinforces a stored claim only when the stored claim does not
