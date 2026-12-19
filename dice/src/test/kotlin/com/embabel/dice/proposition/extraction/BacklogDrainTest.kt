@@ -27,9 +27,13 @@ import com.embabel.dice.common.Relations
 import com.embabel.dice.common.Resolutions
 import com.embabel.dice.common.SourceAnalysisRequestEvent
 import com.embabel.dice.common.SuggestedEntityResolution
+import com.embabel.dice.incremental.AnalysisBookmark
 import com.embabel.dice.incremental.BookmarkKey
+import com.embabel.dice.incremental.ChunkHistoryStore
+import com.embabel.dice.incremental.HashKey
 import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalSource
+import com.embabel.dice.incremental.ProcessedChunkRecord
 import com.embabel.dice.pipeline.ChunkPropositionResult
 import com.embabel.dice.pipeline.PropositionPipeline
 import com.embabel.dice.projection.graph.GraphProjectionService
@@ -46,28 +50,39 @@ import com.embabel.dice.proposition.store.InMemoryPropositionRepository
 import io.mockk.every
 import io.mockk.mockk
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatCode
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * One event reads every full batch of new items that is waiting, not just the first one.
+ * One event reads the full batches of new items that are waiting, up to about `windowSize -
+ * overlapSize` new items, not just the first batch.
  *
  * Each batch is a fixed number of items (the trigger interval), so when more than a batch arrives
  * per event, or a long backlog is already there, a single read per event would leave the bookmark
- * further behind every time. These tests feed the extractor through its public entry point and
- * check where the bookmark ends up and that no message's fact is stored twice.
+ * further behind every time. One event still stops at about what one window used to read, so it
+ * does not hold the extractor's lock for a whole backlog. These tests feed the extractor through its
+ * public entry point and check where the bookmark ends up and that no message's fact is stored twice.
  */
 class BacklogDrainTest {
 
     private val tenant = ContextId("drain-tenant")
     private val sourceId = "drain-source"
 
-    /** An in-memory repository that counts saves per proposition id and can fail one save. */
+    /**
+     * An in-memory repository that counts saves per proposition id. It can fail one save by its
+     * number, and fail every save of a fact whose message number [failingFact] picks.
+     */
     private class CountingRepository(
         private val failingSave: Int? = null,
         private val afterSave: () -> Unit = {},
+        private val failingFact: (Int) -> Boolean = { false },
         private val delegate: PropositionRepository = InMemoryPropositionRepository(),
     ) : PropositionRepository by delegate {
 
@@ -80,6 +95,9 @@ class BacklogDrainTest {
             if (number == failingSave && !failed) {
                 failed = true
                 throw IllegalStateException("store is down")
+            }
+            if (failingFact(proposition.id.removePrefix("fact-").toInt())) {
+                throw IllegalStateException("fact rejected")
             }
             savesById.computeIfAbsent(proposition.id) { AtomicInteger() }.incrementAndGet()
             return delegate.save(proposition).also { afterSave() }
@@ -110,10 +128,60 @@ class BacklogDrainTest {
         }
     }
 
+    /**
+     * A history store inside a host transaction: records are staged until [commit] and dropped on
+     * [rollback], and reads see the staged ones first.
+     */
+    private class TransactionalHistory : ChunkHistoryStore {
+        val committed = InMemoryChunkHistoryStore()
+        private var staged = mutableListOf<ProcessedChunkRecord>()
+
+        override fun getLastBookmark(key: BookmarkKey): AnalysisBookmark? =
+            staged.lastOrNull { it.bookmarkKey == key }
+                ?.let { AnalysisBookmark(it.sourceId, it.endIndex, it.processedAt) }
+                ?: committed.getLastBookmark(key)
+
+        override fun isProcessed(key: HashKey) = staged.any { it.hashKey == key } || committed.isProcessed(key)
+
+        override fun recordProcessed(record: ProcessedChunkRecord) {
+            staged.add(record)
+        }
+
+        fun commit() {
+            staged.forEach { committed.recordProcessed(it) }
+            staged = mutableListOf()
+        }
+
+        fun rollback() {
+            staged = mutableListOf()
+        }
+    }
+
+    /** A history store whose first bookmark read after a window is recorded fails once. */
+    private class FlakyReadAfterRecordHistory : ChunkHistoryStore {
+        val delegate = InMemoryChunkHistoryStore()
+        private var armed = false
+
+        override fun getLastBookmark(key: BookmarkKey): AnalysisBookmark? {
+            if (armed) {
+                armed = false
+                throw IllegalStateException("transient read failure")
+            }
+            return delegate.getLastBookmark(key)
+        }
+
+        override fun isProcessed(key: HashKey) = delegate.isProcessed(key)
+
+        override fun recordProcessed(record: ProcessedChunkRecord) {
+            delegate.recordProcessed(record)
+            armed = true
+        }
+    }
+
     private class Harness(
         val extraction: IncrementalPropositionExtraction,
         val repository: CountingRepository,
-        val history: InMemoryChunkHistoryStore,
+        val history: ChunkHistoryStore,
         /** The id and first new item of every batch the extractor was asked to analyse, in order. */
         val analysed: MutableList<Pair<String, Int>>,
     )
@@ -128,12 +196,15 @@ class BacklogDrainTest {
         overlapSize: Int,
         triggerInterval: Int,
         repository: CountingRepository = CountingRepository(),
+        history: ChunkHistoryStore = InMemoryChunkHistoryStore(),
+        onChunk: (Chunk) -> Unit = {},
     ): Harness {
-        val analysed = mutableListOf<Pair<String, Int>>()
+        val analysed = CopyOnWriteArrayList<Pair<String, Int>>()
         val pipeline = mockk<PropositionPipeline>()
         // One fact per message in the batch, named after the message, so a fact stored twice shows.
         every { pipeline.processChunk(any(), any()) } answers {
             val chunk = firstArg<Chunk>()
+            onChunk(chunk)
             analysed.add(chunk.id to (chunk.metadata["start_index"] as Int))
             val facts = Regex("msg-(\\d+)").findAll(chunk.text).map { match ->
                 Proposition(
@@ -161,7 +232,6 @@ class BacklogDrainTest {
                 RelationshipPersistenceResult(persistedCount = 0, failedCount = 0)
         }
 
-        val history = InMemoryChunkHistoryStore()
         val extraction = IncrementalPropositionExtraction(
             propositionPipeline = pipeline,
             chunkHistoryStore = history,
@@ -185,7 +255,16 @@ class BacklogDrainTest {
             override fun incrementalSource(): IncrementalSource<Message> = source
         }
 
-    private fun Harness.bookmarkEnd() = history.getLastBookmark(BookmarkKey(tenant, sourceId))?.endIndex
+    private fun Harness.bookmarkEnd(source: String = sourceId) =
+        history.getLastBookmark(BookmarkKey(tenant, source))?.endIndex
+
+    /** Shortens how long a direct call waits for the lock, which is private so a test sets it this way. */
+    private fun IncrementalPropositionExtraction.waitForLockAtMost(millis: Long) {
+        IncrementalPropositionExtraction::class.java.getDeclaredField("directCallLockWaitMillis").apply {
+            isAccessible = true
+            setLong(this@waitForLockAtMost, millis)
+        }
+    }
 
     private fun Harness.assertEveryFactStoredOnce(messages: Int) {
         assertThat(repository.savesById.keys).hasSize(messages)
@@ -283,5 +362,112 @@ class BacklogDrainTest {
         } finally {
             Thread.interrupted()
         }
+    }
+
+    @Test
+    fun `one event reads at most windowSize minus overlapSize new items, so another source's direct call gets the lock`() {
+        // The default window: 20 items, 2 of context, a batch of 4. One event reads up to 18 new
+        // items, so at most ceil(18 / 4) = 5 batches.
+        val batchMillis = 300L
+        val firstBatchStarted = CountDownLatch(1)
+        val harness = harness(
+            windowSize = 20,
+            overlapSize = 2,
+            triggerInterval = 4,
+            onChunk = { chunk ->
+                if (chunk.metadata["source_id"] == "a") {
+                    firstBatchStarted.countDown()
+                    Thread.sleep(batchMillis)
+                }
+            },
+        )
+        // Just longer than five batches of work, and well short of the ten the backlog holds.
+        harness.extraction.waitForLockAtMost(5 * batchMillis + 500)
+        val a = GrowingSource("a").apply { add(40) }
+        val b = GrowingSource("b").apply { add(4) }
+
+        val failure = AtomicReference<Throwable>()
+        val drain = Thread {
+            try {
+                harness.extraction.extractPropositions(event(a))
+            } catch (e: Throwable) {
+                failure.set(e)
+            }
+        }
+        drain.start()
+        try {
+            assertThat(firstBatchStarted.await(5, TimeUnit.SECONDS)).isTrue()
+            assertThatCode { harness.extraction.extractPropositions(event(b)) }.doesNotThrowAnyException()
+        } finally {
+            drain.join(20_000)
+        }
+
+        assertThat(failure.get()).isNull()
+        assertThat(harness.bookmarkEnd("a")).isEqualTo(20)
+        assertThat(harness.bookmarkEnd("b")).isEqualTo(4)
+
+        // The rest of the backlog waits for the next event on that source.
+        harness.extraction.extractPropositions(event(a))
+        assertThat(harness.bookmarkEnd("a")).isEqualTo(40)
+    }
+
+    @Test
+    fun `inside a host transaction a failing batch beyond the bound does not undo the batches before it`() {
+        val history = TransactionalHistory()
+        val harness = harness(
+            windowSize = 20,
+            overlapSize = 2,
+            triggerInterval = 4,
+            // Every fact from message 20 on is rejected, so batch six always fails at its store step.
+            repository = CountingRepository(failingFact = { it >= 20 }),
+            history = history,
+        )
+        val source = GrowingSource(sourceId)
+        source.add(28)
+
+        repeat(3) {
+            try {
+                harness.extraction.extractPropositions(event(source))
+                history.commit()
+            } catch (e: Exception) {
+                history.rollback()
+            }
+        }
+
+        // The first event read its five batches and committed them. Each retry pays for one batch.
+        assertThat(history.committed.getLastBookmark(BookmarkKey(tenant, sourceId))?.endIndex).isEqualTo(20)
+        assertThat(harness.analysed.map { it.second }).containsExactly(0, 4, 8, 12, 16, 20, 20)
+    }
+
+    @Test
+    fun `a transient bookmark read failure after a recorded batch does not fail the event`() {
+        val history = FlakyReadAfterRecordHistory()
+        val harness = harness(windowSize = 20, overlapSize = 2, triggerInterval = 4, history = history)
+        val source = GrowingSource(sourceId)
+        source.add(8)
+
+        assertThatCode { harness.extraction.extractPropositions(event(source)) }.doesNotThrowAnyException()
+        // The batch that was stored and recorded counts. The drain stopped at the failed read.
+        assertThat(history.delegate.getLastBookmark(BookmarkKey(tenant, sourceId))?.endIndex).isEqualTo(4)
+
+        harness.extraction.extractPropositions(event(source))
+        assertThat(history.delegate.getLastBookmark(BookmarkKey(tenant, sourceId))?.endIndex).isEqualTo(8)
+        harness.assertEveryFactStoredOnce(8)
+    }
+
+    @Test
+    fun `a window of 10 with overlap 2 and trigger 6 keeps up with eight new messages per event`() {
+        // One event may read ceil(8 / 6) = 2 batches, as many new items as one window read before.
+        val harness = harness(windowSize = 10, overlapSize = 2, triggerInterval = 6)
+        val source = GrowingSource(sourceId)
+
+        repeat(12) {
+            source.add(8)
+            harness.extraction.extractPropositions(event(source))
+        }
+
+        assertThat(source.size).isEqualTo(96)
+        assertThat(harness.bookmarkEnd()).isEqualTo(96)
+        harness.assertEveryFactStoredOnce(96)
     }
 }

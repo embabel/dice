@@ -336,6 +336,25 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
 
     private val historyStore: ChunkHistoryStore = chunkHistoryStore
     private val windowConfig = WindowConfig(properties.windowSize, properties.overlapSize, properties.triggerInterval)
+
+    /**
+     * How many batches one event may read. A single window used to read up to
+     * `windowSize - overlapSize` new items per event, so one event reads that many in whole batches,
+     * rounded up, and no more. That keeps up wherever one window per event kept up, and keeps one
+     * event from holding [extractionLock] for a whole backlog. The batch size is worked out the way
+     * the analyzer does it.
+     */
+    private val maxBatchesPerEvent: Int = run {
+        val batch = maxOf(
+            1,
+            if (windowConfig.triggerInterval > 0) {
+                minOf(windowConfig.triggerInterval, windowConfig.windowSize)
+            } else {
+                windowConfig.windowSize
+            },
+        )
+        maxOf(1, Math.ceilDiv(windowConfig.windowSize - windowConfig.overlapSize, batch))
+    }
     // Fair, so callers already waiting run in the order they arrived, as the old queue ran them.
     // A newer snapshot of a source can then never move the bookmark past an older one still waiting.
     private val extractionLock = ReentrantLock(true)
@@ -824,30 +843,38 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
     }
 
     /**
-     * Processes one event: builds its context, then works through every full batch of new items that
-     * is waiting. Each batch is analysed, its claims stored, the batch recorded as processed, and
-     * what was stored projected and grounded, before the next batch starts. One event can read
-     * several batches, so a backlog (extraction switched on for a long conversation, or more than a
-     * batch of messages per exchange) catches up instead of falling further behind. Fewer than
-     * `triggerInterval` items left over wait for the next event. A failure stops the drain. Earlier
-     * batches are stored and recorded in whatever transaction their stores use. If the host's
-     * transaction wraps them, a failure at a later batch rolls them back together with their
-     * history records, so the next event analyses them again and nothing is counted twice.
+     * Processes one event: builds its context, then reads the full batches of new items that are
+     * waiting, one after another. Each batch is analysed, its claims stored, the batch recorded as
+     * processed, and what was stored projected and grounded, before the next batch starts.
+     *
+     * One event reads up to about `windowSize - overlapSize` new items, in whole batches. That is
+     * what one window used to read per event, so a source keeps up wherever it kept up before, even
+     * when more than a batch of messages arrives per exchange. More waiting items, such as the rest
+     * of a long conversation that extraction was just switched on for, are left for the next event,
+     * just like fewer than `triggerInterval` items left over. So one event never holds the extractor
+     * for a whole backlog while other sources wait.
      *
      * A window is recorded only after its claims are stored. If the store fails, the window stays
      * unrecorded and the next event for the same source analyses it again.
      *
-     * A failure before the store step starts, while building the context or analysing the window, is
-     * logged and swallowed, and the next event tries the window again. From the store step onwards
-     * (storing, recording the window, projection and grounding) a failure is thrown to
-     * [processOnThisThread], which passes it on to whoever called [extractPropositions]. A host that
-     * runs extraction inside its own transaction has to see that failure to roll the transaction
-     * back. One event can now read several batches, so it can make several LLM calls inside that
-     * transaction. A failure at a later batch is thrown to the host like any other, and what
-     * happens to the earlier batches is up to the transaction their stores joined, as described
-     * above. A [LineageNotRecordedException] that escapes context building or analysis is thrown too,
-     * and is logged at `error` with the run id. One that a provider throws inside context building
-     * is caught there and logged like any other provider failure.
+     * Failures are handled per batch, and any failure stops the event. A failure before a batch's
+     * store step starts, while building the context or analysing the window, is logged and
+     * swallowed, and the next event tries that window again. Batches this event already finished
+     * stay stored and recorded. From the store step onwards (storing, recording the window,
+     * projection and grounding) a failure is thrown to [processOnThisThread], which passes it on to
+     * whoever called [extractPropositions]. A host that runs extraction inside its own transaction
+     * has to see that failure to roll the transaction back. Reading the bookmark after a batch is
+     * finished is not part of any store step: if that read fails, it is logged and the event ends
+     * there, and the finished batch counts as done.
+     *
+     * What happens to earlier batches when a later one throws depends on the transaction their
+     * stores joined. Stores that commit on each call keep them. If the host's transaction wraps
+     * them, they roll back together with their history records and are analysed again by the next
+     * event, so nothing is counted twice.
+     *
+     * A [LineageNotRecordedException] that escapes context building or analysis is thrown too, and
+     * is logged at `error` with the run id. One that a provider throws inside context building is
+     * caught there and logged like any other provider failure.
      *
      * Catching an [InterruptedException] clears the thread's interrupt flag, so whenever this method
      * catches one, or a write step failed with one, it sets the flag again and the drain stops.
@@ -901,43 +928,55 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
                 context.relations.size(), relations.size(),
             )
 
-            // Every batch that is waiting is read in turn. The bookmark moves on with each recorded
-            // batch, so the loop ends when analysis finds nothing ready. Two guards stop a history
-            // store that never moves its bookmark forward from spinning here: a batch that left the
-            // bookmark where it was, and a cap on the number of batches in one event.
+            // Waiting batches are read in turn, up to maxBatchesPerEvent. The bookmark moves on with
+            // each recorded batch, so the loop also ends when analysis finds nothing ready. A batch
+            // that left the bookmark where it was stops it too, so a history store that never moves
+            // its bookmark forward cannot make this event analyse the same window again.
             val bookmarkKey = BookmarkKey(context.contextId, source.id)
             var bookmarkEnd = historyStore.getLastBookmark(bookmarkKey)?.endIndex ?: 0
-            val maxBatches = source.size + 1
             var batches = 0
-            var stuck = false
-            while (batches < maxBatches && !stuck &&
-                (batches == 0 || !Thread.currentThread().isInterrupted) &&
-                processNextBatch(source, context, state)
-            ) {
+            while (batches < maxBatchesPerEvent) {
+                if (batches > 0 && Thread.currentThread().isInterrupted) {
+                    logger.info(
+                        "Source {} drain stopped after {} batch(es) because the thread was interrupted",
+                        source.id, batches,
+                    )
+                    break
+                }
+                if (!processNextBatch(source, context, state)) {
+                    if (batches == 0) logger.info("Analysis skipped (not ready or already processed)")
+                    break
+                }
                 batches++
-                val newEnd = historyStore.getLastBookmark(bookmarkKey)?.endIndex ?: 0
-                stuck = newEnd <= bookmarkEnd
+                // The batch is stored and recorded, so nothing from here on fails the event.
+                state.storeStarted = false
+                val newEnd = try {
+                    historyStore.getLastBookmark(bookmarkKey)?.endIndex ?: 0
+                } catch (e: Exception) {
+                    if (e is InterruptedException) Thread.currentThread().interrupt()
+                    logger.warn(
+                        "Source {} could not read its bookmark after batch {}, so this event stops " +
+                            "here and the next one carries on",
+                        source.id, batches, e,
+                    )
+                    break
+                }
+                if (newEnd <= bookmarkEnd) {
+                    logger.info(
+                        "Source {} drained after {} batch(es): the history store did not move its " +
+                            "bookmark forward",
+                        source.id, batches,
+                    )
+                    break
+                }
                 bookmarkEnd = newEnd
-            }
-            if (batches > 0 && Thread.currentThread().isInterrupted) {
-                logger.info(
-                    "Source {} drain stopped after {} batch(es) because the thread was interrupted",
-                    source.id, batches,
-                )
-            } else if (batches >= maxBatches) {
-                logger.warn(
-                    "Source {} still had a batch ready after {} batches in one event, so the drain " +
-                        "stopped",
-                    source.id, batches,
-                )
-            } else if (stuck) {
-                logger.info(
-                    "Source {} drained after {} batch(es): the history store did not move its " +
-                        "bookmark forward",
-                    source.id, batches,
-                )
-            } else if (batches == 0) {
-                logger.info("Analysis skipped (not ready or already processed)")
+                if (batches >= maxBatchesPerEvent) {
+                    logger.debug(
+                        "Source {} read {} batch(es), the most one event reads; any more wait for " +
+                            "the next event",
+                        source.id, batches,
+                    )
+                }
             }
         } catch (e: LineageNotRecordedException) {
             logger.error(
@@ -961,8 +1000,10 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
 
     /**
      * What [processEvent] needs to know about the batch that was running when something failed.
-     * [storeStarted] is reset for each batch, so a failure before a later batch's store step is
-     * still logged and swallowed.
+     * [storeStarted] is true only while a batch is in its store step, from storing its claims to
+     * grounding them. It is cleared when each batch starts and again once it finishes, so a failure
+     * outside a store step, such as a later batch's analysis, is logged and swallowed, and the
+     * batches already finished stay.
      */
     private class DrainState {
         var storeStarted = false
