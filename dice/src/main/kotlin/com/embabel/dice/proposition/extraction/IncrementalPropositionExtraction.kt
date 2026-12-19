@@ -829,8 +829,10 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * what was stored projected and grounded, before the next batch starts. One event can read
      * several batches, so a backlog (extraction switched on for a long conversation, or more than a
      * batch of messages per exchange) catches up instead of falling further behind. Fewer than
-     * `triggerInterval` items left over wait for the next event. A failure stops the drain, and the
-     * batches before it stay stored and recorded.
+     * `triggerInterval` items left over wait for the next event. A failure stops the drain. Earlier
+     * batches are stored and recorded in whatever transaction their stores use. If the host's
+     * transaction wraps them, a failure at a later batch rolls them back together with their
+     * history records, so the next event analyses them again and nothing is counted twice.
      *
      * A window is recorded only after its claims are stored. If the store fails, the window stays
      * unrecorded and the next event for the same source analyses it again.
@@ -841,8 +843,9 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * [processOnThisThread], which passes it on to whoever called [extractPropositions]. A host that
      * runs extraction inside its own transaction has to see that failure to roll the transaction
      * back. One event can now read several batches, so it can make several LLM calls inside that
-     * transaction. A failure at a later batch is thrown while the earlier batches stay stored and
-     * recorded, so rolling back the host's own work does not undo them. A [LineageNotRecordedException] that escapes context building or analysis is thrown too,
+     * transaction. A failure at a later batch is thrown to the host like any other, and what
+     * happens to the earlier batches is up to the transaction their stores joined, as described
+     * above. A [LineageNotRecordedException] that escapes context building or analysis is thrown too,
      * and is logged at `error` with the run id. One that a provider throws inside context building
      * is caught there and logged like any other provider failure.
      *
