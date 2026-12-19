@@ -338,11 +338,10 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
     private val windowConfig = WindowConfig(properties.windowSize, properties.overlapSize, properties.triggerInterval)
 
     /**
-     * How many batches one event may read. A single window used to read up to
-     * `windowSize - overlapSize` new items per event, so one event reads that many in whole batches,
-     * rounded up, and no more. That keeps up wherever one window per event kept up, and keeps one
-     * event from holding [extractionLock] for a whole backlog. The batch size is worked out the way
-     * the analyzer does it.
+     * How many batches one event may read: whole batches, enough to cover `windowSize` minus
+     * `overlapSize` new items, rounded up. Each batch is one LLM call. With no other caller
+     * waiting, this is how far one event gets through a backlog, and the rest waits for the next
+     * event. The batch size is worked out the way the analyzer does it.
      */
     private val maxBatchesPerEvent: Int = run {
         val batch = maxOf(
@@ -743,10 +742,10 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      *
      * A call made on the thread that already holds the lock, for example from a save listener, is
      * queued by [extractPropositions] and run here after the current event's batches are recorded,
-     * so the same window is not analysed twice. Those events belong to this caller, so their failures are
-     * this caller's too. After the first failure only the events queued at that moment run, so a
-     * listener that keeps queueing cannot hold the failure back. Each later failure is logged at
-     * `warn`, and the first is rethrown unchanged.
+     * so the same window is not analysed twice. Those events belong to this caller, so their
+     * failures are this caller's too. After the first failure only the events queued at that moment
+     * run, so a listener that keeps queueing cannot hold the failure back. Each later failure is
+     * logged at `warn`, and the first is rethrown unchanged.
      *
      * The thread's interrupt flag stops the run before the next event, and also stops a caller that
      * is waiting for the lock. If the caller's own event never ran, a [CancellationException] is
@@ -847,12 +846,16 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * waiting, one after another. Each batch is analysed, its claims stored, the batch recorded as
      * processed, and what was stored projected and grounded, before the next batch starts.
      *
-     * One event reads up to about `windowSize - overlapSize` new items, in whole batches. That is
-     * what one window used to read per event, so a source keeps up wherever it kept up before, even
-     * when more than a batch of messages arrives per exchange. More waiting items, such as the rest
-     * of a long conversation that extraction was just switched on for, are left for the next event,
-     * just like fewer than `triggerInterval` items left over. So one event never holds the extractor
-     * for a whole backlog while other sources wait.
+     * One event reads whole batches, enough to cover `windowSize` minus `overlapSize` new items,
+     * with one LLM call per batch. So a source keeps up even when more than a batch of messages
+     * arrives per exchange. More waiting items, such as the rest of a long conversation that
+     * extraction was just switched on for, are left for the next event, just like fewer than
+     * `triggerInterval` items left over.
+     *
+     * The extractor has one lock for all sources, and this event holds it while it reads. Between
+     * batches it hands the lock over as soon as another caller is waiting for it, and leaves its
+     * remaining batches for the next event on this source. So a waiting direct call waits for
+     * about one batch, not for the whole event.
      *
      * A window is recorded only after its claims are stored. If the store fails, the window stays
      * unrecorded and the next event for the same source analyses it again.
@@ -928,8 +931,9 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
                 context.relations.size(), relations.size(),
             )
 
-            // Waiting batches are read in turn, up to maxBatchesPerEvent. The bookmark moves on with
-            // each recorded batch, so the loop also ends when analysis finds nothing ready. A batch
+            // Waiting batches are read in turn, up to maxBatchesPerEvent, and the loop stops early
+            // when another caller is waiting for the lock. The bookmark moves on with each recorded
+            // batch, so the loop also ends when analysis finds nothing ready. A batch
             // that left the bookmark where it was stops it too, so a history store that never moves
             // its bookmark forward cannot make this event analyse the same window again.
             val bookmarkKey = BookmarkKey(context.contextId, source.id)
@@ -939,6 +943,15 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
                 if (batches > 0 && Thread.currentThread().isInterrupted) {
                     logger.info(
                         "Source {} drain stopped after {} batch(es) because the thread was interrupted",
+                        source.id, batches,
+                    )
+                    break
+                }
+                // The lock is fair, so the longest waiter gets it as soon as this one lets go.
+                if (batches > 0 && extractionLock.hasQueuedThreads()) {
+                    logger.debug(
+                        "Source {} read {} batch(es) and another caller is waiting for the lock; " +
+                            "the rest wait for the next event",
                         source.id, batches,
                     )
                     break

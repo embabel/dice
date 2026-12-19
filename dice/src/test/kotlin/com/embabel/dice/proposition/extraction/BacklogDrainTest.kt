@@ -379,35 +379,78 @@ class BacklogDrainTest {
     }
 
     @Test
-    fun `one event reads at most windowSize minus overlapSize new items, so another source's direct call gets the lock`() {
-        // The default window: 20 items, 2 of context, a batch of 4. One event reads up to 18 new
-        // items, so at most ceil(18 / 4) = 5 batches. Latches order the threads, so nothing here
-        // depends on how fast the machine is.
-        val bound = 5
+    fun `with nobody waiting for the lock one event reads whole batches covering windowSize minus overlapSize`() {
+        // The default window: 20 items, 2 of context, a batch of 4, so ceil(18 / 4) = 5 batches.
+        val harness = harness(windowSize = 20, overlapSize = 2, triggerInterval = 4)
+        val source = GrowingSource(sourceId)
+        source.add(40)
+
+        harness.extraction.extractPropositions(event(source))
+
+        assertThat(harness.analysed.map { it.second }).containsExactly(0, 4, 8, 12, 16)
+        assertThat(harness.bookmarkEnd()).isEqualTo(20)
+
+        // The rest of the backlog waits for the next events on that source.
+        harness.extraction.extractPropositions(event(source))
+        assertThat(harness.bookmarkEnd()).isEqualTo(40)
+        harness.assertEveryFactStoredOnce(40)
+    }
+
+    @Test
+    fun `with nobody waiting for the lock a trigger of one reads eighteen batches per event`() {
+        val harness = harness(windowSize = 20, overlapSize = 2, triggerInterval = 1)
+        val source = GrowingSource(sourceId)
+        source.add(40)
+
+        harness.extraction.extractPropositions(event(source))
+
+        assertThat(harness.analysed).hasSize(18)
+        assertThat(harness.bookmarkEnd()).isEqualTo(18)
+    }
+
+    @Test
+    fun `at the default window a backlog hands the lock to another source's direct call after one batch`() {
+        assertHandsOverAfterOneBatch(triggerInterval = 4, laterEventEnd = 24)
+    }
+
+    @Test
+    fun `with a trigger of one a backlog hands the lock to another source's direct call after one batch`() {
+        assertHandsOverAfterOneBatch(triggerInterval = 1, laterEventEnd = 19)
+    }
+
+    /**
+     * Source `a` has a 40-item backlog. A direct call for source `b` is queued for the lock while
+     * a's first batch runs. Latches order the threads, so nothing here depends on how fast the
+     * machine is.
+     *
+     * @param triggerInterval The batch size, with the default window of 20 and overlap of 2.
+     * @param laterEventEnd Where a's bookmark ends after one more event with nobody waiting.
+     */
+    private fun assertHandsOverAfterOneBatch(triggerInterval: Int, laterEventEnd: Int) {
         val callsOnA = AtomicInteger()
-        val lastBatchRunning = CountDownLatch(1)
-        val releaseLastBatch = CountDownLatch(1)
+        val firstBatchRunning = CountDownLatch(1)
+        val releaseFirstBatch = CountDownLatch(1)
         val directCallDone = CountDownLatch(1)
         val harness = harness(
             windowSize = 20,
             overlapSize = 2,
-            triggerInterval = 4,
+            triggerInterval = triggerInterval,
             onChunk = { chunk ->
                 if (chunk.metadata["source_id"] == "a") {
                     when (callsOnA.incrementAndGet()) {
-                        // The last batch the bound allows waits here until b is queued for the lock.
-                        bound -> {
-                            lastBatchRunning.countDown()
-                            releaseLastBatch.await(LATCH_SECONDS, TimeUnit.SECONDS)
+                        // a's first batch waits here until b is queued for the lock.
+                        1 -> {
+                            firstBatchRunning.countDown()
+                            releaseFirstBatch.await(LATCH_SECONDS, TimeUnit.SECONDS)
                         }
-                        // A batch past the bound in the same event would hold the lock until b gave
-                        // up, so b's call would fail.
-                        bound + 1 -> directCallDone.await(LATCH_SECONDS, TimeUnit.SECONDS)
+                        // A second batch in the same event would hold the lock until b gave up, so
+                        // b's call would fail.
+                        2 -> directCallDone.await(LATCH_SECONDS, TimeUnit.SECONDS)
                     }
                 }
             },
         )
-        // Far longer than one batch takes. The test never comes near it unless the drain overruns.
+        // Far longer than one batch takes. A passing run never comes near it.
         harness.extraction.waitForLockAtMost(10_000)
         val a = GrowingSource("a").apply { add(40) }
         val b = GrowingSource("b").apply { add(4) }
@@ -432,26 +475,25 @@ class BacklogDrainTest {
         }
         drain.start()
         try {
-            assertThat(lastBatchRunning.await(LATCH_SECONDS, TimeUnit.SECONDS)).isTrue()
-            assertThat(harness.bookmarkEnd("a")).isEqualTo(16)
+            assertThat(firstBatchRunning.await(LATCH_SECONDS, TimeUnit.SECONDS)).isTrue()
             direct.start()
             harness.extraction.awaitQueuedForLock()
-            releaseLastBatch.countDown()
+            releaseFirstBatch.countDown()
         } finally {
-            releaseLastBatch.countDown()
+            releaseFirstBatch.countDown()
             direct.join(30_000)
             drain.join(30_000)
         }
 
         assertThat(directFailure.get()).isNull()
         assertThat(drainFailure.get()).isNull()
-        assertThat(callsOnA.get()).isEqualTo(bound)
-        assertThat(harness.bookmarkEnd("a")).isEqualTo(20)
+        assertThat(callsOnA.get()).isEqualTo(1)
+        assertThat(harness.bookmarkEnd("a")).isEqualTo(triggerInterval)
         assertThat(harness.bookmarkEnd("b")).isEqualTo(4)
 
-        // The rest of the backlog waits for the next events on that source.
+        // A later event, with nobody waiting, carries on with a's backlog.
         harness.extraction.extractPropositions(event(a))
-        assertThat(harness.bookmarkEnd("a")).isEqualTo(40)
+        assertThat(harness.bookmarkEnd("a")).isEqualTo(laterEventEnd)
     }
 
     @Test
