@@ -31,8 +31,8 @@ interface IncrementalAnalyzer<T, R> {
      *
      * Each call reads one batch of new items: `triggerInterval` of them, capped at `windowSize`,
      * or up to `windowSize` of whatever is waiting when `triggerInterval` is 0. If more than one
-     * batch has built up, call again until this returns null, saving each result, or the source
-     * falls behind.
+     * batch is waiting, keep calling until this returns null and save each result. Otherwise the
+     * source falls behind.
      *
      * @param source The incremental source to analyze
      * @param context Analysis context including schema, entity resolver, etc.

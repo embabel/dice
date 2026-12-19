@@ -68,7 +68,9 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
 ----
 
 Each call reads one batch, so the loop saves every full batch that is waiting before the event
-returns. Anything short of a full batch waits for the next event.
+returns. Anything short of a full batch waits for the next event. The loop relies on the history
+store recording each batch, since a store that does not move its bookmark would loop forever, so a
+custom store may want a cap on the number of calls.
 
 `SourceAnalysisRequestEvent` is the general form for non-conversation sources.
 
@@ -155,9 +157,9 @@ on the same executor, for example through concurrent chunk extraction, the two c
 other forever. When the Spring context closes, `close()` gives DICE's own queued events 30 seconds
 to finish.
 A call made from inside a running extraction on the same thread, such as from a save listener, is
-queued and run after the current window is recorded. After the first failure only the events queued
-at that moment run. A failure while building the context
-or analysing a window is logged, and that window is retried on the next event. A
+queued and run after the current event's windows are recorded. After the first failure only the
+events queued at that moment run. A failure while building the context or analysing a window is
+logged, and that window is retried on the next event. A
 `LineageNotRecordedException` that reaches the drain is thrown, also when it comes before the store
 step. One thrown by a provider while the context is built is logged like any other provider failure.
 Callers waiting for the lock run in the order they arrived. A direct call waits at most 30 seconds
@@ -172,7 +174,7 @@ interrupt must set the flag again, as is the Java convention.
 
 ==== Retry limits
 
-Retries and the chunk history bookmark have a few limits to know about before you rely on them.
+A retry counts a fact once in most cases. These are the cases where it can count it again:
 
 A failure that reaches the caller lets a host transaction roll back. For one-time processing, keep
 the chunk history in the same transactional store as the claims. The Drivine stores do this. Call
@@ -180,8 +182,9 @@ the chunk history in the same transactional store as the claims. The Drivine sto
 retried. Each window reads a fixed batch of new items, `triggerInterval` of them, capped at
 `windowSize`. Earlier items shown for context fill whatever room the batch leaves, so a shorter
 batch, with `triggerInterval` 0 or from `analyzeNow`, shows more of them. When `triggerInterval` is
-larger than `windowSize`, each event reads `windowSize` new items, and the next event runs once
-`triggerInterval` items are waiting again, counting the ones left over. A window's chunk id is
+larger than `windowSize`, each batch reads `windowSize` new items. The built-in extractor reads as
+many whole batches as are waiting in one event, up to about `windowSize` minus `overlapSize` new
+items, and leaves any further batches for the next event. A window's chunk id is
 derived from the context, the source id and where its batch starts, so a retry has the same chunk
 id and reads the same text even if the source has grown. With revision on, a claim the failed write
 already stored then comes back as a replay, as long as the reviser matches it to the stored claim
