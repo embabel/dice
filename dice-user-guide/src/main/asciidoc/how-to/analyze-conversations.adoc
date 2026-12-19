@@ -60,11 +60,15 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
             .withKnownEntities(KnownEntity.asCurrentUser(event.user));
 
     var source = new ConversationSource(event.conversation);
-    var result = analyzer.analyze(source, context);
-
-    result.persist(propositionRepository, entityRepository);
+    ChunkPropositionResult result;
+    while ((result = analyzer.analyze(source, context)) != null) {
+        result.persist(propositionRepository, entityRepository);
+    }
 }
 ----
+
+Each call reads one batch, so the loop saves every full batch that is waiting before the event
+returns. Anything short of a full batch waits for the next event.
 
 `SourceAnalysisRequestEvent` is the general form for non-conversation sources.
 
@@ -165,6 +169,10 @@ caller's own event never ran, because the thread was interrupted before or while
 throws a `CancellationException` and the flag stays set, so a surrounding transaction can roll back.
 The next event for the same source analyses the window again. A store or pipeline that catches an
 interrupt must set the flag again, as is the Java convention.
+
+==== Retry limits
+
+Retries and the chunk history bookmark have a few limits to know about before you rely on them.
 
 A failure that reaches the caller lets a host transaction roll back. For one-time processing, keep
 the chunk history in the same transactional store as the claims. The Drivine stores do this. Call
