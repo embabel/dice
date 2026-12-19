@@ -178,6 +178,9 @@ Earlier items shown for context fill whatever room the batch leaves, so a shorte
 to cover `windowSize` minus `overlapSize` new items (the last batch rounds up), and always at least
 one. Each batch is one LLM call. The extractor hands the lock over between batches as soon as
 another caller is waiting, so a waiting direct call waits for about one batch, not the whole event.
+While other callers keep waiting, on other threads or in a bound executor with more than one
+thread, each event reads one batch, so a busy source can fall behind until the waiting stops.
+Nothing is lost, and once nobody waits one event catches up by up to a window of new items.
 Batches left over wait for the next event. A `triggerInterval` larger than `windowSize` reads
 `windowSize` items per event, so it cannot keep up with a source that adds `triggerInterval` items
 per event.
