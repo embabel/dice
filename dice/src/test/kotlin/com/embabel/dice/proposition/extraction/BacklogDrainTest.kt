@@ -67,6 +67,7 @@ class BacklogDrainTest {
     /** An in-memory repository that counts saves per proposition id and can fail one save. */
     private class CountingRepository(
         private val failingSave: Int? = null,
+        private val afterSave: () -> Unit = {},
         private val delegate: PropositionRepository = InMemoryPropositionRepository(),
     ) : PropositionRepository by delegate {
 
@@ -81,7 +82,7 @@ class BacklogDrainTest {
                 throw IllegalStateException("store is down")
             }
             savesById.computeIfAbsent(proposition.id) { AtomicInteger() }.incrementAndGet()
-            return delegate.save(proposition)
+            return delegate.save(proposition).also { afterSave() }
         }
 
         override fun saveAll(propositions: Collection<Proposition>) {
@@ -256,5 +257,31 @@ class BacklogDrainTest {
         assertThat(ids[1]).isEqualTo(ids[2])
         assertThat(ids.distinct()).hasSize(3)
         harness.assertEveryFactStoredOnce(12)
+    }
+
+    @Test
+    fun `an interrupted thread stops the drain after the batch in hand and keeps the flag set`() {
+        val saved = AtomicInteger()
+        val harness = harness(
+            windowSize = 20,
+            overlapSize = 2,
+            triggerInterval = 4,
+            // The first batch's last fact is the fourth save; interrupt the thread there.
+            repository = CountingRepository(afterSave = {
+                if (saved.incrementAndGet() == 4) Thread.currentThread().interrupt()
+            }),
+        )
+        val source = GrowingSource(sourceId)
+        source.add(12)
+
+        try {
+            harness.extraction.extractPropositions(event(source))
+
+            assertThat(harness.bookmarkEnd()).isEqualTo(4)
+            assertThat(harness.analysed.map { it.second }).containsExactly(0)
+            assertThat(Thread.currentThread().isInterrupted).isTrue()
+        } finally {
+            Thread.interrupted()
+        }
     }
 }

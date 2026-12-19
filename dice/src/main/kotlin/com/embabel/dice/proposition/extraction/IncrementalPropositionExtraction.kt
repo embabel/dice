@@ -840,7 +840,9 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * (storing, recording the window, projection and grounding) a failure is thrown to
      * [processOnThisThread], which passes it on to whoever called [extractPropositions]. A host that
      * runs extraction inside its own transaction has to see that failure to roll the transaction
-     * back. A [LineageNotRecordedException] that escapes context building or analysis is thrown too,
+     * back. One event can now read several batches, so it can make several LLM calls inside that
+     * transaction. A failure at a later batch is thrown while the earlier batches stay stored and
+     * recorded, so rolling back the host's own work does not undo them. A [LineageNotRecordedException] that escapes context building or analysis is thrown too,
      * and is logged at `error` with the run id. One that a provider throws inside context building
      * is caught there and logged like any other provider failure.
      *
@@ -905,13 +907,21 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
             val maxBatches = source.size + 1
             var batches = 0
             var stuck = false
-            while (batches < maxBatches && !stuck && processNextBatch(source, context, state)) {
+            while (batches < maxBatches && !stuck &&
+                (batches == 0 || !Thread.currentThread().isInterrupted) &&
+                processNextBatch(source, context, state)
+            ) {
                 batches++
                 val newEnd = historyStore.getLastBookmark(bookmarkKey)?.endIndex ?: 0
                 stuck = newEnd <= bookmarkEnd
                 bookmarkEnd = newEnd
             }
-            if (batches >= maxBatches) {
+            if (batches > 0 && Thread.currentThread().isInterrupted) {
+                logger.info(
+                    "Source {} drain stopped after {} batch(es) because the thread was interrupted",
+                    source.id, batches,
+                )
+            } else if (batches >= maxBatches) {
                 logger.warn(
                     "Source {} still had a batch ready after {} batches in one event, so the drain " +
                         "stopped",
