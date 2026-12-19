@@ -73,9 +73,8 @@ event to about one window of new items, so the transaction stays small, and the 
 next event. With the defaults (`windowSize` 20, `overlapSize` 2, `triggerInterval` 4), a window
 holds 18 new items. One event reads up to five batches of four, 20 new items, since the last
 batch rounds up. The loop relies on the history store recording each batch. A store that records
-neither the bookmark nor the batch hash would read the
-same batch again on every pass, up to the cap. Anything short of a full batch waits for the next
-event.
+neither the bookmark nor the batch hash would read the same batch again on every pass, up to the
+cap. Anything short of a full batch waits for the next event.
 
 `SourceAnalysisRequestEvent` is the general form for non-conversation sources.
 
@@ -178,10 +177,14 @@ Earlier items shown for context fill whatever room the batch leaves, so a shorte
 to cover `windowSize` minus `overlapSize` new items (the last batch rounds up), and always at least
 one. Each batch is one LLM call. The extractor hands the lock over between batches as soon as
 another caller is waiting, so a waiting direct call waits for about one batch, not the whole event.
-While other callers keep waiting, on other threads or in a bound executor with more than one
-thread, each event reads one batch, so a busy source can fall behind until the waiting stops.
-Nothing is lost, and once nobody waits one event catches up by up to a window of new items.
-Batches left over wait for the next event. A `triggerInterval` larger than `windowSize` reads
+The exception is events that a save listener queues from inside the run. Each of them reads one
+batch first, so the waiter can wait one batch per queued event. While other callers keep waiting,
+on other threads or in a bound executor with more than one thread, each event reads one batch, so
+a busy source can fall behind until the waiting stops. Published events on DICE's own event thread
+run one at a time, so they never make each other hand over. A published event that waits behind a
+direct call does make that call hand over. Nothing is lost, and once nobody waits one event
+catches up by up to the bound's whole batches (20 new items at the defaults). Batches left over
+wait for the next event. A `triggerInterval` larger than `windowSize` reads
 `windowSize` items per event, so it cannot keep up with a source that adds `triggerInterval` items
 per event.
 
@@ -206,8 +209,8 @@ stored claim with the same text and writes nothing when it already holds the pro
 retry of a window whose failed attempt ran on an earlier DICE version, with a different chunk id,
 reinforces the stored claim again. So does a retry after an item in the batch was edited.
 
-A retry counts a fact once in most cases. It counts it again when the retry reads a different batch
-from the same starting point:
+A retry counts a fact once in most cases. It also counts it again when the retry reads a different
+batch from the same starting point:
 
 * `triggerInterval` or `windowSize` changed between the failed attempt and the retry.
 * `triggerInterval` is 0. Every call then reads whatever is waiting, up to `windowSize` items, so a

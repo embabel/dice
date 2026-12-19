@@ -855,10 +855,14 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * The extractor has one lock for all sources, and this event holds it while it reads. Between
      * batches it hands the lock over as soon as another caller is waiting for it, and leaves its
      * remaining batches for the next event on this source. So a waiting direct call waits for
-     * about one batch, not for the whole event. A waiting caller is one on another thread: a direct
-     * call, or a published event on a bound executor with more than one thread. Published events on
-     * DICE's own event thread wait in its queue, not for the lock, so they do not make an event
-     * hand over.
+     * about one batch, not for the whole event. The exception is events that a save listener
+     * queues from inside the run. Each of them reads one batch first, so the waiter can wait one
+     * batch per queued event.
+     *
+     * A waiting caller is one on another thread: a direct call, or a published event on a bound
+     * executor with more than one thread. Published events on DICE's own event thread run one at
+     * a time, so they never make each other hand over. A published event waiting behind a direct
+     * call does make that call hand over.
      *
      * While other callers keep waiting for the lock, each event reads one batch, so a source that
      * gets more than a batch of new items per event can fall behind until the waiting stops.
@@ -940,10 +944,10 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
             )
 
             // Waiting batches are read in turn, up to maxBatchesPerEvent, and the loop stops early
-            // when another caller is waiting for the lock. The bookmark moves on with each recorded
-            // batch, so the loop also ends when analysis finds nothing ready. A batch
-            // that left the bookmark where it was stops it too, so a history store that never moves
-            // its bookmark forward cannot make this event analyse the same window again.
+            // when another caller is waiting for the lock. The bookmark moves on with each
+            // recorded batch, so the loop also ends when analysis finds nothing ready. A batch
+            // that left the bookmark where it was stops it too, so a history store that never
+            // moves its bookmark forward cannot make this event analyse the same window again.
             val bookmarkKey = BookmarkKey(context.contextId, source.id)
             var bookmarkEnd = historyStore.getLastBookmark(bookmarkKey)?.endIndex ?: 0
             var batches = 0

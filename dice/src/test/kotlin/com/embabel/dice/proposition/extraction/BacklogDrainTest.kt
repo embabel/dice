@@ -62,14 +62,15 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * One event reads the full batches of new items that are waiting, up to about `windowSize -
+ * One event reads whole batches of new items, up to the bound of about `windowSize -
  * overlapSize` new items, not just the first batch.
  *
  * Each batch is a fixed number of items (the trigger interval), so when more than a batch arrives
  * per event, or a long backlog is already there, a single read per event would leave the bookmark
- * further behind every time. One event still stops at about what one window used to read, so it
- * does not hold the extractor's lock for a whole backlog. These tests feed the extractor through its
- * public entry point and check where the bookmark ends up and that no message's fact is stored twice.
+ * further behind every time. Between batches the event hands the lock over when another caller
+ * is waiting, so a waiting caller does not sit through a whole backlog. These tests feed the
+ * extractor through its public entry point and check where the bookmark ends up and that no
+ * message's fact is stored twice.
  */
 class BacklogDrainTest {
 
