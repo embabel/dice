@@ -92,9 +92,11 @@ data class HashKey(
  * - compute how many new items have arrived since the last run ([WindowConfig.triggerInterval])
  * - start the next window with optional overlap ([WindowConfig.overlapSize]) for LLM context
  *
- * Bookmarks complement content-hash deduplication ([ChunkHistoryStore.isProcessed]):
- * the hash prevents re-processing identical *text*, while the bookmark prevents
- * re-scanning from index zero when new items append to the same source.
+ * Bookmarks complement content-hash deduplication ([ChunkHistoryStore.isProcessed]).
+ * For incremental analysis the hash names one batch of one source, from the batch's
+ * chunk id and the window text, so it stops the same batch being
+ * processed twice. The bookmark stops the analyzer re-scanning from index zero when
+ * new items append to the same source.
  *
  * Cleared by [ChunkHistoryStore.clearByContext] when a session or tenant ends.
  *
@@ -144,17 +146,29 @@ data class ProcessedChunkRecord(
  */
 data class WindowConfig(
     /**
-     * Maximum number of items to process in one window.
+     * The most items one window reads, counting the earlier items shown as context and the new
+     * ones together. When the batch of new items and the earlier items do not both fit, fewer
+     * earlier items are shown; the batch itself is never cut to make room for them.
      */
     val windowSize: Int = 20,
 
     /**
-     * Number of items to overlap between windows for context.
+     * How many earlier items a window shows for context before its new items. They are context
+     * only, so nothing is extracted from them a second time.
      */
     val overlapSize: Int = 2,
 
     /**
-     * Minimum number of new items required before triggering analysis.
+     * How many new items must arrive before a window is analysed. It is also how many new items
+     * each window reads, capped at [windowSize]. When this is larger than [windowSize], each event
+     * reads [windowSize] new items, and the next event runs once [triggerInterval] items are waiting
+     * again, counting the ones left over.
+     *
+     * With 0, any call analyses what is waiting, up to [windowSize] items at a time. A known limit
+     * of that setting: the batch then depends on how many items were there, so a retry after a
+     * failed save over a source that has grown reads a longer batch under the same chunk id, and a
+     * fact the failed attempt saved counts again. The same happens if this value or [windowSize]
+     * changes between a failed attempt and its retry.
      */
     val triggerInterval: Int = 4,
 )

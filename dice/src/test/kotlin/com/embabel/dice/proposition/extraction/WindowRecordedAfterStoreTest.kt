@@ -1117,8 +1117,8 @@ class WindowRecordedAfterStoreTest {
 
     @Test
     fun `a failed store after the bookmark has moved logs that window's own range`() {
-        // The window starts the overlap before the bookmark and ends, exclusive, a window's length
-        // later, so the logged range differs from both the bookmark and a one-item window.
+        // The window starts the overlap before the bookmark and ends, exclusive, one batch of new
+        // items after it, so the logged range differs from both the bookmark and a one-item window.
         val history = InMemoryChunkHistoryStore()
         history.recordProcessed(
             ProcessedChunkRecord(
@@ -1140,7 +1140,7 @@ class WindowRecordedAfterStoreTest {
                 .hasMessage("store is down")
         }
 
-        assertStuckWindowLogged(logged, times = 1, cause = "store is down", range = "[2, 6)")
+        assertStuckWindowLogged(logged, times = 1, cause = "store is down", range = "[2, 4)")
         assertThat(harness.bookmark()?.endIndex).isEqualTo(3)
     }
 }

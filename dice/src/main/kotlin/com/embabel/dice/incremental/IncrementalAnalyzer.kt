@@ -29,6 +29,11 @@ interface IncrementalAnalyzer<T, R> {
     /**
      * Analyze the source if enough new content has accumulated.
      *
+     * Each call reads one batch of new items: `triggerInterval` of them, capped at `windowSize`,
+     * or up to `windowSize` of whatever is waiting when `triggerInterval` is 0. If more than one
+     * batch is waiting, keep calling until this returns null and save each result. Otherwise the
+     * source falls behind.
+     *
      * @param source The incremental source to analyze
      * @param context Analysis context including schema, entity resolver, etc.
      * @return Processing result if analysis was performed, null if not ready or already processed
@@ -42,9 +47,17 @@ interface IncrementalAnalyzer<T, R> {
      * Force analysis regardless of trigger interval.
      * Implementations may still skip if content was already processed.
      *
+     * In [AbstractIncrementalAnalyzer] a forced call reads a short batch under the same chunk id as
+     * the full batch that starts at the same place. So if facts from it are saved but the window is
+     * not recorded, a later retry through [analyze] reads more text under that id and a fact the
+     * failed attempt saved counts once more. That needs a `processChunk` that saves on its own, or
+     * saves that commit separately from the history record. A caller that saves the returned
+     * result cannot hit it that way, because the window is recorded before the result comes back.
+     *
      * @param source The incremental source to analyze
      * @param context Analysis context including schema, entity resolver, etc.
-     * @return Processing result if analysis was performed, null if already processed
+     * @return Processing result if analysis was performed, null if there was nothing new or it was
+     *   already processed
      */
     fun analyzeNow(
         source: IncrementalSource<T>,

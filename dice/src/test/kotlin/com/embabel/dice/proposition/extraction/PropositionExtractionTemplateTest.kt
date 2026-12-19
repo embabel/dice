@@ -29,6 +29,7 @@ import com.embabel.dice.common.Relations
 import com.embabel.dice.common.SchemaAdherence
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.incremental.AbstractIncrementalAnalyzer
 import com.embabel.dice.proposition.Proposition
 import com.fasterxml.jackson.annotation.JsonClassDescription
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -532,6 +533,133 @@ class PropositionExtractionTemplateTest {
                 result.contains("even when the workspace user is not a"),
                 "Default prompt must not mine non-user relationships",
             )
+        }
+
+        @Test
+        fun `shows earlier window text as context apart from the text to extract from`() {
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(
+                    text = "Bob: Good for you.",
+                    parentId = "source-1",
+                    metadata = mapOf(
+                        "source_type" to "incremental",
+                        AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Alice: I work at Acme.",
+                    ),
+                ),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+
+            val result = renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+
+            val earlier = result.substringAfter("<earlier_text>").substringBefore("</earlier_text>")
+            val text = result.substringAfter("<text>").substringBefore("</text>")
+            assertTrue(earlier.contains("Alice: I work at Acme."), result)
+            assertTrue(text.contains("Bob: Good for you."), result)
+            assertFalse(text.contains("Acme"), result)
+            assertTrue(result.contains("Do NOT extract propositions that are stated only in the earlier text."))
+        }
+
+        @Test
+        fun `says a request to remember something in the earlier text is not extracted again`() {
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(
+                    text = "Alice: Thanks.",
+                    parentId = "source-1",
+                    metadata = mapOf(
+                        "source_type" to "incremental",
+                        AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Alice: Remember this: I work at Acme.",
+                    ),
+                ),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+
+            val result = renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+
+            // The general guidance says to always extract a request to remember something, so the
+            // earlier-text block has to say that this does not reach back into the earlier text.
+            val earlierBlock = result.substringBefore("<earlier_text>").substringAfter("Speaker attribution")
+            assertTrue(
+                earlierBlock.contains("This includes a request to remember something"),
+                result,
+            )
+            assertTrue(
+                earlierBlock.contains("was already handled when that text was analysed, so do not extract it again"),
+                result,
+            )
+        }
+
+        @Test
+        fun `leaves out preceding_text on a chunk that did not come from incremental analysis`() {
+            // Other callers may already use a preceding_text metadata entry for their own purposes,
+            // so the prompt only shows it for chunks the incremental analyzer marked as its own.
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(
+                    text = "The office opens at nine.",
+                    parentId = "doc-1",
+                    metadata = mapOf(AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Internal review notes"),
+                ),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+
+            val result = renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+
+            assertFalse(result.contains("<earlier_text>"), result)
+            assertFalse(result.contains("Internal review notes"), result)
+            assertTrue(result.contains("The office opens at nine."), result)
+        }
+
+        private fun renderWithSourceType(sourceType: Any?): String {
+            val metadata = mutableMapOf<String, Any>(
+                AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY to "Internal review notes",
+            )
+            if (sourceType != null) metadata["source_type"] = sourceType
+            val model = TemplateModel(
+                context = createTestContext(),
+                chunk = Chunk.create(text = "The office opens at nine.", parentId = "doc-1", metadata = metadata),
+                schemaAdherence = SchemaAdherence.DEFAULT,
+                existingPropositions = emptyList(),
+            )
+            return renderer.renderLoadedTemplate("dice/extract_propositions", mapOf("model" to model))
+        }
+
+        @Test
+        fun `renders a chunk whose source_type is a number, without an earlier text block`() {
+            val result = renderWithSourceType(7)
+
+            assertFalse(result.contains("<earlier_text>"), result)
+            assertTrue(result.contains("The office opens at nine."), result)
+        }
+
+        @Test
+        fun `leaves out the earlier text block when source_type is true`() {
+            val result = renderWithSourceType(true)
+
+            assertFalse(result.contains("<earlier_text>"), result)
+            assertFalse(result.contains("Internal review notes"), result)
+        }
+
+        @Test
+        fun `still shows the earlier text block when source_type is incremental`() {
+            val result = renderWithSourceType("incremental")
+
+            assertTrue(result.contains("<earlier_text>"), result)
+            assertTrue(result.contains("Internal review notes"), result)
+        }
+
+        @Test
+        fun `leaves out the earlier text block when a chunk has none`() {
+            val result = renderer.renderLoadedTemplate(
+                "dice/extract_propositions",
+                mapOf("model" to createTemplateModel(createTestContext())),
+            )
+
+            assertFalse(result.contains("<earlier_text>"), result)
         }
     }
 

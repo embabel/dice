@@ -27,8 +27,10 @@ import com.embabel.dice.common.Relations
 import com.embabel.dice.common.SourceAnalysisContext
 import com.embabel.dice.common.SourceAnalysisRequestEvent
 import com.embabel.dice.common.resolver.KnownEntityResolver
+import com.embabel.dice.incremental.BookmarkKey
 import com.embabel.dice.incremental.ChunkHistoryStore
 import com.embabel.dice.incremental.IncrementalAnalyzer
+import com.embabel.dice.incremental.IncrementalSource
 import com.embabel.dice.incremental.MessageFormatter
 import com.embabel.dice.incremental.WindowConfig
 import com.embabel.dice.incremental.proposition.PropositionIncrementalAnalyzer
@@ -332,7 +334,26 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
             WindowConfig(properties.windowSize, properties.overlapSize, properties.triggerInterval),
         )
 
+    private val historyStore: ChunkHistoryStore = chunkHistoryStore
     private val windowConfig = WindowConfig(properties.windowSize, properties.overlapSize, properties.triggerInterval)
+
+    /**
+     * How many batches one event may read: whole batches, enough to cover `windowSize` minus
+     * `overlapSize` new items, rounded up. Each batch is one LLM call. With no other caller
+     * waiting, this is how far one event gets through a backlog, and the rest waits for the next
+     * event. The batch size is worked out the way the analyzer does it.
+     */
+    private val maxBatchesPerEvent: Int = run {
+        val batch = maxOf(
+            1,
+            if (windowConfig.triggerInterval > 0) {
+                minOf(windowConfig.triggerInterval, windowConfig.windowSize)
+            } else {
+                windowConfig.windowSize
+            },
+        )
+        maxOf(1, Math.ceilDiv(windowConfig.windowSize - windowConfig.overlapSize, batch))
+    }
     // Fair, so callers already waiting run in the order they arrived, as the old queue ran them.
     // A newer snapshot of a source can then never move the bookmark past an older one still waiting.
     private val extractionLock = ReentrantLock(true)
@@ -720,11 +741,11 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * back another caller's work.
      *
      * A call made on the thread that already holds the lock, for example from a save listener, is
-     * queued by [extractPropositions] and run here after the current window is recorded, so the
-     * same window is not analysed twice. Those events belong to this caller, so their failures are
-     * this caller's too. After the first failure only the events queued at that moment run, so a
-     * listener that keeps queueing cannot hold the failure back. Each later failure is logged at
-     * `warn`, and the first is rethrown unchanged.
+     * queued by [extractPropositions] and run here after the current event's batches are recorded,
+     * so the same window is not analysed twice. Those events belong to this caller, so their
+     * failures are this caller's too. After the first failure only the events queued at that moment
+     * run, so a listener that keeps queueing cannot hold the failure back. Each later failure is
+     * logged at `warn`, and the first is rethrown unchanged.
      *
      * The thread's interrupt flag stops the run before the next event, and also stops a caller that
      * is waiting for the lock. If the caller's own event never ran, a [CancellationException] is
@@ -821,20 +842,54 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
     }
 
     /**
-     * Processes one event: builds its context, analyses the next window, stores the claims, records
-     * the window as processed, then projects and grounds what was stored.
+     * Processes one event: builds its context, then reads the full batches of new items that are
+     * waiting, one after another. Each batch is analysed, its claims stored, the batch recorded as
+     * processed, and what was stored projected and grounded, before the next batch starts.
      *
-     * The window is recorded only after its claims are stored. If the store fails, the window stays
+     * One event reads whole batches, enough to cover `windowSize` minus `overlapSize` new items,
+     * with one LLM call per batch. While nobody else is waiting for the lock, a source keeps up
+     * even when more than a batch of messages arrives per exchange. More waiting items, such as the
+     * rest of a long conversation that extraction was just switched on for, are left for the next
+     * event, just like fewer than `triggerInterval` items left over.
+     *
+     * The extractor has one lock for all sources, and this event holds it while it reads. Between
+     * batches it hands the lock over as soon as another caller is waiting for it, and leaves its
+     * remaining batches for the next event on this source. So a waiting direct call waits for
+     * about one batch, not for the whole event. The exception is events that a save listener
+     * queues from inside the run. Each of them reads one batch first, so the waiter can wait one
+     * batch per queued event.
+     *
+     * A waiting caller is one on another thread: a direct call, or a published event on a bound
+     * executor with more than one thread. Published events on DICE's own event thread run one at
+     * a time, so they never make each other hand over. A published event waiting behind a direct
+     * call does make that call hand over.
+     *
+     * While other callers keep waiting for the lock, each event reads one batch, so a source that
+     * gets more than a batch of new items per event can fall behind until the waiting stops.
+     * Nothing is lost, because the bookmark only moves after a batch is recorded, and once nobody
+     * waits, one event catches up by as many batches as the bound allows.
+     *
+     * A window is recorded only after its claims are stored. If the store fails, the window stays
      * unrecorded and the next event for the same source analyses it again.
      *
-     * A failure before the store step starts, while building the context or analysing the window, is
-     * logged and swallowed, and the next event tries the window again. From the store step onwards
-     * (storing, recording the window, projection and grounding) a failure is thrown to
-     * [processOnThisThread], which passes it on to whoever called [extractPropositions]. A host that
-     * runs extraction inside its own transaction has to see that failure to roll the transaction
-     * back. A [LineageNotRecordedException] that escapes context building or analysis is thrown too,
-     * and is logged at `error` with the run id. One that a provider throws inside context building
-     * is caught there and logged like any other provider failure.
+     * Failures are handled per batch, and any failure stops the event. A failure before a batch's
+     * store step starts, while building the context or analysing the window, is logged and
+     * swallowed, and the next event tries that window again. Batches this event already finished
+     * stay stored and recorded. From the store step onwards (storing, recording the window,
+     * projection and grounding) a failure is thrown to [processOnThisThread], which passes it on to
+     * whoever called [extractPropositions]. A host that runs extraction inside its own transaction
+     * has to see that failure to roll the transaction back. Reading the bookmark after a batch is
+     * finished is not part of any store step: if that read fails, it is logged and the event ends
+     * there, and the finished batch counts as done.
+     *
+     * What happens to earlier batches when a later one throws depends on the transaction their
+     * stores joined. Stores that commit on each call keep them. If the host's transaction wraps
+     * them, they roll back together with their history records and are analysed again by the next
+     * event, so nothing is counted twice.
+     *
+     * A [LineageNotRecordedException] that escapes context building or analysis is thrown too, and
+     * is logged at `error` with the run id. One that a provider throws inside context building is
+     * caught there and logged like any other provider failure.
      *
      * Catching an [InterruptedException] clears the thread's interrupt flag, so whenever this method
      * catches one, or a write step failed with one, it sets the flag again and the drain stops.
@@ -858,8 +913,7 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * @param event The event to process.
      */
     private fun processEvent(event: SourceAnalysisRequestEvent) {
-        var storeStarted = false
-        var writeInterrupted = false
+        val state = DrainState()
         var sourceId: String? = null
         try {
             val source = event.incrementalSource()
@@ -889,54 +943,65 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
                 context.relations.size(), relations.size(),
             )
 
-            var stored: PropositionPersistenceResult? = null
-            var deferredFailure: RuntimeException? = null
-            val result = try {
-                analyzer.analyzeThenRecord(source, context) { analysed ->
-                    storeStarted = true
-                    if (analysed.propositions.isNotEmpty()) {
-                        logger.info(analysed.infoString(true, 1))
-                        val boundWriter = persistUnitWriter
-                        when (val outcome = writeUnit(analysed, context, boundWriter)) {
-                            is PersistOutcome.Stored -> stored = outcome.persisted
-                            is PersistOutcome.Failed -> {
-                                // The flag is set again in the finally block, after the window is
-                                // recorded, so an interruptible history store is not cut short.
-                                writeInterrupted = outcome.cause is InterruptedException
-                                val failure = thrownBy(outcome)
-                                val claimsStored = boundWriter == null &&
-                                    outcome.step == PersistStep.RUN_LINKS &&
-                                    PersistStep.PROPOSITIONS in outcome.leftInStore
-                                if (!claimsStored) throw failure
-                                deferredFailure = failure
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                deferredFailure?.let { deferred ->
-                    logger.error(
-                        "Claims for source {} are stored but their run links failed, and the window " +
-                            "could not be recorded",
-                        source.id, deferred,
+            // Waiting batches are read in turn, up to maxBatchesPerEvent, and the loop stops early
+            // when another caller is waiting for the lock. The bookmark moves on with each
+            // recorded batch, so the loop also ends when analysis finds nothing ready. A batch
+            // that left the bookmark where it was stops it too, so a history store that never
+            // moves its bookmark forward cannot make this event analyse the same window again.
+            val bookmarkKey = BookmarkKey(context.contextId, source.id)
+            var bookmarkEnd = historyStore.getLastBookmark(bookmarkKey)?.endIndex ?: 0
+            var batches = 0
+            while (batches < maxBatchesPerEvent) {
+                if (batches > 0 && Thread.currentThread().isInterrupted) {
+                    logger.info(
+                        "Source {} drain stopped after {} batch(es) because the thread was interrupted",
+                        source.id, batches,
                     )
-                    if (deferred !== e) e.addSuppressed(deferred)
+                    break
                 }
-                throw e
-            } ?: run {
-                logger.info("Analysis skipped (not ready or already processed)")
-                return
-            }
-            deferredFailure?.let { throw it }
-
-            if (result.propositions.isEmpty()) {
-                logger.info("Analysis completed but no propositions extracted")
-                return
-            }
-
-            stored?.let {
-                projectStored(it)
-                logStored(it)
+                // The lock is fair, so the longest waiter gets it as soon as this one lets go.
+                if (batches > 0 && extractionLock.hasQueuedThreads()) {
+                    logger.debug(
+                        "Source {} read {} batch(es) and another caller is waiting for the lock; " +
+                            "the rest wait for the next event",
+                        source.id, batches,
+                    )
+                    break
+                }
+                if (!processNextBatch(source, context, state)) {
+                    if (batches == 0) logger.info("Analysis skipped (not ready or already processed)")
+                    break
+                }
+                batches++
+                // The batch is stored and recorded, so nothing from here on fails the event.
+                state.storeStarted = false
+                val newEnd = try {
+                    historyStore.getLastBookmark(bookmarkKey)?.endIndex ?: 0
+                } catch (e: Exception) {
+                    if (e is InterruptedException) Thread.currentThread().interrupt()
+                    logger.warn(
+                        "Source {} could not read its bookmark after batch {}, so this event stops " +
+                            "here and the next one carries on",
+                        source.id, batches, e,
+                    )
+                    break
+                }
+                if (newEnd <= bookmarkEnd) {
+                    logger.info(
+                        "Source {} drained after {} batch(es): the history store did not move its " +
+                            "bookmark forward",
+                        source.id, batches,
+                    )
+                    break
+                }
+                bookmarkEnd = newEnd
+                if (batches >= maxBatchesPerEvent) {
+                    logger.debug(
+                        "Source {} read {} batch(es), the most one event reads; any more wait for " +
+                            "the next event",
+                        source.id, batches,
+                    )
+                }
             }
         } catch (e: LineageNotRecordedException) {
             logger.error(
@@ -947,15 +1012,89 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
             throw e
         } catch (e: Exception) {
             if (e is InterruptedException) Thread.currentThread().interrupt()
-            if (storeStarted) {
+            if (state.storeStarted) {
                 throw e as? RuntimeException
                     ?: RuntimeException("Extraction failed for source $sourceId after its store step started", e)
             }
             logger.warn("Failed to extract propositions", e)
         } finally {
-            if (writeInterrupted) Thread.currentThread().interrupt()
+            if (state.writeInterrupted) Thread.currentThread().interrupt()
             inFlightCount.decrementAndGet()
         }
+    }
+
+    /**
+     * What [processEvent] needs to know about the batch that was running when something failed.
+     * [storeStarted] is true only while a batch is in its store step, from storing its claims to
+     * grounding them. It is cleared when each batch starts and again once it finishes, so a failure
+     * outside a store step, such as a later batch's analysis, is logged and swallowed, and the
+     * batches already finished stay.
+     */
+    private class DrainState {
+        var storeStarted = false
+        var writeInterrupted = false
+    }
+
+    /**
+     * Analyses the next batch of [source], stores its claims, records it, then projects and grounds
+     * what was stored.
+     *
+     * @return true when a batch was processed, even one with no propositions, and false when no
+     *         batch was ready or the next one was already processed.
+     */
+    private fun processNextBatch(
+        source: IncrementalSource<Message>,
+        context: SourceAnalysisContext,
+        state: DrainState,
+    ): Boolean {
+        state.storeStarted = false
+        var stored: PropositionPersistenceResult? = null
+        var deferredFailure: RuntimeException? = null
+        val result = try {
+            analyzer.analyzeThenRecord(source, context) { analysed ->
+                state.storeStarted = true
+                if (analysed.propositions.isNotEmpty()) {
+                    logger.info(analysed.infoString(true, 1))
+                    val boundWriter = persistUnitWriter
+                    when (val outcome = writeUnit(analysed, context, boundWriter)) {
+                        is PersistOutcome.Stored -> stored = outcome.persisted
+                        is PersistOutcome.Failed -> {
+                            // The flag is set again in processEvent's finally block, after the window
+                            // is recorded, so an interruptible history store is not cut short.
+                            state.writeInterrupted = outcome.cause is InterruptedException
+                            val failure = thrownBy(outcome)
+                            val claimsStored = boundWriter == null &&
+                                outcome.step == PersistStep.RUN_LINKS &&
+                                PersistStep.PROPOSITIONS in outcome.leftInStore
+                            if (!claimsStored) throw failure
+                            deferredFailure = failure
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            deferredFailure?.let { deferred ->
+                logger.error(
+                    "Claims for source {} are stored but their run links failed, and the window " +
+                        "could not be recorded",
+                    source.id, deferred,
+                )
+                if (deferred !== e) e.addSuppressed(deferred)
+            }
+            throw e
+        } ?: return false
+        deferredFailure?.let { throw it }
+
+        if (result.propositions.isEmpty()) {
+            logger.info("Analysis completed but no propositions extracted")
+            return true
+        }
+
+        stored?.let {
+            projectStored(it)
+            logStored(it)
+        }
+        return true
     }
 
     /**

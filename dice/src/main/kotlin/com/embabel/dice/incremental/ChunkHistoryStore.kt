@@ -40,6 +40,9 @@ interface ChunkHistoryStore {
 
     /**
      * Check if content with the given hash has already been processed in a context.
+     *
+     * What goes into the hash is the caller's choice. [AbstractIncrementalAnalyzer] uses one that
+     * names one batch of one source, so the same text in another batch is not skipped.
      */
     fun isProcessed(key: HashKey): Boolean
 

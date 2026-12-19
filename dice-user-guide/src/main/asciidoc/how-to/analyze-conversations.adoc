@@ -9,8 +9,8 @@ revised, and the user themselves is an entity the extractor should already know 
 ==== The incremental analyser
 
 `IncrementalAnalyzer` processes an `IncrementalSource` and remembers what it has already seen.
-`ConversationSource` wraps a conversation; `ConversationSegmenter` decides where one unit of analysis
-ends and the next begins, so a claim spanning three turns is not cut in half.
+`ConversationSource` wraps a conversation; `ConversationSegmenter` decides where one unit of
+analysis ends and the next begins, so a claim spanning three turns is not cut in half.
 
 [source,java]
 ----
@@ -20,7 +20,9 @@ result.persist(propositionRepository, entityRepository);
 ----
 
 Re-analysing the same conversation is cheap: `ChunkHistoryStore` reports what has already been
-processed and the analyser skips it.
+processed and the analyser skips it. It remembers each batch of new items by the conversation it
+came from, where the batch starts and the text read, so the same words in another conversation, or
+said again later in this one, are still analysed.
 
 ==== Tell the context who is talking
 
@@ -58,11 +60,21 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
             .withKnownEntities(KnownEntity.asCurrentUser(event.user));
 
     var source = new ConversationSource(event.conversation);
-    var result = analyzer.analyze(source, context);
-
-    result.persist(propositionRepository, entityRepository);
+    int maxBatches = 5;
+    ChunkPropositionResult result;
+    for (int i = 0; i < maxBatches && (result = analyzer.analyze(source, context)) != null; i++) {
+        result.persist(propositionRepository, entityRepository);
+    }
 }
 ----
+
+Each call reads one batch, and the loop saves each one before the event returns. The cap keeps one
+event to about one window of new items, so the transaction stays small, and the rest waits for the
+next event. With the defaults (`windowSize` 20, `overlapSize` 2, `triggerInterval` 4), a window
+holds 18 new items. One event reads up to five batches of four, 20 new items, since the last
+batch rounds up. The loop relies on the history store recording each batch. A store that records
+neither the bookmark nor the batch hash would read the same batch again on every pass, up to the
+cap. Anything short of a full batch waits for the next event.
 
 `SourceAnalysisRequestEvent` is the general form for non-conversation sources.
 
@@ -80,7 +92,7 @@ var pipeline = PropositionPipeline
 ----
 
 Revision compares against what is already stored and classifies each new claim as new, merged,
-reinforced or contradicted. It still persists nothing — `hasRevision` tells you which set
+reinforced or contradicted. It still persists nothing; `hasRevision` tells you which set
 `propositionsToPersist()` will return.
 
 A restatement that names a source reinforces a stored claim only when the stored claim does not
@@ -104,7 +116,7 @@ stored claim, the second builds on the first, so the saved claim keeps both sour
 
 `IncrementalPropositionExtraction` records a window as processed only after its claims are stored.
 If the store fails, the window stays unrecorded, and the next event for the same source analyses
-again from the same starting point. The window may end later if the source has grown since. One
+again from the same starting point, over the same batch of new items. One
 failure is the exception: with no writer bound, a failure at the run link step after the claims are
 saved records the window and is still thrown. Projection and grounding run after the window is
 recorded. An exception thrown by projection or grounding reaches the caller. A failure those
@@ -144,36 +156,88 @@ extraction.withEventExecutor(events);
 The executor must throw `RejectedExecutionException` when it is full, as `ThreadPoolTaskExecutor`
 does by default, rather than drop events silently. Published events run outside any transaction, so
 to keep a window's claims and its bookmark in one transaction, call `extractPropositions` from your
-own `@Transactional` method. Give extraction an executor of its own. If a running extraction waits on the same executor, for
-example through concurrent chunk extraction, the two can wait for each other forever. When the
-Spring context closes, `close()` gives DICE's own queued events 30 seconds to finish.
+own `@Transactional` method. Give extraction an executor of its own. If a running extraction waits
+on the same executor, for example through concurrent chunk extraction, the two can wait for each
+other forever. When the Spring context closes, `close()` gives DICE's own queued events 30 seconds
+to finish.
 A call made from inside a running extraction on the same thread, such as from a save listener, is
-queued and run after the current window is recorded. After the first failure only the events queued
-at that moment run. A failure while building the context
-or analysing a window is logged, and that window is retried on the next event. A
-`LineageNotRecordedException` that reaches the drain is thrown, also when it comes before the store
-step. One thrown by a provider while the context is built is logged like any other provider failure.
-Callers waiting for the lock run in the order they arrived. A direct call waits at most 30 seconds
-and then throws `ExtractionBusyException`. Nothing of its event was stored, so roll back and try
-again later. The limit exists because a caller inside a transaction may hold a database lock the
-running extraction needs, which on SQLite is the whole file's write lock.
+queued and run after the current event's windows are recorded. After the first failure only the
+events queued at that moment run. A failure while building the context or analysing a window is
+logged, and that window is retried on the next event. A `LineageNotRecordedException` that reaches
+the drain is thrown, also when it comes before the store step. One thrown by a provider while the
+context is built is logged like any other provider failure. Callers waiting for the lock run in the
+order they arrived. A direct call waits at most 30 seconds and then throws
+`ExtractionBusyException`. Nothing of its event was stored, so roll back and try again later. The
+limit exists because a caller inside a transaction may hold a database lock the running extraction
+needs, which on SQLite is the whole file's write lock.
+
+Each window reads a fixed batch of new items, `triggerInterval` of them, capped at `windowSize`.
+Earlier items shown for context fill whatever room the batch leaves, so a shorter batch, with
+`triggerInterval` 0 or from `analyzeNow`, shows more of them. An event reads whole batches, enough
+to cover `windowSize` minus `overlapSize` new items (the last batch rounds up), and always at least
+one. Each batch is one LLM call. The extractor hands the lock over between batches as soon as
+another caller is waiting, so a waiting direct call waits for about one batch, not the whole event.
+The exception is events that a save listener queues from inside the run. Each of them reads one
+batch first, so the waiter can wait one batch per queued event. While other callers keep waiting,
+on other threads or in a bound executor with more than one thread, each event reads one batch, so
+a busy source can fall behind until the waiting stops. Published events on DICE's own event thread
+run one at a time, so they never make each other hand over. A published event that waits behind a
+direct call does make that call hand over. Nothing is lost, and once nobody waits one event
+catches up by up to the bound's whole batches (20 new items at the defaults). Batches left over
+wait for the next event. A `triggerInterval` larger than `windowSize` reads
+`windowSize` items per event, so it cannot keep up with a source that adds `triggerInterval` items
+per event.
+
 If the thread's interrupt flag is set, the run stops and the events still queued are dropped. If the
 caller's own event never ran, because the thread was interrupted before or while it waited, the call
 throws a `CancellationException` and the flag stays set, so a surrounding transaction can roll back.
-The next event for the same source analyses the window again. A store or pipeline that catches an interrupt must set the flag again, as is the Java convention.
+The next event for the same source analyses the window again. A store or pipeline that catches an
+interrupt must set the flag again, as is the Java convention.
 
-A failure that reaches the caller lets a host transaction roll back. For one-time processing, keep the
-chunk history in the same transactional store as the claims. The Drivine stores do this. Call
+==== Retry limits
+
+A failure that reaches the caller lets a host transaction roll back. For one-time processing, keep
+the chunk history in the same transactional store as the claims. The Drivine stores do this. Call
 `extractPropositions` inside a transaction. Without a transaction, a write that fails part way is
-retried. Each window's chunk id is derived from the context, the source id, the window bounds and
-the window text, so a retry of the same window has the same chunk id. With revision on, a claim
-the failed write already stored then comes back as a replay, as long as the reviser matches it to
-the stored claim and the retry carries the same source locator and source revision. Without
-revision, the retry saves that claim again, and the repository decides whether that makes a
-second copy: the in-memory repository keeps both, and the Drivine repository reuses the stored
-claim with the same text and writes nothing when it already holds the provenance. If the source has grown since and the retried window
-ends later, it gets a new chunk id, and the retry reinforces the stored claim again. So does the
-first retry of a window whose failed attempt ran on a DICE version that gave windows random ids.
+retried. A window's chunk id is derived from the context, the source id and where its batch
+starts, so a retry has the same chunk id and reads the same text even if the source has grown. With
+revision on, a claim the failed write already stored then comes back as a replay, as long as the
+reviser matches it to the stored claim and the retry carries the same source locator and source
+revision. Without revision, the retry saves that claim again, and the repository decides whether
+that makes a second copy: the in-memory repository keeps both, and the Drivine repository reuses the
+stored claim with the same text and writes nothing when it already holds the provenance. The first
+retry of a window whose failed attempt ran on an earlier DICE version, with a different chunk id,
+reinforces the stored claim again. So does a retry after an item in the batch was edited.
+
+A retry counts a fact once in most cases. It also counts it again when the retry reads a different
+batch from the same starting point:
+
+* `triggerInterval` or `windowSize` changed between the failed attempt and the retry.
+* `triggerInterval` is 0. Every call then reads whatever is waiting, up to `windowSize` items, so a
+retry over a source that has grown reads a longer batch.
+
+Do not mix incremental analysis and `PropositionPipeline.processOnce` on the same source id and
+chunk history store. The analyzer's history record names each batch by its chunk id as well as its
+text, so `processOnce` no longer recognises text the analyzer has already processed. It extracts
+that text again, a claim the analyzer saved can be reinforced a second time, and the record
+`processOnce` writes can move the source's bookmark, so the analyzer may read items it already
+read. Give `processOnce` its own source id or its own chunk history store.
+
+The chunk history store's latest bookmark for a source decides where the next batch starts. If the
+store returns an older bookmark than one it has already written, the batch it points at is already
+recorded, and the source stays stuck there. The Drivine store orders records by processing time, so
+a clock that went backwards can do this. To recover, clear the context's chunk history, or fix the
+clock and the order of the records.
+
+`analyzeNow` analyses whatever new items are waiting, even fewer than `triggerInterval`. That short
+batch has the same chunk id as the full batch that starts at the same place. If claims from it are
+saved but the window is not recorded, a later `analyze` after more items arrive reads the longer
+batch under the same id with different text, and a claim the failed attempt saved is reinforced
+again. That needs an analyzer whose `processChunk` saves claims itself, or saves that commit apart
+from the chunk history record. Saving the result `analyzeNow` returns cannot cause it, because the
+window is recorded before the result comes back. `IncrementalPropositionExtraction` never calls
+`analyzeNow`. If your `processChunk` saves claims, keep the chunk history store in the same
+transaction as those writes.
 
 A transaction alone does not stop two callers from analysing the same window. DICE releases its lock
 when `extractPropositions` returns, before the host commits, so a second transaction can still read
@@ -183,7 +247,24 @@ through the commit, for example with one worker per source.
 A window whose store or record step fails is logged at `error` with its source, its context and its
 item range, and the exception is attached. The same source and start index logged on every event
 means the window fails every time, so the source makes no progress and each event pays for the
-analysis again. The end of the range can grow with the source until the window is full. To stop that, stop publishing events for the source until the cause is fixed.
+analysis again. To stop that, stop publishing events for the source until the cause is fixed.
+
+==== Custom extraction prompts
+
+A window shows the model a few earlier items for context, but only the new items are there to
+extract from. The chunk handed to the extraction prompt holds the new items in `chunk.text` and the
+earlier items in `chunk.metadata["preceding_text"]`, whose key is
+`AbstractIncrementalAnalyzer.PRECEDING_TEXT_KEY`. The chunk has no `preceding_text` entry when there
+are no earlier items. The default prompt shows that text in its own block and tells the model not
+to extract from it, not even a request to remember something, because that text was analysed
+already. It does this only for chunks whose `source_type` metadata is `incremental`, which the
+analyzer sets, so a `preceding_text` entry on any other chunk is never shown to the model. A custom
+template that reads only `chunk.text` loses the context. One that wants it has to render
+`preceding_text` itself and tell the model not to extract from it, or the claims in it are counted
+a second time.
+
+In the chunk metadata, `start_index` is the first new item and `context_start_index` is where the
+earlier items begin.
 
 ==== Scope per user
 
