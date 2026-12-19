@@ -70,10 +70,10 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
 
 Each call reads one batch, and the loop saves each one before the event returns. The cap keeps one
 event to about one window of new items, so the transaction stays small, and the rest waits for the
-next event. With the defaults (`windowSize` 20, `overlapSize` 2, `triggerInterval` 4), a window holds 18
-new items. One event reads up to five batches of four, 20 new items, since the last batch
-rounds up. The loop relies on the history store
-recording each batch. A store that records neither the bookmark nor the batch hash would read the
+next event. With the defaults (`windowSize` 20, `overlapSize` 2, `triggerInterval` 4), a window
+holds 18 new items. One event reads up to five batches of four, 20 new items, since the last
+batch rounds up. The loop relies on the history store recording each batch. A store that records
+neither the bookmark nor the batch hash would read the
 same batch again on every pass, up to the cap. Anything short of a full batch waits for the next
 event.
 
