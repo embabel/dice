@@ -237,17 +237,9 @@ data class LlmCandidateBakeoff @JvmOverloads constructor(
      * logs it at `warn` so the caller can go on as "no match".
      */
     private fun rethrowIfRetryable(failure: Exception, what: String, name: String) {
-        val isRetryable = retryableFailure
-        if (isRetryable != null) {
-            val seen = mutableSetOf<Throwable>()
-            var current: Throwable? = failure
-            while (current != null && seen.add(current)) {
-                if (isRetryable(current)) {
-                    logger.warn("LLM {} failed for '{}' and will be retried later: {}", what, name, failure.message)
-                    throw failure
-                }
-                current = current.cause
-            }
+        if (isRetryableFailure(retryableFailure, failure)) {
+            logger.warn("LLM {} failed for '{}' and will be retried later: {}", what, name, failure.message)
+            throw failure
         }
         logger.warn("LLM {} failed for '{}', treating it as no match: {}", what, name, failure.message)
     }
