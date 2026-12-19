@@ -30,6 +30,7 @@ import com.embabel.dice.common.SuggestedEntity
 import com.embabel.dice.common.resolver.CandidateSearcher
 import com.embabel.dice.common.resolver.ResolutionLevel
 import com.embabel.dice.common.resolver.SearchResult
+import com.embabel.dice.common.resolver.isRetryableFailure
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
 import org.slf4j.LoggerFactory
 
@@ -66,17 +67,25 @@ data class AgenticSearchResult(
  * - Higher cost due to LLM usage
  * - Should be placed last in the searcher chain after cheaper options
  *
+ * A failed LLM call counts as "no match" by default, so the resolver may go on to mint a new entity.
+ * When a failure only means "try again later" (a timeout, a busy model server), give
+ * [withRetryableFailure] a test for it: a matching failure is thrown out of [search] instead, so the
+ * pipeline fails the chunk or window and nothing is minted or recorded for it.
+ *
  * @param repository The entity repository providing search operations
  * @param ai The AI instance for running the agentic loop
  * @param llmOptions LLM configuration for the search agent
+ * @param retryableFailure Picks out LLM failures to throw rather than treat as "no match";
+ *   null (the default) treats every failure as "no match". See [withRetryableFailure].
  *
  * @see VectorCandidateSearcher for embedding-based search without LLM
  * @see FuzzyNameCandidateSearcher for heuristic fuzzy matching
  */
-class AgenticCandidateSearcher(
+class AgenticCandidateSearcher @JvmOverloads constructor(
     private val repository: NamedEntityDataRepository,
     private val ai: Ai,
     private val llmOptions: LlmOptions,
+    private val retryableFailure: ((Throwable) -> Boolean)? = null,
 ) : CandidateSearcher {
 
     // A confident hit here is the LLM choosing among the results it searched up — a bakeoff.
@@ -157,6 +166,10 @@ class AgenticCandidateSearcher(
                 logger.debug("LLM found no match for '{}': {}", suggested.name, result.reason)
             }
         } catch (e: Exception) {
+            if (isRetryableFailure(retryableFailure, e)) {
+                logger.warn("Agentic search failed for '{}' and will be retried later: {}", suggested.name, e.message)
+                throw e
+            }
             logger.warn("Agentic search failed for '{}': {}", suggested.name, e.message)
         }
 
@@ -164,6 +177,20 @@ class AgenticCandidateSearcher(
         val candidates = foundEntities.map { it.toNamedEntityData() }
         return SearchResult.candidates(candidates)
     }
+
+    /**
+     * Say which LLM failures mean "try again later" rather than "no match".
+     *
+     * By default a failed LLM call finds no confident match, so the resolver may mint a new entity
+     * even though a match exists. A failure for which [isRetryable] returns true, for the exception
+     * itself or any of its causes, is thrown out of [search] unchanged, so the pipeline fails the
+     * chunk or window and it can be analysed again later. Other failures still find no match.
+     *
+     * @param isRetryable Returns true for a failure that should propagate
+     * @return New searcher with the same repository and LLM that throws the failures [isRetryable] picks out
+     */
+    fun withRetryableFailure(isRetryable: (Throwable) -> Boolean): AgenticCandidateSearcher =
+        AgenticCandidateSearcher(repository, ai, llmOptions, isRetryable)
 
     private fun buildGoal(suggested: SuggestedEntity): String {
         val contextHint = if (suggested.summary.isNotBlank()) {

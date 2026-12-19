@@ -41,6 +41,15 @@ import com.embabel.dice.common.resolver.CandidateSearcher
  *
  * Each searcher has its own thresholds. To change one, build the list yourself from the searcher
  * classes in this package.
+ *
+ * The vector searcher in these chains is built without [VectorCandidateSearcher.withRetryableFailure],
+ * so a failed vector search (such as a timed-out embedding call) finds no candidates. To have such a
+ * failure thrown instead, so the window fails and can be analysed again, build the list yourself:
+ * ```java
+ * List<CandidateSearcher> searchers = new ArrayList<>(DefaultCandidateSearchers.withoutVector(repository));
+ * searchers.add(new VectorCandidateSearcher(repository)
+ *     .withRetryableFailure(e -> e instanceof SocketTimeoutException));
+ * ```
  */
 object DefaultCandidateSearchers {
 

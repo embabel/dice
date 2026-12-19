@@ -147,14 +147,22 @@ data class VerificationResult(
  *     .withPromptStrategy(BakeoffPromptStrategies.FULL);
  * ```
  *
+ * A failed LLM call counts as "no match" by default, so the caller goes on to mint a new entity.
+ * When a failure only means "try again later" (a timeout, a busy model server), give
+ * [withRetryableFailure] a test for it: a matching failure is thrown out of [selectBestMatch]
+ * instead, so the pipeline fails the chunk or window and nothing is minted or recorded for it.
+ *
  * @param llmOptions LLM configuration (model, temperature, etc.)
  * @param ai The Embabel AI instance for LLM calls
  * @param promptStrategy Strategy for building prompts (default: COMPACT)
+ * @param retryableFailure Picks out LLM failures to throw rather than treat as "no match";
+ *   null (the default) treats every failure as "no match". See [withRetryableFailure].
  */
-data class LlmCandidateBakeoff(
+data class LlmCandidateBakeoff @JvmOverloads constructor(
     private val llmOptions: LlmOptions,
     private val ai: Ai,
     private val promptStrategy: BakeoffPromptStrategy = BakeoffPromptStrategies.COMPACT,
+    private val retryableFailure: ((Throwable) -> Boolean)? = null,
 ) : CandidateBakeoff {
 
     companion object {
@@ -201,6 +209,41 @@ data class LlmCandidateBakeoff(
     fun withPromptStrategy(strategy: BakeoffPromptStrategy): LlmCandidateBakeoff =
         copy(promptStrategy = strategy)
 
+    /**
+     * Say which LLM failures mean "try again later" rather than "no match".
+     *
+     * By default a failed LLM call resolves as "no match", so the caller mints a new entity. That is
+     * wrong when the call failed for a passing reason, such as a timeout or a busy model server:
+     * the entity may well exist, and the chunk is then recorded as processed with a duplicate.
+     * A failure for which [isRetryable] returns true is thrown out of [selectBestMatch] unchanged,
+     * so the pipeline fails the chunk or window and it can be analysed again later. Other failures
+     * still resolve as "no match".
+     *
+     * [isRetryable] is asked about the exception the LLM call threw and then about each of its
+     * causes in turn, so a test for the underlying type still works when the LLM client wraps it:
+     * ```kotlin
+     * val bakeoff = LlmCandidateBakeoff.withLlm(llmOptions).withAi(ai)
+     *     .withRetryableFailure { it is java.net.SocketTimeoutException }
+     * ```
+     *
+     * @param isRetryable Returns true for a failure that should propagate
+     * @return New instance that throws the failures [isRetryable] picks out
+     */
+    fun withRetryableFailure(isRetryable: (Throwable) -> Boolean): LlmCandidateBakeoff =
+        copy(retryableFailure = isRetryable)
+
+    /**
+     * Rethrows [failure] when [retryableFailure] picks out it or one of its causes; otherwise
+     * logs it at `warn` so the caller can go on as "no match".
+     */
+    private fun rethrowIfRetryable(failure: Exception, what: String, name: String) {
+        if (isRetryableFailure(retryableFailure, failure)) {
+            logger.warn("LLM {} failed for '{}' and will be retried later: {}", what, name, failure.message)
+            throw failure
+        }
+        logger.warn("LLM {} failed for '{}', treating it as no match: {}", what, name, failure.message)
+    }
+
     override fun selectBestMatch(
         suggested: SuggestedEntity,
         candidates: List<SimilarityResult<NamedEntityData>>,
@@ -246,7 +289,7 @@ data class LlmCandidateBakeoff(
                 null
             }
         } catch (e: Exception) {
-            logger.warn("LLM bakeoff failed for '{}': {}", suggested.name, e.message)
+            rethrowIfRetryable(e, "bakeoff", suggested.name)
             null
         }
     }
@@ -269,7 +312,7 @@ data class LlmCandidateBakeoff(
             )
             result.isMatch
         } catch (e: Exception) {
-            logger.warn("LLM verification failed: {}", e.message)
+            rethrowIfRetryable(e, "verification", suggested.name)
             false
         }
     }
