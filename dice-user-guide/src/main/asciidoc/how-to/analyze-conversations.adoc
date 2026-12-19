@@ -69,8 +69,8 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
 
 Each call reads one batch, so the loop saves every full batch that is waiting before the event
 returns. Anything short of a full batch waits for the next event. The loop relies on the history
-store recording each batch, since a store that does not move its bookmark would loop forever, so a
-custom store may want a cap on the number of calls.
+store recording each batch. A store that does not move its bookmark would loop forever. A custom
+store may want a cap on the number of calls.
 
 `SourceAnalysisRequestEvent` is the general form for non-conversation sources.
 
@@ -184,7 +184,8 @@ retried. Each window reads a fixed batch of new items, `triggerInterval` of them
 batch, with `triggerInterval` 0 or from `analyzeNow`, shows more of them. When `triggerInterval` is
 larger than `windowSize`, each batch reads `windowSize` new items. The built-in extractor reads as
 many whole batches as are waiting in one event, up to about `windowSize` minus `overlapSize` new
-items, and leaves any further batches for the next event. A window's chunk id is
+items. It always reads at least one whole batch, and leaves any further batches for the next
+event. A window's chunk id is
 derived from the context, the source id and where its batch starts, so a retry has the same chunk
 id and reads the same text even if the source has grown. With revision on, a claim the failed write
 already stored then comes back as a replay, as long as the reviser matches it to the stored claim
