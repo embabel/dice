@@ -60,17 +60,19 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
             .withKnownEntities(KnownEntity.asCurrentUser(event.user));
 
     var source = new ConversationSource(event.conversation);
+    int maxBatches = 5;
     ChunkPropositionResult result;
-    while ((result = analyzer.analyze(source, context)) != null) {
+    for (int i = 0; i < maxBatches && (result = analyzer.analyze(source, context)) != null; i++) {
         result.persist(propositionRepository, entityRepository);
     }
 }
 ----
 
-Each call reads one batch, so the loop saves every full batch that is waiting before the event
-returns. Anything short of a full batch waits for the next event. The loop relies on the history
-store recording each batch. A store that does not move its bookmark would loop forever. A custom
-store may want a cap on the number of calls.
+Each call reads one batch, and the loop saves each one before the event returns. The cap keeps one
+event to about one window of new items, so the transaction stays small, and the rest waits for the
+next event. With the defaults, that is five batches of four new items. The loop relies on the
+history store recording each batch. A store that records neither the bookmark nor the batch hash
+would loop forever. Anything short of a full batch waits for the next event.
 
 `SourceAnalysisRequestEvent` is the general form for non-conversation sources.
 
@@ -159,13 +161,24 @@ to finish.
 A call made from inside a running extraction on the same thread, such as from a save listener, is
 queued and run after the current event's windows are recorded. After the first failure only the
 events queued at that moment run. A failure while building the context or analysing a window is
-logged, and that window is retried on the next event. A
-`LineageNotRecordedException` that reaches the drain is thrown, also when it comes before the store
-step. One thrown by a provider while the context is built is logged like any other provider failure.
-Callers waiting for the lock run in the order they arrived. A direct call waits at most 30 seconds
-and then throws `ExtractionBusyException`. Nothing of its event was stored, so roll back and try
-again later. The limit exists because a caller inside a transaction may hold a database lock the
-running extraction needs, which on SQLite is the whole file's write lock.
+logged, and that window is retried on the next event. A `LineageNotRecordedException` that reaches
+the drain is thrown, also when it comes before the store step. One thrown by a provider while the
+context is built is logged like any other provider failure. Callers waiting for the lock run in the
+order they arrived. A direct call waits at most 30 seconds and then throws
+`ExtractionBusyException`. Nothing of its event was stored, so roll back and try again later. The
+limit exists because a caller inside a transaction may hold a database lock the running extraction
+needs, which on SQLite is the whole file's write lock.
+
+Each window reads a fixed batch of new items, `triggerInterval` of them, capped at `windowSize`.
+Earlier items shown for context fill whatever room the batch leaves, so a shorter batch, with
+`triggerInterval` 0 or from `analyzeNow`, shows more of them. An event reads whole batches, enough
+to cover `windowSize` minus `overlapSize` new items (the last batch rounds up), and always at least
+one. Each batch is one LLM call. The extractor hands the lock over between batches as soon as
+another caller is waiting, so a waiting direct call waits for about one batch, not the whole event.
+Batches left over wait for the next event. A `triggerInterval` larger than `windowSize` reads
+`windowSize` items per event, so it cannot keep up with a source that adds `triggerInterval` items
+per event.
+
 If the thread's interrupt flag is set, the run stops and the events still queued are dropped. If the
 caller's own event never ran, because the thread was interrupted before or while it waited, the call
 throws a `CancellationException` and the flag stays set, so a surrounding transaction can roll back.
@@ -174,30 +187,21 @@ interrupt must set the flag again, as is the Java convention.
 
 ==== Retry limits
 
-A retry counts a fact once in most cases. These are the cases where it can count it again:
-
 A failure that reaches the caller lets a host transaction roll back. For one-time processing, keep
 the chunk history in the same transactional store as the claims. The Drivine stores do this. Call
 `extractPropositions` inside a transaction. Without a transaction, a write that fails part way is
-retried. Each window reads a fixed batch of new items, `triggerInterval` of them, capped at
-`windowSize`. Earlier items shown for context fill whatever room the batch leaves, so a shorter
-batch, with `triggerInterval` 0 or from `analyzeNow`, shows more of them. When `triggerInterval` is
-larger than `windowSize`, each batch reads `windowSize` new items. The built-in extractor reads as
-many whole batches as are waiting in one event, up to about `windowSize` minus `overlapSize` new
-items. It always reads at least one whole batch, and leaves any further batches for the next
-event. A window's chunk id is
-derived from the context, the source id and where its batch starts, so a retry has the same chunk
-id and reads the same text even if the source has grown. With revision on, a claim the failed write
-already stored then comes back as a replay, as long as the reviser matches it to the stored claim
-and the retry carries the same source locator and source revision. Without
-revision, the retry saves that claim again, and the repository decides whether that makes a
-second copy: the in-memory repository keeps both, and the Drivine repository reuses the stored
-claim with the same text and writes nothing when it already holds the provenance. The first retry
-of a window whose failed attempt ran on an earlier DICE version, with a different chunk id,
+retried. A window's chunk id is derived from the context, the source id and where its batch
+starts, so a retry has the same chunk id and reads the same text even if the source has grown. With
+revision on, a claim the failed write already stored then comes back as a replay, as long as the
+reviser matches it to the stored claim and the retry carries the same source locator and source
+revision. Without revision, the retry saves that claim again, and the repository decides whether
+that makes a second copy: the in-memory repository keeps both, and the Drivine repository reuses the
+stored claim with the same text and writes nothing when it already holds the provenance. The first
+retry of a window whose failed attempt ran on an earlier DICE version, with a different chunk id,
 reinforces the stored claim again. So does a retry after an item in the batch was edited.
 
-Some retries read a different batch from the same starting point, so a claim the failed attempt
-saved is reinforced again:
+A retry counts a fact once in most cases. It counts it again when the retry reads a different batch
+from the same starting point:
 
 * `triggerInterval` or `windowSize` changed between the failed attempt and the retry.
 * `triggerInterval` is 0. Every call then reads whatever is waiting, up to `windowSize` items, so a
