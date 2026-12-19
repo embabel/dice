@@ -847,15 +847,23 @@ open class IncrementalPropositionExtraction @JvmOverloads constructor(
      * processed, and what was stored projected and grounded, before the next batch starts.
      *
      * One event reads whole batches, enough to cover `windowSize` minus `overlapSize` new items,
-     * with one LLM call per batch. So a source keeps up even when more than a batch of messages
-     * arrives per exchange. More waiting items, such as the rest of a long conversation that
-     * extraction was just switched on for, are left for the next event, just like fewer than
-     * `triggerInterval` items left over.
+     * with one LLM call per batch. While nobody else is waiting for the lock, a source keeps up
+     * even when more than a batch of messages arrives per exchange. More waiting items, such as the
+     * rest of a long conversation that extraction was just switched on for, are left for the next
+     * event, just like fewer than `triggerInterval` items left over.
      *
      * The extractor has one lock for all sources, and this event holds it while it reads. Between
      * batches it hands the lock over as soon as another caller is waiting for it, and leaves its
      * remaining batches for the next event on this source. So a waiting direct call waits for
-     * about one batch, not for the whole event.
+     * about one batch, not for the whole event. A waiting caller is one on another thread: a direct
+     * call, or a published event on a bound executor with more than one thread. Published events on
+     * DICE's own event thread wait in its queue, not for the lock, so they do not make an event
+     * hand over.
+     *
+     * While other callers keep waiting for the lock, each event reads one batch, so a source that
+     * gets more than a batch of new items per event can fall behind until the waiting stops.
+     * Nothing is lost, because the bookmark only moves after a batch is recorded, and once nobody
+     * waits, one event catches up by as many batches as the bound allows.
      *
      * A window is recorded only after its claims are stored. If the store fails, the window stays
      * unrecorded and the next event for the same source analyses it again.
