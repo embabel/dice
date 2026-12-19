@@ -1175,16 +1175,19 @@ public final class com/embabel/dice/common/resolver/LevelResult {
 
 public final class com/embabel/dice/common/resolver/LlmCandidateBakeoff : com/embabel/dice/common/resolver/CandidateBakeoff {
 	public static final field Companion Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff$Companion;
+	public fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;)V
 	public fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;)V
-	public synthetic fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun copy (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;)Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;
-	public static synthetic fun copy$default (Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;ILjava/lang/Object;)Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;
+	public fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun copy (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;Lkotlin/jvm/functions/Function1;)Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;
+	public static synthetic fun copy$default (Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun selectBestMatch (Lcom/embabel/dice/common/SuggestedEntity;Ljava/util/List;Ljava/lang/String;)Lcom/embabel/agent/rag/model/NamedEntityData;
 	public fun toString ()Ljava/lang/String;
 	public static final fun withLlm (Lcom/embabel/common/ai/model/LlmOptions;)Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff$Companion$Builder;
 	public final fun withPromptStrategy (Lcom/embabel/dice/common/resolver/BakeoffPromptStrategy;)Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;
+	public final fun withRetryableFailure (Lkotlin/jvm/functions/Function1;)Lcom/embabel/dice/common/resolver/LlmCandidateBakeoff;
 }
 
 public final class com/embabel/dice/common/resolver/LlmCandidateBakeoff$Companion {

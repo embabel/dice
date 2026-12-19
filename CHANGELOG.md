@@ -250,6 +250,16 @@ and the consumer PRs that deliver it).
 
 ### Added
 
+- `LlmCandidateBakeoff.withRetryableFailure` lets an application say which failed LLM calls mean
+  "try again later" rather than "no match" (#275). Before, every failure resolved as "no match", so a
+  timed-out or busy model server made entity resolution mint a duplicate and the window was recorded
+  as processed. A failure the test picks out, or one whose cause it picks out, is now thrown from
+  `selectBestMatch` unchanged, so the pipeline fails the window and nothing is minted or recorded.
+  Other failures still resolve as "no match", and with no test configured nothing changes. The data
+  class gains a fourth constructor parameter, so its `copy` takes one more argument; the existing
+  two- and three-argument constructors remain.
+  **Compatibility: additive.**
+
 - `NameNormalizer` chooses how entity names are compared, and `PersonNameNormalizer` is the
   built-in implementation with its rules open to change: the labels that mark a person, the titles
   and suffixes removed, and whether middle initials and "Last, First" order are handled. Java
