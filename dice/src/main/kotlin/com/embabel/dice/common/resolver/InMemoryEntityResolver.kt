@@ -192,6 +192,16 @@ class InMemoryEntityResolver private constructor(
         return distance <= maxAllowedDistance
     }
 
+    override fun rememberedState(): Any = resolvedEntities.toMap()
+
+    override fun restoreRememberedState(state: Any?) {
+        resolvedEntities.clear()
+        if (state is Map<*, *>) {
+            @Suppress("UNCHECKED_CAST")
+            resolvedEntities.putAll(state as Map<String, NamedEntityData>)
+        }
+    }
+
     /**
      * Clear all resolved entities from memory.
      */

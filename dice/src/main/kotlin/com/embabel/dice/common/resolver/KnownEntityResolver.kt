@@ -127,6 +127,10 @@ class KnownEntityResolver private constructor(
         )
     }
 
+    override fun rememberedState(): Any? = delegate.rememberedState()
+
+    override fun restoreRememberedState(state: Any?) = delegate.restoreRememberedState(state)
+
     private fun findKnownMatch(suggested: SuggestedEntity): NamedEntity? {
         val normalizedSuggested = nameNormalizer.normalize(suggested.name, suggested.labels)
         // A name with nothing left after normalization has nothing to compare

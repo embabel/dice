@@ -54,6 +54,19 @@ class ChainedEntityResolver(
             )
         }
 
+        val remembered = resolvers.map { it.rememberedState() }
+        try {
+            return resolveRemembering(suggestedEntities, schema)
+        } catch (thrown: Throwable) {
+            resolvers.forEachIndexed { index, resolver -> resolver.restoreRememberedState(remembered[index]) }
+            throw thrown
+        }
+    }
+
+    private fun resolveRemembering(
+        suggestedEntities: SuggestedEntities,
+        schema: DataDictionary,
+    ): Resolutions<SuggestedEntityResolution> {
         // Track the best resolution for each entity (by index)
         val bestResolutions = arrayOfNulls<SuggestedEntityResolution>(suggestedEntities.suggestedEntities.size)
         // Track which entities still need resolution (haven't found ExistingEntity yet)
@@ -102,5 +115,12 @@ class ChainedEntityResolver(
             chunkIds = suggestedEntities.chunkIds,
             resolutions = bestResolutions.filterNotNull()
         )
+    }
+
+    override fun rememberedState(): Any = resolvers.map { it.rememberedState() }
+
+    override fun restoreRememberedState(state: Any?) {
+        val remembered = state as? List<*> ?: return
+        resolvers.forEachIndexed { index, resolver -> resolver.restoreRememberedState(remembered.getOrNull(index)) }
     }
 }

@@ -1221,6 +1221,13 @@ and the consumer PRs that deliver it).
 
 ### Fixed
 
+- A resolver chain whose batch fails leaves no remembered state behind. `InMemoryEntityResolver`
+  remembers an unmatched entity as soon as it resolves it. When it sits before another resolver in a
+  `ChainedEntityResolver` and that later resolver throws, the chain now puts the in-memory resolver
+  back to what it held before the batch. A retry resolves those entities as new, not as existing.
+  **Compatibility: additive.** `EntityResolver` gains `rememberedState` and `restoreRememberedState`,
+  with defaults that remember nothing.
+
 - Reinforcement never lowers confidence. A stored proposition above a rule's cap keeps its value.
   `LlmPropositionReviser` returned 0.95 for a 0.98 proposition reinforced by a similar one, and 0.99
   for a 1.0 proposition merged with an identical one. **Compatibility: behavioral.** A proposition

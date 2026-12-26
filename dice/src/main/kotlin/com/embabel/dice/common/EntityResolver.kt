@@ -118,4 +118,14 @@ interface EntityResolver {
         schema: DataDictionary,
     ): Resolutions<SuggestedEntityResolution>
 
+    /**
+     * State this resolver remembers across calls, or null when it remembers nothing.
+     * [com.embabel.dice.common.resolver.ChainedEntityResolver] restores this if a later resolver
+     * throws, so a failed batch leaves no remembered matches behind.
+     */
+    fun rememberedState(): Any? = null
+
+    /** Puts back the state returned by [rememberedState]. The default does nothing. */
+    fun restoreRememberedState(state: Any?) {}
+
 }
