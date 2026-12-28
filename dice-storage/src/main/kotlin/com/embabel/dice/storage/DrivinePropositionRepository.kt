@@ -1151,6 +1151,18 @@ class DrivinePropositionRepository(
         query.minConfidence?.let { proposition.confidence gte it }
         query.minImportance?.let { proposition.importance gte it }
         query.minReinforceCount?.let { proposition.reinforceCount gte it }
+        query.pinned?.let { wanted ->
+            if (wanted) {
+                proposition.pinned eq true
+            } else {
+                // A node written before `pinned` existed has no property. Reads treat that as
+                // unpinned, matching scoped reads and the in-memory default.
+                anyOf {
+                    proposition.pinned eq false
+                    proposition.pinned.isNull()
+                }
+            }
+        }
         if (includeEffectiveConfidence) {
             query.minEffectiveConfidence?.let { proposition.effectiveConfidence gte it }
             query.belowEffectiveConfidence?.let { proposition.effectiveConfidence lt it }
