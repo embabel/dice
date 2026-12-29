@@ -65,7 +65,9 @@ class PropositionChecksTest {
 
     @Test
     fun `numbers are compared as digits, whatever their separators`() {
-        assertThat(NumbersInSource.numbersIn("1,240 at 09:30 on 15. Mai")).containsExactlyInAnyOrder("1240", "9", "30", "15")
+        assertThat(NumbersInSource.numbersIn("1,240 at 09:30 on 15. Mai")).containsExactlyInAnyOrder("1240", "9.3", "15")
+        assertThat(NumbersInSource.numbersIn("3,50 € um 10:00 Uhr")).containsExactlyInAnyOrder("3.5", "10")
+        assertThat(NumbersInSource.numbersIn("am 15.05.2026, Version 2.1.3")).doesNotContain("15.05", "15.5", "2.1", "1.3")
         assertThat(NumbersInSource.numbersIn("3.800 Euro")).containsExactly("3800")
         assertThat(NumbersInSource.sourceNumbers("Le devis s'élève à 1 240 €.")).contains("1240", "1", "240")
     }
@@ -100,5 +102,40 @@ class PropositionChecksTest {
         val japanese = ExtractionUnit("会議は１２月３日です。")
         assertThat(NumbersInSource.check(proposition("会議は12月3日です。"), japanese)).isInstanceOf(PropositionVerdict.Kept::class.java)
         assertThat(NumbersInSource.check(proposition("会議は12月4日です。"), japanese)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+    }
+
+    @Test
+    fun `a time or decimal written another way is the same number (English)`() {
+        val english = ExtractionUnit("Let's meet at 10 o'clock; the coffee is 3.5 dollars and the bus leaves at 8:30.")
+        for (same in listOf("They meet at 10:00.", "The coffee costs 3.50 dollars.", "The bus leaves at 08:30.")) {
+            assertThat(NumbersInSource.check(proposition(same), english)).describedAs(same).isInstanceOf(PropositionVerdict.Kept::class.java)
+        }
+        for (other in listOf("They meet at 10:30.", "The coffee costs 350 dollars.", "The bus leaves at 8:35.")) {
+            assertThat(NumbersInSource.check(proposition(other), english)).describedAs(other).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        }
+    }
+
+    @Test
+    fun `a time or decimal written another way is the same number (German)`() {
+        val german = ExtractionUnit("Wir treffen uns um 10 Uhr, der Kaffee kostet 3,5 Euro, und der Bus fährt um 8.30 Uhr.")
+        for (same in listOf("Das Treffen ist um 10:00 Uhr.", "Der Kaffee kostet 3,50 Euro.", "Der Bus fährt um 08:30.")) {
+            assertThat(NumbersInSource.check(proposition(same), german)).describedAs(same).isInstanceOf(PropositionVerdict.Kept::class.java)
+        }
+        val date = ExtractionUnit("Die Rechnung ist am 15.05.2026 fällig.")
+        assertThat(NumbersInSource.check(proposition("Die Rechnung ist am 15.5.2026 fällig."), date)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        for (other in listOf("Das Treffen ist um 10:30 Uhr.", "Der Kaffee kostet 350 Euro.", "Der Kaffee kostet 3,05 Euro.")) {
+            assertThat(NumbersInSource.check(proposition(other), german)).describedAs(other).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        }
+    }
+
+    @Test
+    fun `a time or decimal written another way is the same number (French)`() {
+        val french = ExtractionUnit("Rendez-vous à 10h, le café coûte 3,5 € et le train part à 8h30.")
+        for (same in listOf("Le rendez-vous est à 10:00.", "Le café coûte 3,50 €.", "Le train part à 08:30.")) {
+            assertThat(NumbersInSource.check(proposition(same), french)).describedAs(same).isInstanceOf(PropositionVerdict.Kept::class.java)
+        }
+        for (other in listOf("Le rendez-vous est à 10h30.", "Le café coûte 350 €.", "Le train part à 9h30.")) {
+            assertThat(NumbersInSource.check(proposition(other), french)).describedAs(other).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        }
     }
 }

@@ -283,7 +283,8 @@ or `ExtractionAssembly.smallModel(turnsBefore = 1, language = OutputLanguage.fix
 
 **The checks suit any model.** `GroundingInSource` keeps a proposition only when its grounding is
 found in the source (compared by letters and digits, after Unicode folding), and `NumbersInSource`
-only when every number in its text is in the source. Both are off in `DEFAULT`, so it behaves as
+only when every number in its text is in the source (compared by value, so "10:00" matches a source's
+"10 Uhr" and "3.50" its "3.5", while "10:30" and "350" do not). Both are off in `DEFAULT`, so it behaves as
 before; turn them on with `DEFAULT.withCheck(PropositionCheck.NUMBERS_IN_SOURCE)` or the properties
 below. Note that Dice's own prompt does not say what grounding holds, so `GroundingInSource` with
 `DEFAULT` drops many propositions until a custom template asks for the source's words. A
