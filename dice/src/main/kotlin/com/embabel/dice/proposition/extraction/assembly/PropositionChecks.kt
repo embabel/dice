@@ -19,6 +19,7 @@ import com.embabel.agent.rag.model.Chunk
 import com.embabel.dice.pipeline.MentionGrounding
 import com.embabel.dice.proposition.SuggestedProposition
 import org.jetbrains.annotations.ApiStatus
+import java.text.Normalizer
 
 /**
  * What a [PropositionCheck] makes of a suggested proposition: keep it (perhaps changed) or drop it.
@@ -138,7 +139,10 @@ data class GroundingInSource(
  *
  * Numbers are compared as digits: "1,240", "1.240", "1'240" and "1240" are one number, as are "09"
  * and "9". A source that groups thousands with a space ("1 240", common in French) counts both ways, as
- * 1240 and as 1 and 240. Only the digits 0–9 count. A number written as a word ("twelve") is not seen.
+ * 1240 and as 1 and 240, and a source's "101,102" counts as 101102 and as 101 and 102, so a list of
+ * numbers is read either way. Digits are read after Unicode compatibility folding, so full-width
+ * digits ("１２") are the digits 0–9 they stand for; no other digits count. A number written as a word
+ * ("twelve") is not seen.
  */
 @ApiStatus.Experimental
 object NumbersInSource : PropositionCheck {
@@ -149,6 +153,8 @@ object NumbersInSource : PropositionCheck {
     private val NUMBER = Regex("""\d+(?:[.,']\d{3})*""")
 
     private val SPACE_GROUPED = Regex("""\d+(?:[ \u00A0\u202F\u2009]\d{3})+""")
+
+    private val DIGITS = Regex("""\d+""")
 
     override fun check(proposition: SuggestedProposition, unit: ExtractionUnit): PropositionVerdict {
         val said = numbersIn(proposition.text)
@@ -167,16 +173,17 @@ object NumbersInSource : PropositionCheck {
     fun numbersIn(text: String): Set<String> = digits(NUMBER, text)
 
     /**
-     * The numbers a source holds: as [numbersIn], plus numbers grouped by spaces read as one.
+     * The numbers a source holds: as [numbersIn], plus numbers grouped by spaces read as one, plus
+     * each run of digits on its own, so separators between numbers in a list do not join them.
      *
      * @param text the source text
      * @return its numbers
      */
     @JvmStatic
-    fun sourceNumbers(text: String): Set<String> = numbersIn(text) + digits(SPACE_GROUPED, text)
+    fun sourceNumbers(text: String): Set<String> = numbersIn(text) + digits(SPACE_GROUPED, text) + digits(DIGITS, text)
 
     private fun digits(pattern: Regex, text: String): Set<String> =
-        pattern.findAll(text).map { m -> m.value.filter { it in '0'..'9' }.trimStart('0').ifEmpty { "0" } }.toSet()
+        pattern.findAll(Normalizer.normalize(text, Normalizer.Form.NFKC)).map { m -> m.value.filter { it in '0'..'9' }.trimStart('0').ifEmpty { "0" } }.toSet()
 }
 
 /**

@@ -87,4 +87,18 @@ class PropositionChecksTest {
         assertThat(NumbersInSource.check(proposition("Martin propose 1 240 €."), french)).isInstanceOf(PropositionVerdict.Kept::class.java)
         assertThat(NumbersInSource.check(proposition("Martin propose 1 250 €."), french)).isInstanceOf(PropositionVerdict.Dropped::class.java)
     }
+
+    @Test
+    fun `a list of numbers in the source counts each number`() {
+        val rooms = ExtractionUnit("Wir haben die Zimmer 101,102 und 103 gebucht.")
+        assertThat(NumbersInSource.check(proposition("Zimmer 101 ist gebucht."), rooms)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(NumbersInSource.check(proposition("Zimmer 104 ist gebucht."), rooms)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+    }
+
+    @Test
+    fun `full-width digits count as the digits they are`() {
+        val japanese = ExtractionUnit("会議は１２月３日です。")
+        assertThat(NumbersInSource.check(proposition("会議は12月3日です。"), japanese)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(NumbersInSource.check(proposition("会議は12月4日です。"), japanese)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+    }
 }

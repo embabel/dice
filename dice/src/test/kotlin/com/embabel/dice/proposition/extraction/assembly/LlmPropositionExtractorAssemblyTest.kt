@@ -282,4 +282,25 @@ class LlmPropositionExtractorAssemblyTest {
         assertThat(read.metadata).isEmpty()
         assertThat(JacksonOutputConverter(PropositionsResult::class.java, diceJsonMapper()).jsonSchema).doesNotContain("metadata")
     }
+
+    @Test
+    fun `the compact format with no language named still names one`() {
+        val calls = ArrayList<Call>()
+        LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls) { _, _ -> CompactPropositionsResult(emptyList()) })
+            .withAssembly(ExtractionAssembly.DEFAULT.withFormat(ExtractionFormat.compact()))
+            .extract(Chunk.create("Der 21. März passt mir.", "doc"), context)
+        val prompt = render(calls.single().template, calls.single().model)
+        assertThat(prompt).contains("one short sentence in ${OutputLanguage.SAME_AS_TEXT},")
+    }
+
+    @Test
+    fun `a chunk whose turns are all context only asks nothing and finds nothing`() {
+        val calls = ArrayList<Call>()
+        val chunk = ConversationChunks.of(listOf(Turn("Schon besprochen.", "Lea", contextOnly = true)), "thread")
+        val result = LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls) { _, _ -> error("not asked") })
+            .withAssembly(ExtractionAssembly.SMALL_MODEL).extract(chunk, context)
+        assertThat(calls).isEmpty()
+        assertThat(result.chunkId).isEqualTo(chunk.id)
+        assertThat(result.propositions).isEmpty()
+    }
 }

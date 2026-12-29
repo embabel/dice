@@ -18,6 +18,7 @@ package com.embabel.dice.storage.autoconfigure
 import com.embabel.dice.proposition.extraction.assembly.CompactFormat
 import com.embabel.dice.proposition.extraction.assembly.ExtractionAssembly
 import com.embabel.dice.proposition.extraction.assembly.PerTurnUnits
+import jakarta.validation.Valid
 import jakarta.validation.constraints.Min
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.validation.annotation.Validated
@@ -53,7 +54,11 @@ data class ExtractionProperties(
     /** The checks each proposition must pass; each unset one follows the assembly. */
     val checks: ChecksProperties = ChecksProperties(),
 
-    /** How the small-model assembly is tuned; read only when [assembly] is `small-model`. */
+    /**
+     * How the small-model assembly is tuned; read only when [assembly] is `small-model`. Its limits are
+     * validated whichever assembly is picked (`@Valid`, without which nested constraints are not checked).
+     */
+    @field:Valid
     val smallModel: SmallModelProperties = SmallModelProperties(),
 ) {
 

@@ -38,6 +38,7 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.springframework.boot.context.properties.bind.validation.BindValidationException
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -169,5 +170,25 @@ class PropositionExtractionAutoConfigurationTest {
         runner.withUserConfiguration(AiOnly::class.java)
             .withPropertyValues("embabel.dice.extraction.llm=big")
             .run { ctx -> assertThat(ctx).hasSingleBean(LlmPropositionExtractor::class.java) }
+    }
+
+    @Test
+    fun `out-of-range small-model settings fail validation at startup`() {
+        runner.withPropertyValues("embabel.dice.extraction.small-model.max-tokens=0").run { ctx ->
+            assertThat(ctx).hasFailed()
+            assertThat(ctx.startupFailure).rootCause().isInstanceOf(BindValidationException::class.java)
+                .hasMessageContaining("maxTokens")
+        }
+    }
+
+    @Test
+    fun `startup fails clearly when there is no ModelProvider to check the model against`() {
+        runner.withUserConfiguration(AiOnly::class.java)
+            .withPropertyValues("embabel.dice.extraction.assembly=small-model", "embabel.dice.extraction.llm=local-small")
+            .run { ctx ->
+                assertThat(ctx).hasFailed()
+                assertThat(ctx.startupFailure).rootCause().isInstanceOf(IllegalStateException::class.java)
+                    .hasMessageContaining("no ModelProvider").hasMessageContaining("verify-requirements=false")
+            }
     }
 }
