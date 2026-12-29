@@ -147,6 +147,22 @@ abstract class AbstractPropositionStoreContractTest {
         assertEquals(2, store.count(query))
     }
 
+    // ---- pinned: true keeps only pinned, false keeps only unpinned ----
+
+    @Test
+    @DisplayName("pinned keeps only pinned or only unpinned propositions")
+    open fun pinnedKeepsOnlyPinnedOrOnlyUnpinnedPropositions() {
+        val store = store()
+        val pinned = store.save(prop("pinned fact").withPinned(true))
+        val unpinned = store.save(prop("unpinned fact"))
+        val base = PropositionQuery.forContextId(ctx)
+
+        assertEquals(setOf(pinned.id), store.query(base.withPinned(true)).map { it.id }.toSet())
+        assertEquals(setOf(unpinned.id), store.query(base.withPinned(false)).map { it.id }.toSet())
+        assertEquals(1, store.count(base.withPinned(true)))
+        assertEquals(1, store.count(base.withPinned(false)))
+    }
+
     // ---- belowEffectiveConfidence: strict upper bound, mirroring minEffectiveConfidence ----
 
     @Test

@@ -10,6 +10,11 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
+  `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned
+  and unpinned propositions together. A node with no `pinned` property counts as
+  unpinned, matching scoped reads. **Compatibility: behavioral.**
+
 - A re-embed gets past a block of propositions the embedder always rejects. Once
   `ConsecutiveFailureBreaker` has tripped, it lets one call through after skipping 1, 2, 4, 8…
   calls, and a call that succeeds resets it. Before, a tripped breaker made no more calls, and

@@ -255,6 +255,7 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionStoreContr
 	public fun metadataEqualsNeverReadsAnEscapeSequenceInAKeyAsAnotherKey ()V
 	public fun metadataEqualsWithTwoKeysRequiresBothToMatch ()V
 	public fun minTrustScoreExcludesLowTrustButKeepsHighTrustAndUnscored ()V
+	public fun pinnedKeepsOnlyPinnedOrOnlyUnpinnedPropositions ()V
 	public fun revisedAfterFiltersOnLastTouchedSoARecentMetadataTouchKeepsAnOldContentProposition ()V
 	public fun revisedDescOrdersByLastTouched ()V
 	protected abstract fun store ()Lcom/embabel/dice/proposition/PropositionStore;
