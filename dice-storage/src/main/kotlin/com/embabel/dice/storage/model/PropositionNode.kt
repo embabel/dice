@@ -57,6 +57,12 @@ data class PropositionNode(
     val importance: Double = 0.5,
     val reasoning: String? = null,
 
+    /**
+     * [com.embabel.dice.proposition.PropositionStanding] name, or null when nobody said. Absent on
+     * nodes written before the field existed, which read as null: no migration is needed.
+     */
+    val standing: String? = null,
+
     @param:EmptyWhenAbsent
     val grounding: List<String> = emptyList(),
     @param:EmptyWhenAbsent

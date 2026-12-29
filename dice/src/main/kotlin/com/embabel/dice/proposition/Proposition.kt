@@ -17,6 +17,7 @@ package com.embabel.dice.proposition
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.embabel.agent.core.ContextId
 import com.embabel.agent.rag.model.Retrievable
@@ -111,6 +112,11 @@ enum class PropositionStatus {
  * @property provenanceEntries Rich grounding entries linking this proposition to source
  *   material via [com.embabel.dice.provenance.SourceLocator]. Complements the legacy
  *   chunk-id-only [grounding] list.
+ * @property standing Where what the proposition says stands: asked, proposed, agreed, declined,
+ *   under review, done, or a plain fact. Null when nobody said, which is so for every proposition
+ *   stored before this field existed and for extraction that does not ask (Dice's default prompt).
+ *   A proposal is not a decision: "Jonas proposes Malerbetrieb Nord" and "Jonas chose Malerbetrieb
+ *   Nord" differ only here when the text is short.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class Proposition(
@@ -141,7 +147,44 @@ data class Proposition(
     override val uri: String? = null,
     val temporal: TemporalMetadata? = null,
     val provenanceEntries: List<ProvenanceEntry> = emptyList(),
+    // Left out of the JSON when null, so a stored file without standings is written as before.
+    @get:ApiStatus.Experimental
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val standing: PropositionStanding? = null,
 ) : Derivation, ReferencesEntities, Retrievable {
+
+    /** The constructor as it was before [standing], kept so code compiled against it still links. */
+    constructor(
+        id: String,
+        contextId: ContextId,
+        text: String,
+        mentions: List<EntityMention>,
+        confidence: ZeroToOne,
+        decay: ZeroToOne,
+        importance: ZeroToOne,
+        reasoning: String?,
+        grounding: List<String>,
+        created: Instant,
+        contentRevised: Instant,
+        metadataRevised: Instant,
+        pinned: Boolean,
+        lastAccessed: Instant,
+        status: PropositionStatus,
+        level: Int,
+        sourceIds: List<String>,
+        reinforceCount: Int,
+        metadata: Map<String, Any>,
+        uri: String?,
+        temporal: TemporalMetadata?,
+        provenanceEntries: List<ProvenanceEntry>,
+    ) : this(
+        id = id, contextId = contextId, text = text, mentions = mentions, confidence = confidence, decay = decay,
+        importance = importance, reasoning = reasoning, grounding = grounding, created = created,
+        contentRevised = contentRevised, metadataRevised = metadataRevised, pinned = pinned,
+        lastAccessed = lastAccessed, status = status, level = level, sourceIds = sourceIds,
+        reinforceCount = reinforceCount, metadata = metadata, uri = uri, temporal = temporal,
+        provenanceEntries = provenanceEntries, standing = null,
+    )
 
     /**
      * Java-friendly accessor for the context id as a plain string. It is a convenience
@@ -173,7 +216,7 @@ data class Proposition(
     val lastTouched: Instant get() = maxOf(contentRevised, metadataRevised)
 
     /**
-     * When the text, mentions or confidence of this claim last changed. The reviser's merge, a
+     * When the text, mentions, confidence or standing of this claim last changed. The reviser's merge, a
      * reinforcement and a contradiction count when they change the confidence.
      *
      * The time is the one stored in the [DiceMetadataKeys.CONTENT_REVISED] entry. Null when no
@@ -198,7 +241,7 @@ data class Proposition(
      * Stamps [contentRevised] on a changed copy and records a revision when something changed.
      *
      * @param now the time to stamp
-     * @param changed whether the text, mentions or confidence differ from this proposition's
+     * @param changed whether the text, mentions, confidence or standing differ from this proposition's
      * @param change makes the changed copy
      * @return the copy, stamped, with a revision recorded at [now] when [changed]
      */
@@ -251,6 +294,7 @@ data class Proposition(
             contentRevised: Instant = revised,
             metadataRevised: Instant = revised,
             pinned: Boolean = false,
+            standing: PropositionStanding? = null,
         ): Proposition = Proposition(
             id = id,
             contextId = ContextId(contextIdValue),
@@ -274,6 +318,7 @@ data class Proposition(
             uri = uri,
             temporal = temporal,
             provenanceEntries = provenanceEntries,
+            standing = standing,
         )
 
         /**
@@ -353,6 +398,14 @@ data class Proposition(
      */
     fun withPinned(pinned: Boolean): Proposition =
         copy(pinned = pinned, metadataRevised = Instant.now())
+
+    /**
+     * Create a copy with another standing. A change of standing ("proposed" to "agreed") is new
+     * content: it resets the decay clock and records a content revision when the standing differs.
+     */
+    @ApiStatus.Experimental
+    fun withStanding(newStanding: PropositionStanding?): Proposition =
+        revisedAt(Instant.now(), newStanding != standing) { copy(standing = newStanding) }
 
     /**
      * Create a copy with adjusted confidence.

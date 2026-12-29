@@ -20,6 +20,7 @@ import com.embabel.dice.common.DiceMetadataKeys
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionQuery.OrderBy
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStore
 import org.jetbrains.annotations.ApiStatus
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -62,6 +63,25 @@ abstract class AbstractPropositionStoreContractTest {
         metadataRevised = metadataRevised,
         metadata = trustScore?.let { mapOf(DiceMetadataKeys.TRUST_SCORE to it) } ?: emptyMap(),
     )
+
+    // ---- standing: kept as saved, and absent reads as null ----
+
+    @Test
+    @DisplayName("standing round-trips, and a proposition saved without one reads back without one")
+    open fun standingRoundTripsAndAbsentReadsAsNull() {
+        val store = store()
+        val proposed = store.save(prop("Jonas proposes Malerbetrieb Nord").copy(standing = PropositionStanding.PROPOSED))
+        val unsaid = store.save(prop("Lea lives in Hamburg"))
+
+        assertEquals(PropositionStanding.PROPOSED, store.findById(proposed.id)?.standing)
+        assertEquals(null, store.findById(unsaid.id)?.standing)
+        val agreed = store.save(store.findById(proposed.id)!!.withStanding(PropositionStanding.AGREED))
+        assertEquals(PropositionStanding.AGREED, store.findById(agreed.id)?.standing)
+        assertEquals(
+            mapOf(proposed.id to PropositionStanding.AGREED, unsaid.id to null),
+            store.query(PropositionQuery.forContextId(ctx)).associate { it.id to it.standing },
+        )
+    }
 
     // ---- minTrustScore: honoured identically, and fail-open for unscored propositions ----
 

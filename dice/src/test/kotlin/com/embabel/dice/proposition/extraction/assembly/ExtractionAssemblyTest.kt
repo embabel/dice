@@ -111,7 +111,9 @@ class ExtractionAssemblyTest {
         )
         val props = CompactFormat(maxPropositions = 2).propositions(result, ExtractionUnit("x"))
         assertThat(props.map { it.text }).containsExactly("Jonas Weber fragt, ob das Treffen verschoben werden kann.", "Jonas Weber schlägt Malerbetrieb Nord vor.")
-        assertThat(props.map { it.reasoning }).containsExactly("asked", "proposed")
+        assertThat(props.map { it.standing }).containsExactly(PropositionStanding.ASKED, PropositionStanding.PROPOSED)
+        assertThat(props.map { it.reasoning }).containsOnly("")
+        assertThat(props.first().toProposition(listOf("chunk-1"), context.contextId).standing).isEqualTo(PropositionStanding.ASKED)
         assertThat(props.map { it.confidence }).containsExactly(0.9, 0.5)
         assertThat(props.map { it.grounding }).containsExactly(listOf("Können wir verschieben?"), listOf("wenn niemand widerspricht"))
         assertThat(props.all { it.mentions.isEmpty() }).isTrue()
@@ -141,6 +143,17 @@ class ExtractionAssemblyTest {
             .containsExactlyElementsOf(PropositionStanding.entries.map { it.name })
         assertThat(words(item.path("properties").path("certainty").path("enum"))).containsExactly("FIRM", "HEDGED")
         assertThat(schema.toString()).doesNotContain("\$ref", "anyOf")
+    }
+
+    @Test
+    fun `Dice's own answer schema does not ask for a standing, so the default prompt is unchanged`() {
+        val schema = JacksonOutputConverter(PropositionsResult::class.java, diceJsonMapper()).jsonSchema
+        assertThat(schema).doesNotContain("standing")
+        val read = diceJsonMapper().readValue(
+            """{"propositions":[{"text":"t","confidence":0.9,"standing":"AGREED"}]}""",
+            PropositionsResult::class.java,
+        )
+        assertThat(read.propositions.single().standing).isNull()
     }
 
     private fun words(array: JsonNode): List<String> = (0 until array.size()).map { array.get(it).asString() }

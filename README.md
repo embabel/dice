@@ -244,8 +244,9 @@ flowchart TB
   own words copied, keeps requests and proposals, and asks where each statement stands
   (`PropositionStanding`: asked, proposed, agreed, declined, under review, done, fact); a compact
   answer (grounding, text, standing, certainty) that the server holds the model to with native
-  structured output; and every grounding and number checked against the source. Its propositions
-  carry no mentions, so entity resolution gets nothing from them.
+  structured output; and every grounding and number checked against the source. The standing is kept
+  on the proposition (`Proposition.standing`), so a proposal is never stored as a decision. Its
+  propositions carry no mentions, so entity resolution gets nothing from them.
 
 ```kotlin
 val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("local-small"))
@@ -283,6 +284,12 @@ Pick `SMALL_MODEL` when the model is small enough that the default prompt makes 
 answers in English for a German source, "grounding" that holds none of the source's words, proposals
 told as settled, numbers and dates nobody wrote. Strategies mix freely: `DEFAULT.withUnits(ExtractionUnitStrategy.perTurn())`,
 or `ExtractionAssembly.smallModel(turnsBefore = 1, language = OutputLanguage.fixed("German"))`.
+
+**Standing.** `Proposition.standing` says where what a proposition says stands. It is null when
+nobody said, as for every proposition stored before it existed and for `DEFAULT`, whose prompt does
+not ask. All stores keep it (the graph store as a `standing` property by name, absent when null;
+the JSON store leaves it out when null), so no migration is needed. Set it with
+`withStanding(...)`, which counts as a content change, or `standing(...)` in the proposition DSL.
 
 **The checks suit any model.** `GroundingInSource` keeps a proposition only when its grounding is
 found in the text asked about, not in the earlier turns shown with it (compared by letters and

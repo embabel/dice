@@ -265,6 +265,19 @@ and the consumer PRs that deliver it).
 
 ### Added
 
+- `Proposition.standing`: where what a proposition says stands (`PropositionStanding`: asked,
+  proposed, agreed, declined, under review, done, fact), so a proposal is not stored as a decision.
+  Nullable; null for every proposition stored before it and for extraction that does not ask.
+  `SuggestedProposition`, `PropositionDraft`, the proposition DSL, `Proposition.create` and the REST
+  DTOs carry it; `withStanding` changes it and counts as a content change. The small-model extraction
+  format fills it (it no longer puts the standing word in `reasoning`). The graph store keeps it as a
+  `standing` node property by name; a node without one, or with a name this version does not know,
+  reads as null. The JSON file store writes it only when set, so a file without standings is
+  written byte for byte as before. `AbstractPropositionStoreContractTest` checks that it round-trips.
+  **Compatibility: additive.** No migration. `SuggestedProposition.standing` is left out of the
+  answer schema, so Dice's default prompt is unchanged. `Proposition`'s previous constructor is
+  kept; Kotlin code calling `copy` or the defaulted constructor recompiles.
+
 - Extraction assemblies. `LlmPropositionExtractor` is now assembled from strategies, in
   `com.embabel.dice.proposition.extraction.assembly`: how a chunk is split into calls
   (`ExtractionUnitStrategy`: whole chunk, or per turn with the turns before it), the format (prompt,

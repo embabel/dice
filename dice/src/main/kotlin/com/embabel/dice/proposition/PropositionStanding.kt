@@ -24,7 +24,7 @@ import java.util.Locale
  *
  * "If nobody objects by Friday, I'll go with Malerbetrieb Nord" proposes; it does not decide. A
  * proposition that drops the difference tells a proposal as settled. The model picks one of these
- * words, and the word is kept as the suggested proposition's `reasoning`.
+ * words, kept as the proposition's [Proposition.standing].
  */
 @ApiStatus.Experimental
 enum class PropositionStanding {
@@ -50,7 +50,7 @@ enum class PropositionStanding {
     FACT,
     ;
 
-    /** The word kept as a suggested proposition's `reasoning`: the name in lower case ("under_review"). */
+    /** The standing as a word, for text and logs: the name in lower case ("under_review"). */
     val word: String get() = name.lowercase(Locale.ROOT)
 
     companion object {

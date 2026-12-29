@@ -168,7 +168,7 @@ data class CompactPropositionsResult(
  * The short prompt for small models, answered as [CompactPropositionsResult]. The prompt names the
  * output language, says the grounding is the unit's own words copied, keeps requests and proposals,
  * and asks where each statement stands. Each proposition of the answer becomes a [SuggestedProposition] with its text,
- * its grounding as the only grounding string, its standing's word as the reasoning, and its certainty's
+ * its grounding as the only grounding string, its standing as its [SuggestedProposition.standing], and its certainty's
  * confidence. It has no mentions, so entity resolution gets nothing from it, and decay and importance
  * take their defaults. A proposition with blank text or grounding is left out, and at most
  * [maxPropositions] are kept.
@@ -199,7 +199,7 @@ data class CompactFormat(
                 SuggestedProposition(
                     text = it.text.trim(),
                     confidence = it.certainty.confidence,
-                    reasoning = it.standing.word,
+                    standing = it.standing,
                     grounding = listOf(it.grounding.trim()),
                 )
             }

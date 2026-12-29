@@ -4174,7 +4174,8 @@ public final class com/embabel/dice/proposition/Proposition : com/embabel/agent/
 	public static final field Companion Lcom/embabel/dice/proposition/Proposition$Companion;
 	public static final field DEFAULT_DECAY_K D
 	public static final field PREDICATE Ljava/lang/String;
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Lcom/embabel/dice/proposition/PropositionStanding;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Lcom/embabel/dice/proposition/PropositionStanding;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun absorbEvidence (Lcom/embabel/dice/proposition/Proposition;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun component1 ()Ljava/lang/String;
@@ -4192,6 +4193,7 @@ public final class com/embabel/dice/proposition/Proposition : com/embabel/agent/
 	public final fun component20 ()Ljava/lang/String;
 	public final fun component21 ()Lcom/embabel/dice/temporal/TemporalMetadata;
 	public final fun component22 ()Ljava/util/List;
+	public final fun component23 ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/util/List;
 	public final fun component5 ()D
@@ -4199,8 +4201,8 @@ public final class com/embabel/dice/proposition/Proposition : com/embabel/agent/
 	public final fun component7 ()D
 	public final fun component8 ()Ljava/lang/String;
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy-2xSWeWw (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;)Lcom/embabel/dice/proposition/Proposition;
-	public static synthetic fun copy-2xSWeWw$default (Lcom/embabel/dice/proposition/Proposition;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;ILjava/lang/Object;)Lcom/embabel/dice/proposition/Proposition;
+	public final fun copy-11Sb4Tw (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Lcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/proposition/Proposition;
+	public static synthetic fun copy-11Sb4Tw$default (Lcom/embabel/dice/proposition/Proposition;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;ZLjava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Lcom/embabel/dice/proposition/PropositionStanding;ILjava/lang/Object;)Lcom/embabel/dice/proposition/Proposition;
 	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;)Lcom/embabel/dice/proposition/Proposition;
 	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;)Lcom/embabel/dice/proposition/Proposition;
 	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;I)Lcom/embabel/dice/proposition/Proposition;
@@ -4213,6 +4215,7 @@ public final class com/embabel/dice/proposition/Proposition : com/embabel/agent/
 	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;)Lcom/embabel/dice/proposition/Proposition;
 	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;)Lcom/embabel/dice/proposition/Proposition;
 	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Z)Lcom/embabel/dice/proposition/Proposition;
+	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;ZLcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/proposition/Proposition;
 	public static final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;)Lcom/embabel/dice/proposition/Proposition;
 	public static final fun draft (Ljava/lang/String;Ljava/lang/String;D)Lcom/embabel/dice/proposition/PropositionDraft;
 	public final fun effectiveConfidence ()D
@@ -4245,6 +4248,7 @@ public final class com/embabel/dice/proposition/Proposition : com/embabel/agent/
 	public final fun getReinforceCount ()I
 	public final fun getRevised ()Ljava/time/Instant;
 	public final fun getSourceIds ()Ljava/util/List;
+	public final fun getStanding ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun getStatus ()Lcom/embabel/dice/proposition/PropositionStatus;
 	public final fun getTemporal ()Lcom/embabel/dice/temporal/TemporalMetadata;
 	public final fun getText ()Ljava/lang/String;
@@ -4263,6 +4267,7 @@ public final class com/embabel/dice/proposition/Proposition : com/embabel/agent/
 	public final fun withProvenance (Ljava/util/List;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun withProvenanceEntries (Ljava/util/List;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun withResolvedMentions (Ljava/util/List;)Lcom/embabel/dice/proposition/Proposition;
+	public final fun withStanding (Lcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun withStatus (Lcom/embabel/dice/proposition/PropositionStatus;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun withTemporal (Lcom/embabel/dice/temporal/TemporalMetadata;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun withText (Ljava/lang/String;)Lcom/embabel/dice/proposition/Proposition;
@@ -4282,8 +4287,9 @@ public final class com/embabel/dice/proposition/Proposition$Companion {
 	public final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Z)Lcom/embabel/dice/proposition/Proposition;
+	public final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;ZLcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;)Lcom/embabel/dice/proposition/Proposition;
-	public static synthetic fun create$default (Lcom/embabel/dice/proposition/Proposition$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;ZILjava/lang/Object;)Lcom/embabel/dice/proposition/Proposition;
+	public static synthetic fun create$default (Lcom/embabel/dice/proposition/Proposition$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;ILjava/util/List;ILjava/util/Map;Ljava/lang/String;Lcom/embabel/dice/temporal/TemporalMetadata;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;ZLcom/embabel/dice/proposition/PropositionStanding;ILjava/lang/Object;)Lcom/embabel/dice/proposition/Proposition;
 	public final fun draft (Ljava/lang/String;Ljava/lang/String;D)Lcom/embabel/dice/proposition/PropositionDraft;
 	public final synthetic fun invoke-g40hbQQ (Ljava/lang/String;Ljava/lang/String;DLkotlin/jvm/functions/Function1;)Lcom/embabel/dice/proposition/Proposition;
 }
@@ -4309,6 +4315,7 @@ public final class com/embabel/dice/proposition/PropositionDraft {
 	public final fun getReasoning ()Ljava/lang/String;
 	public final fun getReinforceCount ()I
 	public final fun getSourceIds ()Ljava/util/List;
+	public final fun getStanding ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun getStatus ()Lcom/embabel/dice/proposition/PropositionStatus;
 	public final fun getTemporal ()Lcom/embabel/dice/temporal/TemporalMetadata;
 	public final fun getText ()Ljava/lang/String;
@@ -4333,6 +4340,7 @@ public final class com/embabel/dice/proposition/PropositionDraft {
 	public final fun withReasoning (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionDraft;
 	public final fun withReinforceCount (I)Lcom/embabel/dice/proposition/PropositionDraft;
 	public final fun withSourceIds (Ljava/util/List;)Lcom/embabel/dice/proposition/PropositionDraft;
+	public final fun withStanding (Lcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/proposition/PropositionDraft;
 	public final fun withStatus (Lcom/embabel/dice/proposition/PropositionStatus;)Lcom/embabel/dice/proposition/PropositionDraft;
 	public final fun withTemporal (Lcom/embabel/dice/temporal/TemporalMetadata;)Lcom/embabel/dice/proposition/PropositionDraft;
 	public final fun withText (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionDraft;
@@ -4360,6 +4368,7 @@ public final class com/embabel/dice/proposition/PropositionDraftBuilder {
 	public final fun reinforceCount (I)V
 	public final fun sourceIds (Ljava/util/List;)V
 	public final fun sourceIds ([Ljava/lang/String;)V
+	public final fun standing (Lcom/embabel/dice/proposition/PropositionStanding;)V
 	public final fun status (Lcom/embabel/dice/proposition/PropositionStatus;)V
 	public final fun temporal (Lcom/embabel/dice/temporal/TemporalMetadata;)V
 	public final fun uri (Ljava/lang/String;)V
@@ -4683,8 +4692,10 @@ public final class com/embabel/dice/proposition/SuggestedMention {
 public final class com/embabel/dice/proposition/SuggestedProposition : com/embabel/dice/proposition/Suggestion {
 	public fun <init> (Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;Lcom/embabel/dice/proposition/PropositionStanding;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;Lcom/embabel/dice/proposition/PropositionStanding;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun component2 ()Ljava/util/List;
 	public final fun component3 ()D
 	public final fun component4 ()D
@@ -4693,8 +4704,8 @@ public final class com/embabel/dice/proposition/SuggestedProposition : com/embab
 	public final fun component7 ()Ljava/util/List;
 	public final fun component8 ()Ljava/lang/String;
 	public final fun component9 ()Ljava/util/Map;
-	public final fun copy (Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;)Lcom/embabel/dice/proposition/SuggestedProposition;
-	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/SuggestedProposition;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcom/embabel/dice/proposition/SuggestedProposition;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;Lcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/proposition/SuggestedProposition;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/SuggestedProposition;Ljava/lang/String;Ljava/util/List;DDDLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Map;Lcom/embabel/dice/proposition/PropositionStanding;ILjava/lang/Object;)Lcom/embabel/dice/proposition/SuggestedProposition;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getConfidence ()D
 	public fun getDecay ()D
@@ -4704,6 +4715,7 @@ public final class com/embabel/dice/proposition/SuggestedProposition : com/embab
 	public final fun getMetadata ()Ljava/util/Map;
 	public final fun getReasoning ()Ljava/lang/String;
 	public fun getSource ()Ljava/lang/String;
+	public final fun getStanding ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun getText ()Ljava/lang/String;
 	public fun hashCode ()I
 	public final fun toProposition-sZMPnk8 (Ljava/util/List;Ljava/lang/String;)Lcom/embabel/dice/proposition/Proposition;
@@ -6817,20 +6829,22 @@ public final class com/embabel/dice/web/rest/ChunkSummary {
 }
 
 public final class com/embabel/dice/web/rest/CreatePropositionRequest {
-	public fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/util/List;
 	public final fun component3 ()D
 	public final fun component4 ()D
 	public final fun component5 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
-	public static synthetic fun copy$default (Lcom/embabel/dice/web/rest/CreatePropositionRequest;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;ILjava/lang/Object;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
+	public final fun component6 ()Lcom/embabel/dice/proposition/PropositionStanding;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
+	public static synthetic fun copy$default (Lcom/embabel/dice/web/rest/CreatePropositionRequest;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;ILjava/lang/Object;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getConfidence ()D
 	public final fun getDecay ()D
 	public final fun getMentions ()Ljava/util/List;
 	public final fun getReasoning ()Ljava/lang/String;
+	public final fun getStanding ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun getText ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -7134,14 +7148,15 @@ public final class com/embabel/dice/web/rest/MentionDto {
 
 public final class com/embabel/dice/web/rest/PropositionDto {
 	public static final field Companion Lcom/embabel/dice/web/rest/PropositionDto$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()Ljava/time/Instant;
 	public final fun component11 ()Ljava/time/Instant;
 	public final fun component12 ()Ljava/time/Instant;
 	public final fun component13 ()Lcom/embabel/dice/proposition/PropositionStatus;
 	public final fun component14 ()Ljava/lang/String;
+	public final fun component15 ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/util/List;
@@ -7150,8 +7165,8 @@ public final class com/embabel/dice/web/rest/PropositionDto {
 	public final fun component7 ()Ljava/lang/String;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;)Lcom/embabel/dice/web/rest/PropositionDto;
-	public static synthetic fun copy$default (Lcom/embabel/dice/web/rest/PropositionDto;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;ILjava/lang/Object;)Lcom/embabel/dice/web/rest/PropositionDto;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/web/rest/PropositionDto;
+	public static synthetic fun copy$default (Lcom/embabel/dice/web/rest/PropositionDto;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lcom/embabel/dice/proposition/PropositionStatus;Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;ILjava/lang/Object;)Lcom/embabel/dice/web/rest/PropositionDto;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAction ()Ljava/lang/String;
 	public final fun getConfidence ()D
@@ -7165,6 +7180,7 @@ public final class com/embabel/dice/web/rest/PropositionDto {
 	public final fun getProvenance ()Ljava/util/List;
 	public final fun getReasoning ()Ljava/lang/String;
 	public final fun getRevised ()Ljava/time/Instant;
+	public final fun getStanding ()Lcom/embabel/dice/proposition/PropositionStanding;
 	public final fun getStatus ()Lcom/embabel/dice/proposition/PropositionStatus;
 	public final fun getText ()Ljava/lang/String;
 	public fun hashCode ()I

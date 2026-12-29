@@ -19,6 +19,7 @@ import com.embabel.dice.common.SchemaAdherence
 import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.revision.RevisionResult
 import com.embabel.dice.provenance.ProvenanceEntry
@@ -116,6 +117,8 @@ data class CreatePropositionRequest(
     val confidence: Double = 0.9,
     val decay: Double = 0.0,
     val reasoning: String? = null,
+    /** Where what it says stands, or null when unsaid. */
+    val standing: PropositionStanding? = null,
 )
 
 data class MentionDto(
@@ -217,6 +220,8 @@ data class PropositionDto(
     val lastAccessed: Instant,
     val status: PropositionStatus,
     val action: String? = null,
+    /** Where what it says stands; left out of the JSON when unsaid. */
+    val standing: PropositionStanding? = null,
 ) {
     companion object {
         fun from(proposition: Proposition, action: String? = null): PropositionDto = PropositionDto(
@@ -234,6 +239,7 @@ data class PropositionDto(
             lastAccessed = proposition.lastAccessed,
             status = proposition.status,
             action = action,
+            standing = proposition.standing,
         )
 
         fun from(proposition: Proposition, revisionResult: RevisionResult): PropositionDto =

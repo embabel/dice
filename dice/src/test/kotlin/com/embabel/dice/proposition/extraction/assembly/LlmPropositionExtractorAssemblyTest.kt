@@ -166,10 +166,10 @@ class LlmPropositionExtractorAssemblyTest {
         assertThat(calls.first().options.getNativeStructuredOutput()).isEqualTo(NativeStructuredOutputMode.ENABLED)
         assertThat(calls.first().options.maxTokens).isEqualTo(ExtractionAssembly.SMALL_MODEL_MAX_TOKENS)
         assertThat(result.chunkId).isEqualTo(thread.id)
-        assertThat(result.propositions.map { it.text to it.reasoning }).containsExactly(
-            "Claire Dubois demande le devis avant vendredi." to "asked",
-            "Martin Leroy propose 1240 € pour la chaudière." to "proposed",
-            "Claire Dubois accepte de réserver Martin Leroy." to "agreed",
+        assertThat(result.propositions.map { it.text to it.standing }).containsExactly(
+            "Claire Dubois demande le devis avant vendredi." to PropositionStanding.ASKED,
+            "Martin Leroy propose 1240 € pour la chaudière." to PropositionStanding.PROPOSED,
+            "Claire Dubois accepte de réserver Martin Leroy." to PropositionStanding.AGREED,
         )
         assertThat(dropped).containsExactly(
             "1 number not in source: Martin Leroy peut commencer le 12 janvier à 9 h.",

@@ -160,6 +160,7 @@ class MemoryController(
             confidence = request.confidence.coerceIn(0.0, 1.0),
             decay = request.decay.coerceIn(0.0, 1.0),
             reasoning = request.reasoning,
+            standing = request.standing,
         )
 
         val saved = propositionRepository.save(proposition)

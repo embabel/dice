@@ -19,6 +19,7 @@ import com.embabel.agent.core.ContextId
 import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.provenance.ConnectorRef
 import com.embabel.dice.provenance.ContentAddressedLocator
@@ -96,6 +97,7 @@ object PropositionGraphMapper {
             decay = p.decay,
             importance = p.importance,
             reasoning = p.reasoning,
+            standing = p.standing?.name,
             grounding = p.grounding,
             sourceIds = p.sourceIds,
             uri = p.uri,
@@ -153,6 +155,8 @@ object PropositionGraphMapper {
         uri = n.uri,
         temporal = toTemporal(n),
         provenanceEntries = provenance,
+        // A name this version does not know (written by a later one) reads as unsaid, not as an error.
+        standing = PropositionStanding.of(n.standing),
     )
 
     // ---- Mentions ----
