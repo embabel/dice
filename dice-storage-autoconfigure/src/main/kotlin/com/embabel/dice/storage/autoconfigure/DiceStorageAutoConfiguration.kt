@@ -371,8 +371,8 @@ class DiceStorageAutoConfiguration {
     /**
      * The schema (DDL) for the proposition vector index. Its label, property, name, and similarity
      * come straight from [DrivinePropositionRepository]'s canonical constants — the same identity the
-     * `@VectorIndex` annotation gives `loadNearest` and the `findClusters` Cypher — so all three paths
-     * target one index. Only [dimensions] varies, since it comes from the embedding model at runtime.
+     * `@VectorIndex` annotation gives `loadNearest` — so both paths target one index. Only
+     * [dimensions] varies, since it comes from the embedding model at runtime.
      */
     /**
      * The same index, ensured on demand instead of at startup.
