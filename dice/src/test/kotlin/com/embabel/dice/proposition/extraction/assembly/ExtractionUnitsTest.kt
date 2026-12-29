@@ -56,6 +56,14 @@ class ExtractionUnitsTest {
     }
 
     @Test
+    fun `an earlier turn with no spaces is cut between characters, never inside one`() {
+        val long = Turn("\uD83D\uDE00".repeat(30), "Lea")
+        val units = PerTurnUnits(turnsBefore = 1, earlierChars = 41).units(ConversationChunks.of(listOf(long, Turn("Gut.", "Max")), "t"))
+        val shown = units[1].earlier.single().text
+        assertThat(shown).isEqualTo("\uD83D\uDE00".repeat(20) + " …")
+    }
+
+    @Test
     fun `turns are read from Dice's message markers when the metadata has none`() {
         val text = """
             --- message 1 (OTHER) ---

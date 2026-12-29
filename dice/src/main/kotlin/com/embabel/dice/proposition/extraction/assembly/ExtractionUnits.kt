@@ -213,7 +213,8 @@ data class PerTurnUnits(
 
     private fun shortened(text: String): String {
         if (text.length <= earlierChars) return text
-        val cut = text.take(earlierChars)
+        // Never between the two halves of a character outside the Basic Multilingual Plane, such as an emoji.
+        val cut = text.take(if (Character.isLowSurrogate(text[earlierChars])) earlierChars - 1 else earlierChars)
         val atWord = cut.substringBeforeLast(' ').takeIf { it.isNotBlank() } ?: cut
         return "$atWord …"
     }

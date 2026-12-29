@@ -279,7 +279,9 @@ and the consumer PRs that deliver it).
   A per-turn extraction skips turns marked `Turn.contextOnly` (shown for sense only) and records
   the turn each proposition came from in its metadata (`dice.turn.index`, and `dice.turn.id` when
   the turn has an id), which `toProposition` carries onto the `Proposition`; for this
-  `SuggestedProposition` gains `metadata`, never read from the model's answer.
+  `SuggestedProposition` gains `metadata`, never read from the model's answer. When one turn's call
+  fails, only that turn's propositions are lost (logged as a warning); a chunk whose every call fails
+  throws the first failure.
   The new types are `@ApiStatus.Experimental`. **Compatibility: additive.** The default extractor
   sends the same call and prompt as before. `LlmPropositionExtractor` and `TemplateModel` gain
   constructor parameters with defaults (as does `SuggestedProposition`); their previous constructors are kept, so Java and compiled

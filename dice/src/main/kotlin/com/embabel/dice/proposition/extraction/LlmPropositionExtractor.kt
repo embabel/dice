@@ -179,7 +179,9 @@ data class TemplateModel(
  * prompt, the output language, the answer's shape, the checks each proposition must pass, and the
  * model options. The default, [ExtractionAssembly.DEFAULT], extracts as Dice always has: one call per
  * chunk with [template], answered as [PropositionsResult], unchecked. [ExtractionAssembly.SMALL_MODEL]
- * is for small local models. See [ExtractionAssembly].
+ * is for small local models. See [ExtractionAssembly]. When a chunk is asked about in several calls
+ * and one fails, only that unit's propositions are lost, with a warning logged; when every call fails
+ * (or the only one does), the first failure is thrown.
  * @param droppedListener Told of each proposition one of the assembly's checks drops. Drops are logged
  * at debug level either way.
  *
@@ -370,6 +372,7 @@ data class LlmPropositionExtractor(
         val units = assembly.units.units(chunk)
         val options = assembly.llm.tune(llmOptions)
         val found = ArrayList<SuggestedProposition>()
+        val failures = ArrayList<Exception>()
 
         for (unit in units) {
             // A chunk asked about in several calls stops between them when its thread is interrupted.
@@ -385,7 +388,20 @@ data class LlmPropositionExtractor(
                 unit = unit,
                 language = assembly.language.languageFor(unit, context),
             )
-            for (suggested in ask(assembly.format, options, model, context)) {
+            val answer = try {
+                ask(assembly.format, options, model, context)
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Exception) {
+                // One call's failure loses only its unit's propositions; a chunk asked about in one call,
+                // or whose every call fails, fails as a whole, as it always has.
+                if (units.size == 1) throw e
+                failures += e
+                logger.warn("Extraction of unit {} of {} of chunk {} failed: {}", unit.index, units.size, chunk.id, e.javaClass.name)
+                logger.debug("Extraction of unit {} of chunk {} failed", unit.index, chunk.id, e)
+                continue
+            }
+            for (suggested in answer) {
                 when (val verdict = assembly.check(suggested, unit)) {
                     is PropositionVerdict.Kept -> found += withProvenance(verdict.proposition, unit)
                     is PropositionVerdict.Dropped -> {
@@ -394,6 +410,10 @@ data class LlmPropositionExtractor(
                     }
                 }
             }
+        }
+
+        if (units.isNotEmpty() && failures.size == units.size) {
+            throw failures.first().apply { failures.filter { it !== this }.forEach(::addSuppressed) }
         }
 
         logger.debug("Extracted {} propositions from chunk {}", found.size, chunk.id)

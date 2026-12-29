@@ -264,6 +264,9 @@ asked about. Each proposition from a turn carries, in its `metadata`, the turn's
 chunk's turns (`ExtractionUnit.TURN_INDEX_KEY`, `dice.turn.index`) and the turn's `id` when the caller
 gave one (`ExtractionUnit.TURN_ID_KEY`, `dice.turn.id`). Dice sets these from the turn, never from the
 model's answer, and they stay on the `Proposition` it becomes. A whole-chunk extraction adds nothing.
+When the call for one turn fails (an answer that cannot be read, say), only that turn's propositions
+are lost: the failure is logged as a warning and the other turns' propositions are returned. A chunk
+whose every call fails throws the first failure, as a whole-chunk extraction does.
 
 ```kotlin
 val chunk = ConversationChunks.of(
@@ -282,8 +285,9 @@ told as settled, numbers and dates nobody wrote. Strategies mix freely: `DEFAULT
 or `ExtractionAssembly.smallModel(turnsBefore = 1, language = OutputLanguage.fixed("German"))`.
 
 **The checks suit any model.** `GroundingInSource` keeps a proposition only when its grounding is
-found in the source (compared by letters and digits, after Unicode folding), and `NumbersInSource`
-only when every number in its text is in the source (compared by value, so "10:00" matches a source's
+found in the text asked about, not in the earlier turns shown with it (compared by letters and
+digits, after Unicode folding), and `NumbersInSource` only when every number in its text is in that
+text or the earlier turns (compared by value, so "10:00" matches a source's
 "10 Uhr" and "3.50" its "3.5", while "10:30" and "350" do not). Both are off in `DEFAULT`, so it behaves as
 before; turn them on with `DEFAULT.withCheck(PropositionCheck.NUMBERS_IN_SOURCE)` or the properties
 below. Note that Dice's own prompt does not say what grounding holds, so `GroundingInSource` with

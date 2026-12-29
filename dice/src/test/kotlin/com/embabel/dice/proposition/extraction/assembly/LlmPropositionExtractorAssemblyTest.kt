@@ -303,4 +303,31 @@ class LlmPropositionExtractorAssemblyTest {
         assertThat(result.chunkId).isEqualTo(chunk.id)
         assertThat(result.propositions).isEmpty()
     }
+
+    @Test
+    fun `a turn whose answer fails loses only that turn's propositions`() {
+        val calls = ArrayList<Call>()
+        val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls) { type, model ->
+            if ((model["model"] as TemplateModel).unit!!.index == 1) throw IllegalStateException("could not read the answer")
+            answerFrench(type, model)
+        }).withAssembly(ExtractionAssembly.SMALL_MODEL)
+
+        val result = extractor.extract(thread, context)
+
+        assertThat(calls).hasSize(3)
+        assertThat(result.propositions.map { it.metadata[ExtractionUnit.TURN_INDEX_KEY] }).containsExactly(0, 2)
+    }
+
+    @Test
+    fun `a chunk whose every answer fails fails, as a whole chunk always has`() {
+        val calls = ArrayList<Call>()
+        val failing = ai(calls) { _, _ -> throw IllegalStateException("could not read the answer") }
+        assertThatThrownBy {
+            LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(failing).withAssembly(ExtractionAssembly.SMALL_MODEL).extract(thread, context)
+        }.isInstanceOf(IllegalStateException::class.java)
+        assertThat(calls).hasSize(3)
+        assertThatThrownBy {
+            LlmPropositionExtractor.withLlm(LlmOptions.withModel("big")).withAi(failing).extract(Chunk.create("x", "doc"), context)
+        }.isInstanceOf(IllegalStateException::class.java)
+    }
 }
