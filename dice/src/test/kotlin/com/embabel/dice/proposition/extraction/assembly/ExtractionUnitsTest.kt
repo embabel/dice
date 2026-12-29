@@ -89,6 +89,65 @@ class ExtractionUnitsTest {
     }
 
     @Test
+    fun `each unit says which turn it is, counting blank and context-only turns`() {
+        val units = PerTurnUnits().units(ConversationChunks.of(german, "thread"))
+        assertThat(units.map { it.turnIndex }).containsExactly(0, 1, 3)
+        assertThat(ExtractionUnitStrategy.WHOLE_CHUNK.units(Chunk.create("Hallo.", "doc")).single().turnIndex).isNull()
+    }
+
+    @Test
+    fun `context-only turns are shown before later turns but are no units of their own`() {
+        val turns = listOf(
+            Turn("Pouvez-vous envoyer le devis avant vendredi ?", "Claire Dubois", id = "m1", contextOnly = true),
+            Turn("Le devis est de 1 240 €.", "Marc", id = "m2", contextOnly = true),
+            Turn("Parfait, réservons-le.", "Claire Dubois", id = "m3"),
+        )
+        val units = PerTurnUnits(turnsBefore = 2).units(ConversationChunks.of(turns, "thread"))
+        val unit = units.single()
+        assertThat(unit.text).isEqualTo("Parfait, réservons-le.")
+        assertThat(unit.earlier.map { it.text }).containsExactly(turns[0].text, turns[1].text)
+        assertThat(unit.turnIndex).isEqualTo(2)
+        assertThat(unit.turnId).isEqualTo("m3")
+        assertThat(unit.index to unit.count).isEqualTo(0 to 1)
+        assertThat(unit.provenance).containsExactlyInAnyOrderEntriesOf(
+            mapOf(ExtractionUnit.TURN_INDEX_KEY to 2, ExtractionUnit.TURN_ID_KEY to "m3"),
+        )
+    }
+
+    @Test
+    fun `a chunk whose turns are all context only has nothing to extract`() {
+        val turns = listOf(Turn("Schon besprochen.", "Lea", contextOnly = true))
+        assertThat(PerTurnUnits().units(ConversationChunks.of(turns, "thread"))).isEmpty()
+    }
+
+    @Test
+    fun `turn ids and context-only marks are read from metadata maps`() {
+        val chunk = Chunk.create(
+            "x", "t",
+            metadata = mapOf(
+                ConversationChunks.TURNS_KEY to listOf(
+                    mapOf("text" to "Bonjour", "speaker" to "Anne", "id" to "a1", "contextOnly" to true),
+                    mapOf("text" to "Salut", "contextOnly" to "true"),
+                    mapOf("text" to "Ça va ?", "id" to 7),
+                ),
+            ),
+        )
+        assertThat(TurnReader.METADATA.turns(chunk)).containsExactly(
+            Turn("Bonjour", "Anne", id = "a1", contextOnly = true),
+            Turn("Salut", contextOnly = true),
+            Turn("Ça va ?", id = "7"),
+        )
+    }
+
+    @Test
+    fun `a conversation chunk keeps its turns' ids and context-only marks`() {
+        val turns = listOf(Turn("Bonjour", "Anne", id = "a1", contextOnly = true), Turn("Salut", "Paul"))
+        val chunk = ConversationChunks.of(turns, "t")
+        assertThat(TurnReader.METADATA.turns(chunk)).containsExactlyElementsOf(turns)
+        assertThat(chunk.text).isEqualTo("Anne: Bonjour\n\nPaul: Salut")
+    }
+
+    @Test
     fun `negative settings are refused`() {
         assertThatThrownBy { PerTurnUnits(turnsBefore = -1) }.isInstanceOf(IllegalArgumentException::class.java)
         assertThatThrownBy { PerTurnUnits(earlierChars = 0) }.isInstanceOf(IllegalArgumentException::class.java)

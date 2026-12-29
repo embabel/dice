@@ -21,6 +21,7 @@ import com.embabel.agent.api.common.CreationExample
 import com.embabel.agent.api.common.PromptRunner
 import com.embabel.agent.core.DataDictionary
 import com.embabel.agent.rag.model.Chunk
+import com.embabel.common.ai.converters.JacksonOutputConverter
 import com.embabel.common.ai.model.LlmOptions
 import com.embabel.common.ai.model.NativeStructuredOutputMode
 import com.embabel.common.ai.model.getNativeStructuredOutput
@@ -28,6 +29,9 @@ import com.embabel.common.textio.template.JinjaProperties
 import com.embabel.common.textio.template.JinjavaTemplateRenderer
 import com.embabel.dice.common.SchemaAdherence
 import com.embabel.dice.common.SourceAnalysisContext
+import com.embabel.dice.common.Resolutions
+import com.embabel.dice.common.SuggestedEntityResolution
+import com.embabel.dice.common.support.diceJsonMapper
 import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.extraction.ExtractionPerspective
@@ -221,5 +225,61 @@ class LlmPropositionExtractorAssemblyTest {
         }).withAssembly(ExtractionAssembly.SMALL_MODEL)
         assertThatThrownBy { extractor.extract(thread, context) }.isInstanceOf(InterruptedException::class.java)
         assertThat(calls).hasSize(1)
+    }
+
+    @Test
+    fun `turns already extracted are shown for sense but not asked about`() {
+        val calls = ArrayList<Call>()
+        val turns = listOf(
+            Turn("Pouvez-vous m'envoyer le devis du plombier avant vendredi ?", "Claire Dubois", id = "m1", contextOnly = true),
+            Turn("Martin Leroy propose 1 240 € pour la chaudière.", "Marc", id = "m2", contextOnly = true),
+            Turn("Parfait, réservons-le.", "Claire Dubois", id = "m3"),
+        )
+        val result = LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls) { _, _ ->
+            CompactPropositionsResult(listOf(CompactProposition("réservons-le", "Claire Dubois accepte de réserver Martin Leroy.", PropositionStanding.AGREED, Certainty.FIRM)))
+        }).withAssembly(ExtractionAssembly.SMALL_MODEL).extract(ConversationChunks.of(turns, "thread"), context)
+
+        assertThat(calls).hasSize(1)
+        val unit = (calls.single().model["model"] as TemplateModel).unit!!
+        assertThat(unit.text).isEqualTo("Parfait, réservons-le.")
+        assertThat(unit.earlier.map { it.text }).containsExactly(turns[0].text, turns[1].text)
+        assertThat(result.propositions.single().metadata).containsExactlyInAnyOrderEntriesOf(
+            mapOf(ExtractionUnit.TURN_INDEX_KEY to 2, ExtractionUnit.TURN_ID_KEY to "m3"),
+        )
+    }
+
+    @Test
+    fun `each kept proposition says which turn it came from, and keeps it when resolved`() {
+        val calls = ArrayList<Call>()
+        val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls, ::answerFrench))
+            .withAssembly(ExtractionAssembly.SMALL_MODEL)
+        val suggested = extractor.extract(thread, context)
+        assertThat(suggested.propositions.map { it.metadata[ExtractionUnit.TURN_INDEX_KEY] }).containsExactly(0, 1, 2)
+        assertThat(suggested.propositions.map { it.metadata.containsKey(ExtractionUnit.TURN_ID_KEY) }).containsOnly(false)
+
+        val resolved = extractor.resolvePropositions(suggested, Resolutions<SuggestedEntityResolution>(chunkIds = setOf(thread.id), resolutions = emptyList()), context)
+        assertThat(resolved.map { it.metadata[ExtractionUnit.TURN_INDEX_KEY] }).containsExactly(0, 1, 2)
+        assertThat(resolved.map { it.grounding }).containsOnly(listOf(thread.id))
+    }
+
+    @Test
+    fun `DEFAULT stamps no turn on what it finds`() {
+        val calls = ArrayList<Call>()
+        val answer = SuggestedProposition(text = "Alice wohnt in Köln.", confidence = 0.9)
+        val result = LlmPropositionExtractor.withLlm(LlmOptions.withModel("big")).withAi(ai(calls) { _, _ -> PropositionsResult(listOf(answer)) })
+            .extract(Chunk.create("Alice wohnt in Köln.", "doc"), context)
+        assertThat(result.propositions).containsExactly(answer)
+        assertThat(result.propositions.single().metadata).isEmpty()
+    }
+
+    @Test
+    fun `the model cannot set a proposition's metadata`() {
+        val read = diceJsonMapper().readValue(
+            """{"text":"Alice wohnt in Köln.","confidence":0.9,"metadata":{"dice.turn.index":7}}""",
+            SuggestedProposition::class.java,
+        )
+        assertThat(read.text).isEqualTo("Alice wohnt in Köln.")
+        assertThat(read.metadata).isEmpty()
+        assertThat(JacksonOutputConverter(PropositionsResult::class.java, diceJsonMapper()).jsonSchema).doesNotContain("metadata")
     }
 }

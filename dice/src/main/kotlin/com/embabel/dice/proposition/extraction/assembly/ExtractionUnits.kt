@@ -22,13 +22,22 @@ import org.jetbrains.annotations.ApiStatus
 /**
  * One turn of a conversation: what one speaker wrote or said, in one go.
  *
+ * A turn marked [contextOnly] is one the caller has already extracted: it is shown before later turns,
+ * so they make sense, but nothing is extracted from it again. An application that extracts a thread
+ * each time a message arrives marks the messages it has seen as context only, and so asks the model
+ * about the new message alone.
+ *
  * @property text what the turn says
  * @property speaker who wrote or said it, as the source names them, or null when the source does not say
+ * @property id the caller's id for the turn, such as a message id, given back on what is extracted from it
+ * @property contextOnly true when the turn is shown for sense only and nothing is extracted from it
  */
 @ApiStatus.Experimental
-data class Turn(
+data class Turn @JvmOverloads constructor(
     val text: String,
     val speaker: String? = null,
+    val id: String? = null,
+    val contextOnly: Boolean = false,
 )
 
 /**
@@ -44,6 +53,9 @@ data class Turn(
  * @property earlier the turns before [text], oldest first, for sense only
  * @property index the place of this unit among the units of its chunk, from 0
  * @property count how many units its chunk was split into
+ * @property turnIndex the place of the turn [text] is among the turns its chunk's reader found, from 0,
+ *   counting blank and context-only turns; null when the unit is no turn
+ * @property turnId the caller's id for that turn ([Turn.id]), if it has one
  */
 @ApiStatus.Experimental
 data class ExtractionUnit(
@@ -52,7 +64,20 @@ data class ExtractionUnit(
     val earlier: List<Turn> = emptyList(),
     val index: Int = 0,
     val count: Int = 1,
+    val turnIndex: Int? = null,
+    val turnId: String? = null,
 ) {
+
+    /**
+     * Where what is extracted from this unit came from, as proposition metadata: [TURN_INDEX_KEY] and
+     * [TURN_ID_KEY], each only when known. Empty for a unit that is no turn, so a whole-chunk
+     * extraction adds nothing.
+     */
+    val provenance: Map<String, Any>
+        get() = buildMap {
+            turnIndex?.let { put(TURN_INDEX_KEY, it) }
+            turnId?.let { put(TURN_ID_KEY, it) }
+        }
 
     /**
      * The unit as JSON for a prompt: `{"earlier": [{"speaker": …, "text": …}], "turn": {"speaker": …, "text": …}}`.
@@ -78,6 +103,12 @@ data class ExtractionUnit(
 
     companion object {
         private val MAPPER = diceJsonMapper()
+
+        /** Metadata key for [turnIndex] on each proposition extracted from a turn. */
+        const val TURN_INDEX_KEY: String = "dice.turn.index"
+
+        /** Metadata key for [turnId] on each proposition extracted from a turn that has an id. */
+        const val TURN_ID_KEY: String = "dice.turn.id"
 
         /**
          * The whole of a chunk as one unit, with nothing before it.
@@ -106,7 +137,8 @@ fun interface ExtractionUnitStrategy {
      * Splits a chunk into units.
      *
      * @param chunk the chunk being extracted
-     * @return the units, in order; never empty for a chunk with text
+     * @return the units, in order; empty only when there is nothing to extract, as when every turn is
+     *   context only
      */
     fun units(chunk: Chunk): List<ExtractionUnit>
 
@@ -137,8 +169,9 @@ fun interface ExtractionUnitStrategy {
 
 /**
  * One unit per turn of the chunk, as [reader] finds them, each with up to [turnsBefore] turns before it.
- * A turn with no text is no unit of its own, and is not shown before others. A chunk in which no turns
- * are found is one unit, as with [ExtractionUnitStrategy.WHOLE_CHUNK].
+ * A turn with no text is no unit of its own, and is not shown before others. A [Turn.contextOnly] turn is
+ * shown before others but is no unit of its own. A chunk in which no turns are found is one unit, as with
+ * [ExtractionUnitStrategy.WHOLE_CHUNK]; one whose turns are all context only has no units.
  *
  * @property turnsBefore how many turns before each one are shown with it, for sense
  * @property earlierChars the most characters of each earlier turn shown; a longer one is cut at a word and ends in "…"
@@ -157,18 +190,26 @@ data class PerTurnUnits(
     }
 
     override fun units(chunk: Chunk): List<ExtractionUnit> {
-        val turns = reader.turns(chunk)?.filter { it.text.isNotBlank() }
-        if (turns.isNullOrEmpty()) return listOf(ExtractionUnit.of(chunk))
-        return turns.mapIndexed { i, turn ->
+        val found = reader.turns(chunk)
+        if (found.isNullOrEmpty()) return listOf(ExtractionUnit.of(chunk))
+        val turns = found.withIndex().filter { it.value.text.isNotBlank() }
+        val asked = turns.indices.filter { !turns[it].value.contextOnly }
+        return asked.mapIndexed { n, i ->
+            val (turnIndex, turn) = turns[i]
             ExtractionUnit(
                 text = turn.text,
                 speaker = turn.speaker,
-                earlier = turns.subList(maxOf(0, i - turnsBefore), i).map { it.copy(text = shortened(it.text)) },
-                index = i,
-                count = turns.size,
+                earlier = turns.subList(maxOf(0, i - turnsBefore), i).map { shortened(it.value) },
+                index = n,
+                count = asked.size,
+                turnIndex = turnIndex,
+                turnId = turn.id,
             )
         }
     }
+
+    /** An earlier turn as shown: its speaker and its text, cut to [earlierChars]. */
+    private fun shortened(turn: Turn): Turn = Turn(shortened(turn.text), turn.speaker)
 
     private fun shortened(text: String): String {
         if (text.length <= earlierChars) return text
@@ -217,14 +258,22 @@ fun interface TurnReader {
 
         /**
          * The turns a caller put in the chunk's metadata under [ConversationChunks.TURNS_KEY]: a list of
-         * [Turn]s, or of maps with a "text" and an optional "speaker".
+         * [Turn]s, or of maps with a "text" and an optional "speaker", "id" and "contextOnly" (true, or
+         * "true").
          */
         @JvmStatic
         val METADATA: TurnReader = TurnReader { chunk ->
             (chunk.metadata[ConversationChunks.TURNS_KEY] as? List<*>)?.mapNotNull { item ->
                 when (item) {
                     is Turn -> item
-                    is Map<*, *> -> (item["text"] as? String)?.let { Turn(it, item["speaker"] as? String) }
+                    is Map<*, *> -> (item["text"] as? String)?.let { text ->
+                        Turn(
+                            text = text,
+                            speaker = item["speaker"] as? String,
+                            id = item["id"]?.toString(),
+                            contextOnly = item["contextOnly"].let { it == true || it == "true" },
+                        )
+                    }
                     else -> null
                 }
             }?.takeIf { it.isNotEmpty() }
@@ -270,7 +319,8 @@ object ConversationChunks {
 
     /**
      * A chunk whose text is the turns as "speaker: text", a blank line apart, and whose metadata holds
-     * the turns themselves, so a per-turn extraction finds them exactly.
+     * the turns themselves, so a per-turn extraction finds them exactly, with their ids and context-only
+     * marks.
      *
      * @param turns the turns, oldest first
      * @param parentId the id of the source the chunk is from
@@ -283,6 +333,11 @@ object ConversationChunks {
         Chunk.create(
             text = turns.joinToString("\n\n") { if (it.speaker == null) it.text else "${it.speaker}: ${it.text}" },
             parentId = parentId,
-            metadata = metadata + (TURNS_KEY to turns.map { linkedMapOf("speaker" to it.speaker, "text" to it.text) }),
+            metadata = metadata + (TURNS_KEY to turns.map(::turnMap)),
         )
+
+    private fun turnMap(turn: Turn): Map<String, Any?> = linkedMapOf<String, Any?>("speaker" to turn.speaker, "text" to turn.text).apply {
+        turn.id?.let { put("id", it) }
+        if (turn.contextOnly) put("contextOnly", true)
+    }
 }

@@ -387,7 +387,7 @@ data class LlmPropositionExtractor(
             )
             for (suggested in ask(assembly.format, options, model, context)) {
                 when (val verdict = assembly.check(suggested, unit)) {
-                    is PropositionVerdict.Kept -> found += verdict.proposition
+                    is PropositionVerdict.Kept -> found += withProvenance(verdict.proposition, unit)
                     is PropositionVerdict.Dropped -> {
                         logger.debug("Dropped a proposition from chunk {}: {}", chunk.id, verdict.reason)
                         droppedListener?.dropped(suggested, verdict.reason, chunk, unit)
@@ -402,6 +402,15 @@ data class LlmPropositionExtractor(
             chunkId = chunk.id,
             propositions = found,
         )
+    }
+
+    /**
+     * [proposition] with where it came from, as Dice knows it from [unit] (the turn it was asked about),
+     * added to its metadata. Unchanged when the unit is no turn, as in a whole-chunk extraction.
+     */
+    private fun withProvenance(proposition: SuggestedProposition, unit: ExtractionUnit): SuggestedProposition {
+        val provenance = unit.provenance
+        return if (provenance.isEmpty()) proposition else proposition.copy(metadata = proposition.metadata + provenance)
     }
 
     /**

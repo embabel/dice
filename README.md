@@ -257,6 +257,25 @@ val chunk = ConversationChunks.of(listOf(Turn("Can we move it to 21 March?", "Ad
 val suggested = extractor.extract(chunk, context.withPromptVariables(mapOf("language" to "English")))
 ```
 
+**Turns already extracted, and where each proposition came from.** A per-turn extraction asks only
+about turns not marked `contextOnly`; the others are shown before them, for sense. An application
+that extracts a thread as each message arrives marks the messages it has seen, so only the new one is
+asked about. Each proposition from a turn carries, in its `metadata`, the turn's place among the
+chunk's turns (`ExtractionUnit.TURN_INDEX_KEY`, `dice.turn.index`) and the turn's `id` when the caller
+gave one (`ExtractionUnit.TURN_ID_KEY`, `dice.turn.id`). Dice sets these from the turn, never from the
+model's answer, and they stay on the `Proposition` it becomes. A whole-chunk extraction adds nothing.
+
+```kotlin
+val chunk = ConversationChunks.of(
+    listOf(
+        Turn("Can we move it to 21 March?", "Ada", id = "msg-1", contextOnly = true),
+        Turn("21 March it is.", "Tom", id = "msg-2"),
+    ),
+    "thread-1",
+)
+// One call, about msg-2; each proposition's metadata holds dice.turn.index = 1, dice.turn.id = "msg-2".
+```
+
 Pick `SMALL_MODEL` when the model is small enough that the default prompt makes it slow or wrong:
 answers in English for a German source, "grounding" that holds none of the source's words, proposals
 told as settled, numbers and dates nobody wrote. Strategies mix freely: `DEFAULT.withUnits(ExtractionUnitStrategy.perTurn())`,
