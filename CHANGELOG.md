@@ -265,6 +265,21 @@ and the consumer PRs that deliver it).
 
 ### Added
 
+- Extraction assemblies. `LlmPropositionExtractor` is now assembled from strategies, in
+  `com.embabel.dice.proposition.extraction.assembly`: how a chunk is split into calls
+  (`ExtractionUnitStrategy`: whole chunk, or per turn with the turns before it), the format (prompt,
+  answer schema and reader together, `ExtractionFormat`), the output language (`OutputLanguage`),
+  post-extraction checks (`PropositionCheck`: `GroundingInSource`, `NumbersInSource`) and model-option
+  tuning (`ExtractionLlmTuning`). `ExtractionAssembly.DEFAULT` is how Dice has always extracted;
+  `ExtractionAssembly.SMALL_MODEL` is for small local models and requires native structured output
+  (`requireSupportedBy` fails clearly when the model's service lacks it). `withAssembly` and
+  `withDroppedListener` set them on an extractor. With Spring Boot, `embabel.dice.extraction.assembly`
+  picks one and `PropositionExtractionAutoConfiguration` builds each strategy as a replaceable bean.
+  The new types are `@ApiStatus.Experimental`. **Compatibility: additive.** The default extractor
+  sends the same call and prompt as before. `LlmPropositionExtractor` and `TemplateModel` gain
+  constructor parameters with defaults; their previous constructors are kept, so Java and compiled
+  callers still link, but Kotlin code calling `copy` or the defaulted constructor recompiles.
+
 - `LlmCandidateBakeoff.withRetryableFailure`, `VectorCandidateSearcher.withRetryableFailure` and
   `AgenticCandidateSearcher.withRetryableFailure` let an application say which failures mean "try
   again later" rather than "no match" (#275). Before, every failed LLM call in the bakeoff or the

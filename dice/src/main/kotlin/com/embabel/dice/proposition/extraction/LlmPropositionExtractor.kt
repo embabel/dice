@@ -36,6 +36,11 @@ import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.SuggestedMention
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.SuggestedPropositions
+import com.embabel.dice.proposition.extraction.assembly.DroppedPropositionListener
+import com.embabel.dice.proposition.extraction.assembly.ExtractionAssembly
+import com.embabel.dice.proposition.extraction.assembly.ExtractionFormat
+import com.embabel.dice.proposition.extraction.assembly.ExtractionUnit
+import com.embabel.dice.proposition.extraction.assembly.PropositionVerdict
 import org.slf4j.LoggerFactory
 
 
@@ -95,6 +100,16 @@ interface ExtractionConfig {
 
 /**
  * Model passed to the Jinja template for proposition extraction.
+ *
+ * @property context the context of the extraction
+ * @property chunk the chunk being extracted, whole
+ * @property schemaAdherence how strictly to keep to the schema
+ * @property existingPropositions propositions already known for the context, to avoid repeating them
+ * @property perspective whose facts are extracted
+ * @property unit the part of [chunk] this call asks about; the whole chunk under the default assembly.
+ *   Null only when a caller builds the model itself.
+ * @property language the language the propositions are to be written in, or null when the extraction
+ *   assembly leaves it to the template (the default prompt asks for English)
  */
 data class TemplateModel(
     val context: SourceAnalysisContext,
@@ -102,7 +117,26 @@ data class TemplateModel(
     override val schemaAdherence: SchemaAdherence,
     val existingPropositions: List<Proposition>,
     val perspective: ExtractionPerspective = ExtractionPerspective.ALL,
-) : ExtractionConfig
+    val unit: ExtractionUnit? = null,
+    val language: String? = null,
+) : ExtractionConfig {
+
+    /** The constructor as it was before extraction assemblies, kept so code compiled against it still links. */
+    constructor(
+        context: SourceAnalysisContext,
+        chunk: Chunk,
+        schemaAdherence: SchemaAdherence,
+        existingPropositions: List<Proposition>,
+        perspective: ExtractionPerspective,
+    ) : this(context, chunk, schemaAdherence, existingPropositions, perspective, unit = null, language = null)
+
+    /**
+     * The [perspective]'s instruction when it narrows whose facts are extracted, or null for
+     * [ExtractionPerspective.ALL], for a short prompt that only says it when it matters.
+     */
+    val speakerFocus: String?
+        get() = perspective.takeIf { it != ExtractionPerspective.ALL }?.description
+}
 
 /**
  * LLM-based proposition extractor.
@@ -132,8 +166,8 @@ data class TemplateModel(
  * the TemplateResolver in use has been customized, this will be the path to a Jinja template
  * under /src/main/resources/prompts.
  * The templates should expect an object of type [TemplateModel] as input with name "model".
- * The default is "dice/extract_propositions". Users can override this
- * or use it as an example for a custom template.
+ * The default, null, uses the template of the [assembly]'s format: "dice/extract_propositions"
+ * under the default assembly. Users can override this or use it as an example for a custom template.
  * @param examples Optional list of examples for few-shot prompting.
  * @param schemaAdherence Configuration for how strictly to adhere to the schema for entities and predicates.
  * @param existingPropositionsToShow Number of existing propositions to show in the prompt.
@@ -141,17 +175,56 @@ data class TemplateModel(
  * When provided, existing propositions for the context will be included in the prompt
  * to help the LLM avoid duplicates and maintain consistency.
  * @param perspective Controls whose perspective propositions are extracted from. See [ExtractionPerspective].
+ * @param assembly The strategies extraction is assembled from: how a chunk is split into calls, the
+ * prompt, the output language, the answer's shape, the checks each proposition must pass, and the
+ * model options. The default, [ExtractionAssembly.DEFAULT], extracts as Dice always has: one call per
+ * chunk with [template], answered as [PropositionsResult], unchecked. [ExtractionAssembly.SMALL_MODEL]
+ * is for small local models. See [ExtractionAssembly].
+ * @param droppedListener Told of each proposition one of the assembly's checks drops. Drops are logged
+ * at debug level either way.
+ *
+ * When [template] is null the assembly's format names the template; a template set with
+ * [withTemplate] wins over the format's, and must ask for the format's answer shape. The [examples]
+ * are typed to [PropositionsResult], so they are sent only with a format that answers as one.
  */
 data class LlmPropositionExtractor(
     private val llmOptions: LlmOptions,
     private val ai: Ai,
-    private val template: String = "dice/extract_propositions",
+    private val template: String? = null,
     private val examples: List<CreationExample<PropositionsResult>> = emptyList(),
     override val schemaAdherence: SchemaAdherence = SchemaAdherence.DEFAULT,
     val existingPropositionsToShow: Int = 100,
     private val propositionRepository: PropositionRepository? = null,
     val perspective: ExtractionPerspective = ExtractionPerspective.ALL,
+    val assembly: ExtractionAssembly = ExtractionAssembly.DEFAULT,
+    private val droppedListener: DroppedPropositionListener? = null,
 ) : PropositionExtractor, ExtractionConfig {
+
+    /**
+     * The constructor as it was before extraction assemblies, kept so code compiled against it, Java
+     * included, still links. It uses [ExtractionAssembly.DEFAULT].
+     */
+    constructor(
+        llmOptions: LlmOptions,
+        ai: Ai,
+        template: String,
+        examples: List<CreationExample<PropositionsResult>>,
+        schemaAdherence: SchemaAdherence,
+        existingPropositionsToShow: Int,
+        propositionRepository: PropositionRepository?,
+        perspective: ExtractionPerspective,
+    ) : this(
+        llmOptions = llmOptions,
+        ai = ai,
+        template = template as String?,
+        examples = examples,
+        schemaAdherence = schemaAdherence,
+        existingPropositionsToShow = existingPropositionsToShow,
+        propositionRepository = propositionRepository,
+        perspective = perspective,
+        assembly = ExtractionAssembly.DEFAULT,
+        droppedListener = null,
+    )
 
     companion object {
 
@@ -242,6 +315,29 @@ data class LlmPropositionExtractor(
         )
     }
 
+    /**
+     * Set the strategies extraction is assembled from, such as [ExtractionAssembly.SMALL_MODEL].
+     * A template set with [withTemplate] still wins over the assembly's prompt.
+     */
+    fun withAssembly(assembly: ExtractionAssembly): LlmPropositionExtractor {
+        return this.copy(
+            assembly = assembly,
+        )
+    }
+
+    /**
+     * Set the listener told of each proposition the assembly's checks drop.
+     */
+    fun withDroppedListener(listener: DroppedPropositionListener): LlmPropositionExtractor {
+        return this.copy(
+            droppedListener = listener,
+        )
+    }
+
+    /** The template each call renders: the one set on this extractor, else the assembly's. */
+    private val effectiveTemplate: String
+        get() = template ?: assembly.format.template
+
     private fun extractExistingPropositions(context: SourceAnalysisContext): List<Proposition> {
         if (propositionRepository == null) {
             return emptyList()
@@ -271,33 +367,76 @@ data class LlmPropositionExtractor(
         logger.debug("Extracting propositions from chunk {}", chunk.id)
 
         val existingPropositions = extractExistingPropositions(context)
+        val units = assembly.units.units(chunk)
+        val options = assembly.llm.tune(llmOptions)
+        val found = ArrayList<SuggestedProposition>()
 
-        val result = ai
-            .withLlm(llmOptions)
-            .withId("extract-propositions")
-            .creating(PropositionsResult::class.java)
-            .withExamples(examples)
-            .fromTemplate(
-                templateName = template,
-                model = mapOf(
-                    "model" to TemplateModel(
-                        context = context,
-                        chunk = chunk,
-                        schemaAdherence = schemaAdherence,
-                        existingPropositions = existingPropositions,
-                        // A per-call perspective on the context overrides this
-                        // extractor's instance default; otherwise unchanged.
-                        perspective = context.perspective ?: perspective,
-                    ),
-                ) + context.promptVariables,
+        for (unit in units) {
+            // A chunk asked about in several calls stops between them when its thread is interrupted.
+            if (units.size > 1 && Thread.interrupted()) throw InterruptedException()
+            val model = TemplateModel(
+                context = context,
+                chunk = chunk,
+                schemaAdherence = schemaAdherence,
+                existingPropositions = existingPropositions,
+                // A per-call perspective on the context overrides this
+                // extractor's instance default; otherwise unchanged.
+                perspective = context.perspective ?: perspective,
+                unit = unit,
+                language = assembly.language.languageFor(unit, context),
             )
+            for (suggested in ask(assembly.format, options, model, context)) {
+                when (val verdict = assembly.check(suggested, unit)) {
+                    is PropositionVerdict.Kept -> found += verdict.proposition
+                    is PropositionVerdict.Dropped -> {
+                        logger.debug("Dropped a proposition from chunk {}: {}", chunk.id, verdict.reason)
+                        droppedListener?.dropped(suggested, verdict.reason, chunk, unit)
+                    }
+                }
+            }
+        }
 
-        logger.debug("Extracted {} propositions from chunk {}", result.propositions.size, chunk.id)
+        logger.debug("Extracted {} propositions from chunk {}", found.size, chunk.id)
 
         return SuggestedPropositions(
             chunkId = chunk.id,
-            propositions = result.propositions,
+            propositions = found,
         )
+    }
+
+    /**
+     * Asks the model about one unit, with the assembly's format.
+     *
+     * @param format the format
+     * @param options the model options for the call
+     * @param model the template model
+     * @param context the context, whose prompt variables go to the template too
+     * @return the suggested propositions in the answer
+     */
+    private fun <R : Any> ask(
+        format: ExtractionFormat<R>,
+        options: LlmOptions,
+        model: TemplateModel,
+        context: SourceAnalysisContext,
+    ): List<SuggestedProposition> {
+        val creating = ai
+            .withLlm(options)
+            .withId("extract-propositions")
+            .creating(format.resultType)
+        val withExamples = if (format.resultType == PropositionsResult::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            creating.withExamples(examples as List<CreationExample<R>>)
+        } else {
+            if (examples.isNotEmpty()) {
+                logger.debug("Not sending {} examples: the assembly's format does not answer as PropositionsResult", examples.size)
+            }
+            creating
+        }
+        val result = withExamples.fromTemplate(
+            templateName = effectiveTemplate,
+            model = mapOf("model" to model) + context.promptVariables,
+        )
+        return format.propositions(result, model.unit ?: ExtractionUnit.of(model.chunk))
     }
 
     override fun toSuggestedEntities(

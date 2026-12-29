@@ -1,0 +1,225 @@
+/*
+ * Copyright 2024-2026 Embabel Pty Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.embabel.dice.proposition.extraction.assembly
+
+import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.agent.api.common.Ai
+import com.embabel.agent.api.common.CreationExample
+import com.embabel.agent.api.common.PromptRunner
+import com.embabel.agent.core.DataDictionary
+import com.embabel.agent.rag.model.Chunk
+import com.embabel.common.ai.model.LlmOptions
+import com.embabel.common.ai.model.NativeStructuredOutputMode
+import com.embabel.common.ai.model.getNativeStructuredOutput
+import com.embabel.common.textio.template.JinjaProperties
+import com.embabel.common.textio.template.JinjavaTemplateRenderer
+import com.embabel.dice.common.SchemaAdherence
+import com.embabel.dice.common.SourceAnalysisContext
+import com.embabel.dice.common.resolver.AlwaysCreateEntityResolver
+import com.embabel.dice.proposition.SuggestedProposition
+import com.embabel.dice.proposition.extraction.ExtractionPerspective
+import com.embabel.dice.proposition.extraction.LlmPropositionExtractor
+import com.embabel.dice.proposition.extraction.PropositionsResult
+import com.embabel.dice.proposition.extraction.TemplateModel
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+import org.springframework.core.io.DefaultResourceLoader
+
+/**
+ * How [LlmPropositionExtractor] runs an [ExtractionAssembly], with a made-up model.
+ */
+class LlmPropositionExtractorAssemblyTest {
+
+    private val renderer = JinjavaTemplateRenderer(
+        jinja = JinjaProperties(prefix = "classpath:/prompts/", suffix = ".jinja"),
+        resourceLoader = DefaultResourceLoader(),
+    )
+
+    private val context = SourceAnalysisContext.withContextId("test").withEntityResolver(AlwaysCreateEntityResolver)
+        .withSchema(DataDictionary.fromClasses("test"))
+
+    /** One call the made-up model was asked. */
+    private class Call(val options: LlmOptions, val type: Class<*>, val template: String, val model: Map<String, Any>, val examples: Any?)
+
+    /** A made-up [Ai] answering each call with [answer] and recording it. */
+    private fun ai(calls: MutableList<Call>, answer: (Class<*>, Map<String, Any>) -> Any): Ai {
+        val ai = mockk<Ai>()
+        val options = slot<LlmOptions>()
+        every { ai.withLlm(capture(options)) } answers {
+            val runner = mockk<PromptRunner>()
+            every { runner.withId(any()) } returns runner
+            every { runner.creating(any<Class<Any>>()) } answers {
+                val type = firstArg<Class<Any>>()
+                var examples: Any? = null
+                val creating = mockk<PromptRunner.Creating<Any>>()
+                every { creating.withExamples(any<Iterable<CreationExample<Any>>>()) } answers { examples = firstArg(); creating }
+                every { creating.fromTemplate(any(), any()) } answers {
+                    val model = secondArg<Map<String, Any>>()
+                    calls += Call(options.captured, type, firstArg(), model, examples)
+                    answer(type, model)
+                }
+                creating
+            }
+            runner
+        }
+        return ai
+    }
+
+    private fun render(template: String, model: Map<String, Any>) = renderer.renderLoadedTemplate(template, model)
+
+    @Test
+    fun `DEFAULT asks exactly as before, one call with Dice's prompt and answer and nothing checked`() {
+        val calls = ArrayList<Call>()
+        val ungrounded = SuggestedProposition(text = "Alice lives in Berlin since 1999.", confidence = 0.8, grounding = listOf("message 1 (OTHER)"))
+        val options = LlmOptions.withModel("big")
+        val example = CreationExample("e", PropositionsResult(emptyList()))
+        val extractor = LlmPropositionExtractor.withLlm(options).withAi(ai(calls) { _, _ -> PropositionsResult(listOf(ungrounded)) }).withExample(example)
+        val chunk = Chunk.create("Alice wohnt in Berlin.", "doc")
+        val ctx = context.withPromptVariables(mapOf("extra" to "x"))
+
+        val result = extractor.extract(chunk, ctx)
+
+        assertThat(result.chunkId).isEqualTo(chunk.id)
+        assertThat(result.propositions).containsExactly(ungrounded)
+        val call = calls.single()
+        assertThat(call.options).isSameAs(options)
+        assertThat(call.type).isEqualTo(PropositionsResult::class.java)
+        assertThat(call.template).isEqualTo("dice/extract_propositions")
+        assertThat(call.examples).isEqualTo(listOf(example))
+        assertThat(call.model["extra"]).isEqualTo("x")
+        // The prompt is the one the model of before renders, character for character.
+        val before = TemplateModel(ctx, chunk, SchemaAdherence.DEFAULT, emptyList(), ExtractionPerspective.ALL)
+        assertThat(render(call.template, call.model)).isEqualTo(render("dice/extract_propositions", mapOf("model" to before, "extra" to "x")))
+    }
+
+    @Test
+    fun `the old constructor still builds a DEFAULT extractor`() {
+        val calls = ArrayList<Call>()
+        val extractor = LlmPropositionExtractor(
+            LlmOptions.withModel("big"), ai(calls) { _, _ -> PropositionsResult(emptyList()) }, "custom/template",
+            emptyList(), SchemaAdherence.DEFAULT, 100, null, ExtractionPerspective.ALL,
+        )
+        assertThat(extractor.assembly).isSameAs(ExtractionAssembly.DEFAULT)
+        extractor.extract(Chunk.create("x", "doc"), context)
+        assertThat(calls.single().template).isEqualTo("custom/template")
+    }
+
+    private val thread = ConversationChunks.of(
+        listOf(
+            Turn("Pouvez-vous m'envoyer le devis du plombier avant vendredi ?", "Claire Dubois"),
+            Turn("Martin Leroy propose 1 240 € pour la chaudière et peut commencer le 12 janvier.", "Marc"),
+            Turn("Parfait, réservons-le.", "Claire Dubois"),
+        ),
+        "thread",
+    )
+
+    private fun answerFrench(type: Class<*>, model: Map<String, Any>): Any {
+        assertThat(type).isEqualTo(CompactPropositionsResult::class.java)
+        val unit = (model["model"] as TemplateModel).unit!!
+        return CompactPropositionsResult(
+            when (unit.index) {
+                0 -> listOf(CompactProposition("envoyer le devis du plombier avant vendredi", "Claire Dubois demande le devis avant vendredi.", PropositionStanding.ASKED, Certainty.FIRM))
+                1 -> listOf(
+                    CompactProposition("Martin Leroy propose 1 240 €", "Martin Leroy propose 1240 € pour la chaudière.", PropositionStanding.PROPOSED, Certainty.FIRM),
+                    CompactProposition("peut commencer le 12 janvier", "Martin Leroy peut commencer le 12 janvier à 9 h.", PropositionStanding.PROPOSED, Certainty.FIRM),
+                    CompactProposition("le devis du plombier", "Claire a demandé le devis.", PropositionStanding.ASKED, Certainty.FIRM),
+                )
+                else -> listOf(CompactProposition("réservons-le", "Claire Dubois accepte de réserver Martin Leroy.", PropositionStanding.AGREED, Certainty.FIRM))
+            },
+        )
+    }
+
+    @Test
+    fun `SMALL_MODEL asks turn by turn, compactly, and checks every answer against its turn`() {
+        val calls = ArrayList<Call>()
+        val dropped = ArrayList<String>()
+        val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls, ::answerFrench))
+            .withAssembly(ExtractionAssembly.SMALL_MODEL)
+            .withDroppedListener { p, reason, _, unit -> dropped += "${unit.index} $reason: ${p.text}" }
+
+        val result = extractor.extract(thread, context.withPromptVariables(mapOf("language" to "French")))
+
+        assertThat(calls).hasSize(3)
+        assertThat(calls.map { it.template }.toSet()).containsExactly("dice/extract_propositions_small_model")
+        assertThat(calls.first().examples).isNull()
+        assertThat(calls.first().options.getNativeStructuredOutput()).isEqualTo(NativeStructuredOutputMode.ENABLED)
+        assertThat(calls.first().options.maxTokens).isEqualTo(ExtractionAssembly.SMALL_MODEL_MAX_TOKENS)
+        assertThat(result.chunkId).isEqualTo(thread.id)
+        assertThat(result.propositions.map { it.text to it.reasoning }).containsExactly(
+            "Claire Dubois demande le devis avant vendredi." to "asked",
+            "Martin Leroy propose 1240 € pour la chaudière." to "proposed",
+            "Claire Dubois accepte de réserver Martin Leroy." to "agreed",
+        )
+        assertThat(dropped).containsExactly(
+            "1 number not in source: Martin Leroy peut commencer le 12 janvier à 9 h.",
+            "1 grounding not in source: Claire a demandé le devis.",
+        )
+
+        val prompt = render(calls[1].template, calls[1].model)
+        assertThat(prompt).contains("one short sentence in French")
+        assertThat(prompt).contains(""""earlier":[{"speaker":"Claire Dubois","text":"Pouvez-vous""")
+        assertThat(prompt).contains(""""turn":{"speaker":"Marc","text":"Martin Leroy propose""")
+        assertThat(prompt).doesNotContain("English")
+        assertThat(prompt.length).isLessThan(2_000)
+    }
+
+    @Test
+    fun `a template set on the extractor wins over the assembly's`() {
+        val calls = ArrayList<Call>()
+        LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls, ::answerFrench))
+            .withAssembly(ExtractionAssembly.SMALL_MODEL).withTemplate("mine/compact")
+            .extract(thread, context)
+        assertThat(calls.map { it.template }.toSet()).containsExactly("mine/compact")
+    }
+
+    @Test
+    fun `units mix with DEFAULT's format, and the checks opt in`() {
+        val calls = ArrayList<Call>()
+        val answer = SuggestedProposition(text = "Martin Leroy demande 1500 €.", confidence = 0.9)
+        val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("big")).withAi(ai(calls) { _, _ -> PropositionsResult(listOf(answer)) })
+            .withAssembly(ExtractionAssembly.DEFAULT.withUnits(ExtractionUnitStrategy.perTurn()).withCheck(PropositionCheck.NUMBERS_IN_SOURCE))
+        val result = extractor.extract(thread, context)
+        assertThat(calls).hasSize(3)
+        assertThat(calls.map { it.type }.toSet()).containsExactly(PropositionsResult::class.java)
+        assertThat(result.propositions).isEmpty()
+    }
+
+    @Test
+    fun `a German source asked of SMALL_MODEL names the language of the text when nobody names it`() {
+        val calls = ArrayList<Call>()
+        LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls) { _, _ -> CompactPropositionsResult(emptyList()) })
+            .withAssembly(ExtractionAssembly.SMALL_MODEL)
+            .extract(Chunk.create("Lea Brandt: Der 21. März passt mir.", "doc"), context)
+        val prompt = render(calls.single().template, calls.single().model)
+        assertThat(prompt).contains("one short sentence in ${OutputLanguage.SAME_AS_TEXT}")
+        assertThat(prompt).contains("Der 21. März passt mir.")
+    }
+
+    @Test
+    fun `an interrupted thread stops between turns`() {
+        val calls = ArrayList<Call>()
+        val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls) { _, _ ->
+            Thread.currentThread().interrupt()
+            CompactPropositionsResult(emptyList())
+        }).withAssembly(ExtractionAssembly.SMALL_MODEL)
+        assertThatThrownBy { extractor.extract(thread, context) }.isInstanceOf(InterruptedException::class.java)
+        assertThat(calls).hasSize(1)
+    }
+}
