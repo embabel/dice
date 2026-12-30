@@ -59,6 +59,29 @@ enum class PropositionStanding {
     companion object {
 
         /**
+         * The [keyOf] a proposition with no standing: not a standing's name, which are identifiers,
+         * so it cannot be mistaken for one, and not the empty string, which some SQL stores read as null.
+         */
+        const val UNSAID_KEY: String = "-"
+
+        /**
+         * The standing as a key that says which propositions are the same claim. Two propositions in
+         * one context with the same text are the same claim only when their keys are equal: the
+         * same words proposed and agreed are two claims, and so are the same words with a standing
+         * and without one. Two without a standing are the same claim.
+         *
+         * The graph store's exact-text dedup keys on `(contextId, text, keyOf(standing))`, and the
+         * duplicate sweep ([com.embabel.dice.projection.memory.DuplicateCollectorStrategy],
+         * [com.embabel.dice.projection.memory.collector.MultiSignalCollectorStrategy]) never folds
+         * two propositions whose keys differ.
+         *
+         * @param standing the standing, or null when none was said
+         * @return the standing's name, or [UNSAID_KEY] for none
+         */
+        @JvmStatic
+        fun keyOf(standing: PropositionStanding?): String = standing?.name ?: UNSAID_KEY
+
+        /**
          * The standing a word names, whatever its case and spacing ("Under review", "under-review", "ASKED").
          *
          * @param word the word

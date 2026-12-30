@@ -188,6 +188,18 @@ stored`). With Spring Boot, `embabel.dice.revision.standing-changes=open|newest`
 An open conflict is resolved later by the `ContradictionResolutionPass` in the dream loop, which
 retires the weaker side and records why under the same key, or by a person.
 
+Propositions with different standings are different claims, and the duplicate sweep keeps them
+apart. `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` never fold two propositions
+whose standings differ, however alike their words: "Jonas proposes Malerbetrieb Nord" and the same
+words agreed both stay `ACTIVE` while a change is open, and so do the same words said with a standing
+and without one. Each strategy records such a pair's edge in its trace as vetoed by a `standing`
+signal, whatever other signals are configured. The same standing, or none on either side, folds as
+before. Only once a chain has collapsed them, one `SUPERSEDED` by the other, is there one claim left:
+the sweep reads `ACTIVE` propositions only, so the superseded one keeps its standing and its link and
+is never merged into the one that holds, which may still fold with others of its own standing.
+`PropositionStanding.keyOf(standing)` (the name, or `-` for none) is the one key that says which
+propositions are the same claim; the graph store's exact-text dedup uses it too.
+
 ===== The agreement loop
 
 Small models answer unevenly. `AgreeingPropositionReviser` wraps one or more revisers and accepts a

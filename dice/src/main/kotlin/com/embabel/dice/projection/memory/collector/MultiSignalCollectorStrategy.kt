@@ -49,9 +49,17 @@ import org.slf4j.LoggerFactory
  *    but vetoed - a veto only drops that one edge from the union, it doesn't stop A and C landing
  *    in the same component via bridging B. So before survivors are picked, every such never-scored
  *    or vetoed intra-component pair is treated as a cannot-cohabit constraint and one side of any
- *    contradicting pair is vetoed out of the component (see `resolveContradictions`);
+ *    contradicting pair is vetoed out of the component (see `resolveContradictions`). Two
+ *    propositions whose standings differ are such a pair too;
  * 4. each surviving component of size 2+ gets one survivor (via [survivorPolicy]); everyone else
  *    in the component is marked [MarkReason.Duplicate] pointing at the survivor.
+ *
+ * Propositions with different standings are different claims and never fold into each other: the
+ * same words proposed and agreed, or said with a standing and without one, stay apart while both
+ * are ACTIVE. Every such pair's edge carries a built-in zero-weight `standing` veto, whatever
+ * [scorers] are configured, and the component guard treats an unscored pair of them as a
+ * contradiction. Same standing, or none on either side, folds as before. A proposition a standing
+ * chain has superseded is not ACTIVE, so it is no candidate and keeps its standing and link.
  *
  * Every edge, component, and decision is recorded in [traceStore] under the run's id, so a run
  * can be inspected or reversed after the fact — see [RetiredProposition] for what's kept about
@@ -174,8 +182,9 @@ class MultiSignalCollectorStrategy(
             .distinctBy { it.anchor.id to it.member.id }
     }
 
+    /** Scores one pair with every scorer, plus the built-in standing veto (see [sameStanding]). */
     private fun scoreAndAggregate(pair: CandidatePair, contextId: ContextId): CollectorCandidateEdge {
-        val signals = scorers.mapNotNull { it.score(pair, contextId) }
+        val signals = scorers.mapNotNull { it.score(pair, contextId) } + listOfNotNull(standingVeto(pair.anchor, pair.member))
         return CollectorEdgeAggregator.aggregate(pair, signals)
     }
 
@@ -236,9 +245,9 @@ class MultiSignalCollectorStrategy(
 
     /**
      * First pair among [members] that is a cannot-cohabit constraint: either it was proposed,
-     * scored, and vetoed at the edge stage, or it was never scored at all and the guard's own
-     * polarity check flags it now. Pairs already known safe ([safeScoredPairKeys] - scored and
-     * not vetoed) are skipped.
+     * scored, and vetoed at the edge stage, or it was never scored at all and its standings differ
+     * or the guard's own polarity check flags it now. Pairs already known safe
+     * ([safeScoredPairKeys] - scored and not vetoed) are skipped.
      */
     private fun findContradiction(
         members: List<String>,
@@ -256,6 +265,7 @@ class MultiSignalCollectorStrategy(
                 if (key in safeScoredPairKeys) continue
                 val anchor = byId[a] ?: continue
                 val member = byId[b] ?: continue
+                if (!sameStanding(anchor, member)) return a to b
                 val score = polarityGuard.score(CandidatePair(anchor, member), contextId)
                 if (score?.veto == true) return a to b
             }

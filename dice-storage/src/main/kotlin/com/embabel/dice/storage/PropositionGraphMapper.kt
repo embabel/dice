@@ -98,6 +98,7 @@ object PropositionGraphMapper {
             importance = p.importance,
             reasoning = p.reasoning,
             standing = p.standing?.name,
+            standingKey = PropositionStanding.keyOf(p.standing),
             grounding = p.grounding,
             sourceIds = p.sourceIds,
             uri = p.uri,

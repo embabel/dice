@@ -169,8 +169,10 @@ data class PropositionNode(
 )
 
 /**
- * The [PropositionNode.standingKey] of a proposition with no standing. Not a
- * [com.embabel.dice.proposition.PropositionStanding] name, which are identifiers, so it cannot be
- * mistaken for one; and not the empty string, which some SQL stores read as null.
+ * The [PropositionNode.standingKey] of a proposition with no standing: the same value as
+ * `PropositionStanding.UNSAID_KEY`, which says what "the same claim" means for the store and the
+ * duplicate sweep alike. Repeated here because this package is compiled for code generation on its
+ * own, without `dice`; the mapper writes the key with `PropositionStanding.keyOf`, and a test
+ * checks the two values agree.
  */
 internal const val UNSAID_STANDING_KEY = "-"

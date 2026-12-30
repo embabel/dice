@@ -16,6 +16,8 @@
 package com.embabel.dice.projection.memory.collector
 
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.spi.CollectorSignalScore
 
 /**
  * Small shared helpers for the signal scorers in this package.
@@ -49,3 +51,37 @@ internal fun jaccard(a: Set<*>, b: Set<*>): Double {
     val union = a.size + b.size - intersection
     return if (union == 0) 0.0 else intersection.toDouble() / union
 }
+
+/**
+ * Whether two propositions may be folded as one claim by the duplicate sweep: only when their
+ * standings agree, by [com.embabel.dice.proposition.PropositionStanding.keyOf], the key the graph
+ * store's dedup uses too. The same words proposed and agreed are two claims while both are live;
+ * once a standing chain supersedes one of them, it is no longer a sweep candidate (the sweep reads
+ * ACTIVE propositions only), so it keeps its standing and its link.
+ */
+internal fun sameStanding(a: Proposition, b: Proposition): Boolean =
+    PropositionStanding.keyOf(a.standing) == PropositionStanding.keyOf(b.standing)
+
+/**
+ * A zero-weight veto for a pair whose standings differ, or null when they agree. Built in to both
+ * duplicate strategies rather than offered as a scorer, so no configuration can fold two claims.
+ * Zero weight, like [PolarityVetoSignalScorer]'s, so the recorded score still shows what the other
+ * signals thought of the pair.
+ */
+internal fun standingVeto(a: Proposition, b: Proposition): CollectorSignalScore? =
+    if (sameStanding(a, b)) {
+        null
+    } else {
+        CollectorSignalScore(
+            signal = STANDING_SIGNAL,
+            score = 0.0,
+            weight = 0.0,
+            veto = true,
+            explanation = "different standings: ${standingWord(a)} and ${standingWord(b)}",
+        )
+    }
+
+/** The signal name the standing veto is recorded under. */
+internal const val STANDING_SIGNAL = "standing"
+
+private fun standingWord(p: Proposition): String = p.standing?.word ?: "unsaid"

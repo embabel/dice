@@ -10,6 +10,21 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- The duplicate sweep treats propositions with different standings as different claims.
+  `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` used to fold the same words
+  proposed and agreed into one when a `StandingChangeResolver` (`DEFAULT` among them) left the change
+  open with both `ACTIVE`, retiring one side and moving its evidence onto the other. Now two
+  propositions whose standings differ are never folded while both are `ACTIVE`, and neither are the
+  same words with a standing and without one. Same standing, or none on either side, folds as before.
+  Once a chain has collapsed them, one `SUPERSEDED`, the superseded one is no sweep candidate, so it
+  keeps its standing and link, and the holder may still fold with others of its own standing. Each
+  strategy records an edge between standings as vetoed, by a zero-weight `standing` signal built in
+  whatever scorers are configured, and `MultiSignalCollectorStrategy`'s component guard takes an
+  unscored pair of them as a contradiction. New `PropositionStanding.keyOf(standing)` and
+  `PropositionStanding.UNSAID_KEY` say which propositions are the same claim, for the sweep and the
+  graph store's `standingKey` alike. **Compatibility: behavioral.** A sweep keeps propositions it
+  used to fold; nothing to change.
+
 - The graph store's exact-text dedup is keyed on `(contextId, text, standing)`, up from
   `(contextId, text)`, so the same words said in another standing ("Ana asked for Tuesday", then the
   same words agreed) are saved as a proposition of their own. Before, such a save folded back into

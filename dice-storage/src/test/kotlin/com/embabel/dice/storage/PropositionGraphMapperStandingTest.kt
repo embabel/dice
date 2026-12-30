@@ -18,6 +18,7 @@ package com.embabel.dice.storage
 import com.embabel.agent.core.ContextId
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.storage.model.UNSAID_STANDING_KEY
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -47,5 +48,16 @@ class PropositionGraphMapperStandingTest {
         assertNull(PropositionGraphMapper.toProposition(view).standing)
         val later = view.copy(proposition = view.proposition.copy(standing = "SUPERSEDED_BY_VOTE"))
         assertNull(PropositionGraphMapper.toProposition(later).standing)
+    }
+
+    @Test
+    fun `the dedup key is the standing's key, the one the duplicate sweep compares`() {
+        for (standing in PropositionStanding.entries + listOf(null)) {
+            assertEquals(
+                PropositionStanding.keyOf(standing),
+                PropositionGraphMapper.toView(proposition(standing)).proposition.standingKey,
+            )
+        }
+        assertEquals(PropositionStanding.UNSAID_KEY, UNSAID_STANDING_KEY)
     }
 }

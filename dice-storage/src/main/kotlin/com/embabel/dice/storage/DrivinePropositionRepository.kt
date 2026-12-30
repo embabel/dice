@@ -32,6 +32,7 @@ import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionQuery.OrderBy
 import com.embabel.dice.proposition.PropositionRepository
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.ProvenanceSubtractionCapable
 import com.embabel.dice.proposition.GraphQueryCapable
 import com.embabel.dice.proposition.PropositionStatus
@@ -843,7 +844,7 @@ class DrivinePropositionRepository(
         return persistenceManager.maybeGetOne(
             cypherQuery(
                 "MATCH (p:Proposition {contextId: \$contextId}) " +
-                    "WHERE p.text = \$text AND coalesce(p.standing, '$UNSAID_STANDING_KEY') = \$standingKey " +
+                    "WHERE p.text = \$text AND coalesce(p.standing, '${PropositionStanding.UNSAID_KEY}') = \$standingKey " +
                     "AND p.id <> \$excludeId$statusPredicate " +
                     "RETURN p.id AS id ORDER BY $order LIMIT 1"
             )
@@ -851,7 +852,7 @@ class DrivinePropositionRepository(
                     mapOf(
                         "contextId" to input.contextId.value,
                         "text" to input.text,
-                        "standingKey" to (input.standing?.name ?: UNSAID_STANDING_KEY),
+                        "standingKey" to PropositionStanding.keyOf(input.standing),
                         "excludeId" to excludeId,
                     ),
                 )

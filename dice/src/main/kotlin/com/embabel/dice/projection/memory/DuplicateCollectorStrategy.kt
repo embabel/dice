@@ -18,9 +18,11 @@ package com.embabel.dice.projection.memory
 import com.embabel.agent.rag.service.Cluster
 import com.embabel.dice.projection.memory.collector.CollectorRunContext
 import com.embabel.dice.projection.memory.collector.retiredByFold
+import com.embabel.dice.projection.memory.collector.standingVeto
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.spi.CollectorCandidateEdge
 import com.embabel.dice.spi.CollectorComponent
@@ -40,6 +42,13 @@ import org.slf4j.LoggerFactory
  * Within each component the survivor is the proposition with the highest effective confidence,
  * with reinforcement count and id as tie-breakers. Every non-survivor gets a
  * [MarkReason.Duplicate] mark pointing at its component's survivor; survivors are never marked.
+ *
+ * Propositions with different standings ([PropositionStanding.keyOf]) are different claims and
+ * never share a component, however similar: the same words proposed and agreed, or said with a
+ * standing and without one, both stay while both are ACTIVE. Same standing, or none on either
+ * side, folds as before. A proposition a standing chain has superseded is not ACTIVE, so it is no
+ * candidate: it keeps its standing and its link, and its holder may still fold with propositions
+ * of the holder's own standing. The trace records such a pair's edge as vetoed by a `standing` signal.
  *
  * Only propositions in the runner's candidate snapshot are considered: any cluster member absent
  * from `candidates` is silently ignored. This keeps every emitted mark tied to a swept candidate
@@ -95,9 +104,13 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
             val memberIds = (listOf(cluster.anchor.id) + cluster.similar.map { it.match.id })
                 .filter { byId.containsKey(it) }
                 .distinct()
-            // Union all members of this cluster into one component.
-            for (i in 1 until memberIds.size) {
-                unionFind.union(memberIds[0], memberIds[i])
+            // Union the members of this cluster that share a standing: different standings are
+            // different claims, so a cluster splits into one group per standing and no union
+            // crosses between them. Every component is then of one standing.
+            for (sameClaim in memberIds.groupBy { PropositionStanding.keyOf(byId.getValue(it).standing) }.values) {
+                for (i in 1 until sameClaim.size) {
+                    unionFind.union(sameClaim[0], sameClaim[i])
+                }
             }
         }
 
@@ -171,7 +184,8 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
      * as its single signal. The anchor is kept even when it is outside the candidate snapshot: the
      * union-find above still groups that cluster's candidate members through it, so the edge is
      * what explains the component. Pairs are canonicalized (smaller id as anchor) and deduped, so a
-     * pair found from both ends is recorded once.
+     * pair found from both ends is recorded once. A pair whose standings differ is recorded as
+     * vetoed, with the `standing` signal saying why.
      */
     private fun edgesFrom(
         clusters: List<Cluster<Proposition>>,
@@ -184,12 +198,13 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
                     val (anchorId, memberId) =
                         if (cluster.anchor.id <= similar.match.id) cluster.anchor.id to similar.match.id
                         else similar.match.id to cluster.anchor.id
+                    val standing = standingVeto(cluster.anchor, similar.match)
                     CollectorCandidateEdge(
                         anchorId = anchorId,
                         memberId = memberId,
                         aggregateScore = similar.score,
-                        vetoed = false,
-                        signals = listOf(CollectorSignalScore(signal = COSINE_SIGNAL, score = similar.score)),
+                        vetoed = standing != null,
+                        signals = listOfNotNull(CollectorSignalScore(signal = COSINE_SIGNAL, score = similar.score), standing),
                     )
                 }
         }

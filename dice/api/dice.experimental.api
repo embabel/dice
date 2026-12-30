@@ -1028,9 +1028,11 @@ public final class com/embabel/dice/proposition/PropositionStanding : java/lang/
 	public static final field FACT Lcom/embabel/dice/proposition/PropositionStanding;
 	public static final field PROPOSED Lcom/embabel/dice/proposition/PropositionStanding;
 	public static final field UNDER_REVIEW Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final field UNSAID_KEY Ljava/lang/String;
 	public static final fun fromJson (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getWord ()Ljava/lang/String;
+	public static final fun keyOf (Lcom/embabel/dice/proposition/PropositionStanding;)Ljava/lang/String;
 	public static final fun of (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
 	public static fun valueOf (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
 	public static fun values ()[Lcom/embabel/dice/proposition/PropositionStanding;
@@ -1038,6 +1040,7 @@ public final class com/embabel/dice/proposition/PropositionStanding : java/lang/
 
 public final class com/embabel/dice/proposition/PropositionStanding$Companion {
 	public final fun fromJson (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
+	public final fun keyOf (Lcom/embabel/dice/proposition/PropositionStanding;)Ljava/lang/String;
 	public final fun of (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
 }
 
