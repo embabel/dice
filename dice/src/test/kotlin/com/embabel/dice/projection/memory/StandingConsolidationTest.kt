@@ -238,6 +238,23 @@ class StandingConsolidationTest {
     }
 
     @Test
+    fun `a merge with a stored proposition a standing change superseded is born active, without its links`() {
+        val stored = proposition("stored", PropositionStanding.PROPOSED, confidence = 0.9, observedAt = Instant.parse("2026-12-01T00:00:00Z"))
+        // Similar enough to merge with the stored one in its own standing (0.86), not the same words.
+        val similar = proposition("similar", PropositionStanding.PROPOSED, text = "Jonas goes with Malerbetrieb Nord GmbH")
+        val agreed = proposition("agreed", PropositionStanding.AGREED, observedAt = Instant.parse("2026-12-02T00:00:00Z"))
+
+        val result = DefaultMemoryConsolidator(standingResolver = StandingChangeResolver.NEWEST)
+            .consolidate(listOf(similar, agreed), listOf(stored))
+
+        assertEquals(PropositionStatus.SUPERSEDED, result.standingChanges.single { it.id == "stored" }.status)
+        val merge = result.merged.single().result
+        assertEquals(PropositionStatus.ACTIVE, merge.status, "the merge is a live claim of its own")
+        assertEquals(emptyList<String>(), merge.supersedes())
+        assertEquals(emptyList<String>(), merge.contradicts())
+    }
+
+    @Test
     fun `the session consolidation pass saves both sides of a standing change`() {
         val stored = proposition("stored", PropositionStanding.PROPOSED, observedAt = Instant.parse("2026-12-01T00:00:00Z"))
         val session = proposition("session", PropositionStanding.AGREED, observedAt = Instant.parse("2026-12-02T00:00:00Z"))

@@ -24,10 +24,10 @@ and the consumer PRs that deliver it).
   propositions to save are in the new `ConsolidationResult.standingChanges`, counted in `storedCount`
   and saved by both callers. Similar words in another standing, or the same words with no standing
   beside a stated one, are kept as their own proposition, promoted or discarded as before. Same
-  standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive.** Java
+  standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive; binary for Kotlin `copy`.** Java
   constructors of `DefaultMemoryConsolidator` and `ConsolidationResult` are kept; a custom caller of
   `consolidate` that saves the result itself should also save `standingChanges`. Kotlin code compiled
-  against `ConsolidationResult.copy` recompiles unchanged.
+  against `ConsolidationResult.copy` must be recompiled (the source is unchanged).
 
 - The duplicate sweep treats propositions with different standings as different claims.
   `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` used to fold the same words

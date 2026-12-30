@@ -225,7 +225,13 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
         }
 
         val merged = mergingById.map { (id, sessionProps) ->
-            val sources = listOf(latestById[id] ?: storedById.getValue(id)) + sessionProps
+            // The merge takes the stored proposition's reinforced evidence, not a standing change's
+            // status and links: those belong to the stored proposition, and the merge is a new claim.
+            val stored = storedById.getValue(id)
+            val latest = latestById[id]
+                ?.let { if (id in chainedStoredIds) it.copy(status = stored.status, temporal = stored.temporal) else it }
+                ?: stored
+            val sources = listOf(latest) + sessionProps
             PropositionMerge(sources = sources, result = mergePropositions(sources))
         }
 
