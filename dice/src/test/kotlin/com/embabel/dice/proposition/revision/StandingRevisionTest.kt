@@ -117,7 +117,9 @@ class StandingRevisionTest {
 
         val guide = model.captured["standings"] as String
         assertThat(guide).startsWith("STANDINGS: A \"Standing\" line says where a statement stands: ruled_out (rejected), suspected (open).")
-        assertThat(guide).contains("open, then settled or rejected").contains("CONTRADICTORY")
+        assertThat(guide).contains("The same claim at another stage (open, then settled or rejected; settled, then withdrawn) is IDENTICAL")
+            .contains("A related but different claim (another person, amount or thing) is SIMILAR or UNRELATED")
+            .contains("CONTRADICTORY").doesNotContain("is SIMILAR;")
         assertThat((model.captured["newProposition"] as Map<*, *>)["standing"]).isEqualTo("ruled_out")
     }
 
@@ -399,7 +401,7 @@ class StandingRevisionTest {
             ),
         )
         assertThat(said).contains("Reasoning: N/A\nStanding: agreed\n").contains("    Standing: proposed\n").contains("STANDINGS:")
-        // With mail's words, the prompts are as they were.
+        // With mail's words, the prompts are as they were but for the guidance itself.
         val before = renderer.renderLoadedTemplate(
             "before/classify_proposition",
             mapOf(
@@ -408,7 +410,7 @@ class StandingRevisionTest {
                 "standings" to true,
             ),
         )
-        assertThat(said).isEqualTo(before)
+        assertThat(said).isEqualTo(before.replace(BEFORE_MAIL_GUIDE, MAIL_GUIDE))
         assertThat(plain).isEqualTo(renderer.renderLoadedTemplate("before/classify_proposition", unsaid))
         val batch = renderer.renderLoadedTemplate("dice/classify_propositions_batch", mapOf("items" to listOf(unsaid)))
         assertThat(batch).doesNotContain("Standing").doesNotContain("STANDINGS")
@@ -418,8 +420,15 @@ class StandingRevisionTest {
     private companion object {
         const val TEXT = "Jonas Weber schlägt Malerbetrieb Nord vor."
         const val MAIL_GUIDE = "STANDINGS: A \"Standing\" line says where a statement stands (asked, proposed, agreed, " +
-            "declined, under_review, done, fact). Judge the claim and its standing together: the same matter at a later " +
-            "stage (proposed, then agreed) is SIMILAR; standings that cannot both hold for the same matter (agreed and " +
-            "declined) are CONTRADICTORY."
+            "declined, under_review, done, fact). The same claim at another stage (asked, proposed, agreed, done) is " +
+            "IDENTICAL, even where its words change with the stage (\"Jonas proposes Nord\", then \"Jonas chose Nord\"): " +
+            "set the standing aside. A related but different claim (another person, amount or thing) is SIMILAR or " +
+            "UNRELATED as usual. Standings that cannot both hold for the same claim (agreed and declined) are CONTRADICTORY."
+
+        /** Mail's guidance as the prompts had it before a later stage of the same claim was IDENTICAL. */
+        const val BEFORE_MAIL_GUIDE = "STANDINGS: A \"Standing\" line says where a statement stands (asked, proposed, " +
+            "agreed, declined, under_review, done, fact). Judge the claim and its standing together: the same matter at a " +
+            "later stage (proposed, then agreed) is SIMILAR; standings that cannot both hold for the same matter (agreed " +
+            "and declined) are CONTRADICTORY."
     }
 }

@@ -940,9 +940,11 @@ data class LlmPropositionReviser(
 
 /**
  * What the classify prompts say about the standings they show, or null when they show none. With mail's
- * words only ([StandingVocabulary.DEFAULT]), it is the guidance the prompts have always had. With an
- * application's own words, it lists each word shown with its [StandingStage] and says what stages mean:
- * the same matter at a later stage is SIMILAR, and stages that cannot both hold are CONTRADICTORY.
+ * words only ([StandingVocabulary.DEFAULT]), it is mail's own guidance. With an
+ * application's own words, it lists each word shown with its [StandingStage]. Either way it tells the
+ * model the rule the reviser links standings by ([isStandingChange]): the same claim at another stage,
+ * though its words change with the stage, is IDENTICAL, the standing set aside; a related but different
+ * claim is SIMILAR or UNRELATED as usual; stages that cannot both hold are CONTRADICTORY.
  *
  * @param standings the standings shown, in the order shown
  * @return the guidance, or null for none
@@ -953,17 +955,19 @@ internal fun standingsGuide(standings: List<PropositionStanding>): String? {
     val words = standings.distinct().joinToString { "${it.word} (${it.stage.word})" }
     return "STANDINGS: A \"Standing\" line says where a statement stands: $words. Each word is at a stage: " +
         "open (not yet decided), settled (holds), rejected (said no to) or withdrawn (held once, then taken back). " +
-        "Judge the claim and its standing together: the same matter at a later stage (open, then settled or " +
-        "rejected; settled, then withdrawn) is SIMILAR; stages that cannot both hold for the same matter " +
-        "(settled and rejected) are CONTRADICTORY."
+        "The same claim at another stage (open, then settled or rejected; settled, then withdrawn) is IDENTICAL, " +
+        "even where its words change with the stage: set the standing aside. A related but different claim " +
+        "(another person, amount or thing) is SIMILAR or UNRELATED as usual. Stages that cannot both hold for " +
+        "the same claim (settled and rejected) are CONTRADICTORY."
 }
 
-/** The guidance for mail's words, as the classify prompts have always had it. */
+/** The guidance for mail's words. */
 private const val MAIL_STANDINGS_GUIDE: String =
     "STANDINGS: A \"Standing\" line says where a statement stands (asked, proposed, agreed, declined, " +
-        "under_review, done, fact). Judge the claim and its standing together: the same matter at a later " +
-        "stage (proposed, then agreed) is SIMILAR; standings that cannot both hold for the same matter " +
-        "(agreed and declined) are CONTRADICTORY."
+        "under_review, done, fact). The same claim at another stage (asked, proposed, agreed, done) is IDENTICAL, " +
+        "even where its words change with the stage (\"Jonas proposes Nord\", then \"Jonas chose Nord\"): set the " +
+        "standing aside. A related but different claim (another person, amount or thing) is SIMILAR or UNRELATED " +
+        "as usual. Standings that cannot both hold for the same claim (agreed and declined) are CONTRADICTORY."
 
 /**
  * Proposition text for cheap comparison: lower case ([Locale.ROOT]), letters, marks and digits only,

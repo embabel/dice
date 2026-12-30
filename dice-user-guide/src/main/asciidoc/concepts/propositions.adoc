@@ -291,10 +291,12 @@ draft.
 The word is the claim's identity and the stage is its meaning. "Lyme disease, suspected" and
 "Lyme disease, ruled out" are two claims, as proposed and agreed are, and the graph store's
 `standingKey`, the duplicate sweep and session consolidation all compare words. Code that has to
-know what a word means works on its stage: the classify prompts that `byClassifier` asks tell the
-model each word's stage, so the same matter at a later stage reads as `SIMILAR` and stages that
-cannot both hold (settled and rejected) as `CONTRADICTORY`. The reviser's own classification links two
-standings only on `IDENTICAL`: a `SIMILAR` answer there is a different claim, kept unlinked.
+know what a word means works on its stage: the classify prompts, which the reviser and `byClassifier`
+both ask, tell the model each word's stage. The same claim at another stage, even where its words
+change with the stage ("Jonas proposes Malerbetrieb Nord", then "Jonas chose Malerbetrieb Nord"), is to
+read as `IDENTICAL`, so the reviser links it as a standing change; a related but different claim
+(another person, amount or thing) as `SIMILAR` or `UNRELATED`, kept unlinked; and stages that cannot
+both hold (settled and rejected) as `CONTRADICTORY`.
 
 `StandingVocabulary.DEFAULT` is mail's seven words, `PropositionStanding.ASKED` to `FACT`, with
 the names stored before vocabularies existed, so stored data, JSON and the graph store's `standing`

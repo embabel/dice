@@ -419,7 +419,10 @@ and the consumer PRs that deliver it).
   unlinked, and never retires the stored one; auto-merge leaves such a candidate to the classifier.
   (An earlier build of this change also chained SIMILAR matches and auto-merges, and under `NEWEST` a
   small model's loose SIMILAR at 0.7 to 0.8 superseded true claims.) The same standing, SIMILAR
-  included, reinforces as before. A pinned proposition, stored or new, is
+  included, reinforces as before. The classify prompts' standings guidance says so: the same claim at
+  another stage, its words changed with the stage ("Jonas proposes", then "Jonas chose"), is IDENTICAL;
+  a related but different claim is SIMILAR or UNRELATED (before, a later stage was SIMILAR); a prompt
+  with no standings is unchanged. A pinned proposition, stored or new, is
   never superseded. What decided is kept on the new proposition under the new
   `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.
   `withStandingResolver` sets it; `embabel.dice.revision.standing-changes=open|newest` builds the bean

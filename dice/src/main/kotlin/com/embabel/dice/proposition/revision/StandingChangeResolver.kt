@@ -197,7 +197,9 @@ fun interface StandingChangeResolver {
          * Asks a reviser how the two relate ([PropositionReviser.classify], which shows the model both
          * standings). [PropositionRelation.CONTRADICTORY] leaves the change open as contested. IDENTICAL,
          * SIMILAR or GENERALIZES say the same matter moved on, and [NEWEST] then decides which side holds.
-         * No answer, UNRELATED, or a failure leaves it open. The relation, and the classifier's reasoning
+         * The reviser asks only about a pair [isStandingChange] already found to be the same claim, so the
+         * prompt's answer for it is IDENTICAL; SIMILAR or GENERALIZES are read as a looser answer about the
+         * same pair, not as a different claim. No answer, UNRELATED, or a failure leaves it open. The relation, and the classifier's reasoning
          * (an [AgreeingPropositionReviser] puts its votes there), are recorded.
          *
          * @param reviser the classifier
