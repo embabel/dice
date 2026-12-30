@@ -426,7 +426,7 @@ and the consumer PRs that deliver it).
   a related but different claim is SIMILAR or UNRELATED (before, a later stage was SIMILAR); a prompt
   with no standings is unchanged. `DefaultMemoryConsolidator` asks no classifier, so there only the same
   words make a standing change, by design. In `reviseAll`, a later proposition with the same words and
-  the standing of a stored one a batch chain left holding reinforces it, as `revise` does, instead of
+  the standing of a live stored one, left holding or open beside the batch's own, reinforces it, as `revise` does, instead of
   being chained to it. A pinned proposition, stored or new, is
   never superseded. What decided is kept on the new proposition under the new
   `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.

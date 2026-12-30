@@ -338,6 +338,15 @@ data class LlmPropositionReviser(
     }
 
     /**
+     * The live stored proposition with [new]'s words ([key], canonical) and its standing, as the
+     * canonical match finds it, or null. In a batch, a stored one left open beside the batch's own
+     * standing is not the one held for its words, yet [revise] would reinforce it.
+     */
+    private fun ownStandingStored(new: Proposition, key: String, repository: PropositionRepository): Proposition? =
+        repository.query(PropositionQuery(contextId = new.contextId, statuses = setOf(PropositionStatus.ACTIVE)))
+            .firstOrNull { it.standing == new.standing && canonicalize(it.text) == key }
+
+    /**
      * Stores a standing change as its own proposition linked to the stored one, as [standingResolver]
      * decides (see [chainStandingChange]). The stored standing is never changed.
      *
@@ -434,8 +443,13 @@ data class LlmPropositionReviser(
             val held = heldInBatch[key]
             val outcome = when {
                 held == null -> retrieveAndFastPath(prop, inRun, batchLive.values.toList())
-                // Another standing is a chain; the one held, a stored one left holding included, is reinforced.
-                prop.standing != null -> mergeOrChain(held, prop, identical = true)
+                // A live stored one of its own standing is reinforced, as revise does, whether a chain left it
+                // holding or open; else another standing chains on the one held.
+                prop.standing != null -> mergeOrChain(
+                    if (held.standing == prop.standing) held else ownStandingStored(prop, key, inRun) ?: held,
+                    prop,
+                    identical = true,
+                )
                 else -> unsaidBesideHeld(held, prop, inRun, batchLive.values.toList())
             }
             when (outcome) {

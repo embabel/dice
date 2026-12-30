@@ -296,15 +296,18 @@ class StandingRevisionTest {
         assertThat(repository.findById(fact.id)!!.status).isEqualTo(PropositionStatus.ACTIVE)
     }
 
-    /** A classifier that calls candidate "0" [relation], one item at a time and in a batch of any size. */
-    private fun classifierAi(relation: String): Ai {
-        val item = ClassificationItem(propositionId = "0", relation = relation, similarity = 0.95, reasoning = "said")
+    /**
+     * A classifier that calls candidate "0" [relation], one item at a time and in a batch of any size;
+     * with [relation] null it answers nothing.
+     */
+    private fun classifierAi(relation: String?): Ai {
+        val items = listOfNotNull(relation?.let { ClassificationItem(propositionId = "0", relation = it, similarity = 0.95, reasoning = "said") })
         val one = mockk<PromptRunner.Creating<ClassificationResponse>>()
-        every { one.fromTemplate(any(), any()) } returns ClassificationResponse(listOf(item))
+        every { one.fromTemplate(any(), any()) } returns ClassificationResponse(items)
         val batch = mockk<PromptRunner.Creating<BatchClassificationResponse>>()
         every { batch.fromTemplate(any(), any()) } answers {
-            val items = secondArg<Map<String, Any>>()["items"] as List<*>
-            BatchClassificationResponse(items.indices.map { PropositionClassifications(it, listOf(item)) })
+            val asked = secondArg<Map<String, Any>>()["items"] as List<*>
+            BatchClassificationResponse(asked.indices.map { PropositionClassifications(it, items) })
         }
         val runner = mockk<PromptRunner>()
         every { runner.withId(any()) } returns runner
@@ -333,6 +336,25 @@ class StandingRevisionTest {
         assertThat(result.original.status).isEqualTo(PropositionStatus.SUPERSEDED)
         assertThat(result.new.temporal?.supersedes).containsExactly(proposed.id)
         assertThat(result.new.text).isEqualTo(chose.text)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["revise", "reviseAll"])
+    fun `another standing in other words with no answer from the classifier is kept as its own, unlinked`(path: String) {
+        val repository = sameVectorRepository()
+        val proposed = repository.save(proposition(TEXT, PropositionStanding.PROPOSED, "c1"))
+        val chose = proposition("Jonas Weber wählt Malerbetrieb Nord.", PropositionStanding.AGREED, "c2")
+        val newest = LlmPropositionReviser(llmOptions = LlmOptions(), ai = classifierAi(null))
+            .withStandingResolver(StandingChangeResolver.NEWEST)
+
+        // The embedding score is above auto-merge, yet with no IDENTICAL there is no chain.
+        val result = when (path) {
+            "revise" -> newest.revise(chose, repository)
+            else -> newest.reviseAll(listOf(chose, proposition("Ada bucht für drei.", PropositionStanding.ASKED, "c3")), repository).first()
+        } as RevisionResult.New
+
+        assertThat(result.proposition.temporal).isNull()
+        assertThat(repository.findById(proposed.id)!!.status).isEqualTo(PropositionStatus.ACTIVE)
     }
 
     @Test
@@ -425,6 +447,17 @@ class StandingRevisionTest {
         val done = results[2] as RevisionResult.Contradicted
         assertThat(done.original.id).isEqualTo(agreed.id)
         assertThat(done.original.grounding).containsExactlyInAnyOrder("c1", "c2")
+    }
+
+    @Test
+    fun `in a batch, a stored standing left open beside the batch's own is reinforced by its own standing, as revise does`() {
+        val (repository, agreed) = stored(PropositionStanding.AGREED)
+        val results = reviser.reviseAll(listOf(incoming(PropositionStanding.PROPOSED), incoming(PropositionStanding.AGREED)), repository)
+
+        val proposed = results[0] as RevisionResult.Contradicted
+        assertThat(proposed.new.status).isEqualTo(PropositionStatus.ACTIVE)
+        val again = results[1] as RevisionResult.Merged
+        assertThat(again.original.id).isEqualTo(agreed.id)
     }
 
     @Test
