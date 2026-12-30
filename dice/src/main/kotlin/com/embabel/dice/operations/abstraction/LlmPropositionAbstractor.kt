@@ -31,6 +31,12 @@ import java.util.*
  * Uses structured output to generate higher-level abstractions from
  * a group of related propositions.
  *
+ * The prompt shows a `Standing:` line for each source that says a standing (its word and stage, as
+ * `agreed (settled)`), and none for
+ * one that does not, so a prompt with no standings is as it was. An abstraction says a standing only
+ * when every source it cites says the same one; sources that differ, or any that says none, give an
+ * abstraction with none.
+ *
  * Example usage:
  * ```kotlin
  * val abstractor = LlmPropositionAbstractor
@@ -88,7 +94,7 @@ data class LlmPropositionAbstractor(
                 "text" to p.text,
                 "confidence" to p.confidence,
                 "decay" to p.decay,
-            )
+            ) + (p.standing?.let { mapOf("standing" to "${it.word} (${it.stage.word})") } ?: emptyMap())
         }
 
         val response = ai
@@ -101,6 +107,7 @@ data class LlmPropositionAbstractor(
                     "groupLabel" to group.label,
                     "propositions" to propositionData,
                     "targetCount" to targetCount,
+                    "standings" to propositions.any { it.standing != null },
                 )
             )
 
@@ -155,6 +162,8 @@ data class LlmPropositionAbstractor(
                 status = PropositionStatus.ACTIVE,
                 level = newLevel,
                 sourceIds = sourceIds,
+                // Only a standing every source says: sources that differ, or one that says none, say none.
+                standing = sourcesForDecay.map { it.standing }.distinct().singleOrNull(),
             )
         }
     }

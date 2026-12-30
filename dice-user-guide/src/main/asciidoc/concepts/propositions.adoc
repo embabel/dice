@@ -47,6 +47,11 @@ you must get right.
 | `temporal`
 | Optional validity window, for claims that were true only for a period.
 
+| `standing`
+| Where what it says stands: one of the application's standing words (mail's by default: asked,
+proposed, agreed, declined, under review, done, fact), each on a stage. Null when nobody said. See
+<<concepts-standings>>.
+
 | `created`, `contentRevised`, `metadataRevised`, `lastAccessed`
 | Four separate clocks. The distinction matters — see below.
 |===
@@ -130,6 +135,239 @@ Proposition merged = existing.absorbEvidence(incoming);
 
 `absorbEvidence` combines confidence, grounding, provenance and `reinforceCount`. The inverse,
 `withoutFoldedEvidence(...)`, exists so a retraction can be applied without losing the rest.
+
+[[concepts-standings]]
+==== Standings, chains and resolvers
+
+"If nobody objects by Friday, I'll go with Malerbetrieb Nord" proposes; it does not decide.
+`Proposition.standing` (`PropositionStanding`) keeps the difference. The words a standing can be are
+the application's own (see <<concepts-standing-words>>); mail's seven are the default. A standing is
+never changed in place. Different standings are different claims, linked as a chain only when they
+are the same claim. When a new proposition is the same claim as a stored one (the same words, by
+canonical text, or an IDENTICAL classification) but says a different standing, it is not a
+reinforcement: the reviser stores it as its own proposition, linked to the stored one, so the chain
+keeps every standing with its source and time. A claim that is only SIMILAR is a different claim: in
+another standing it is neither reinforced nor linked, and never retires the stored one, as two
+unrelated claims would not. ("You can drive, room for four", a fact, and "You ask Ada to book for
+three", asked, may read as similar to a small model; both stay `ACTIVE`, unlinked.) An auto-merge on
+embedding score alone never makes a standing change either: a candidate in another standing with other
+words goes on to the classifier, and only an IDENTICAL answer links it. A new proposition that says
+the same standing reinforces as before, SIMILAR included; one that says none follows the rule in
+<<concepts-no-standing-said>>. Where several stored propositions match, one with its own standing is
+taken first.
+
+The link is a `RevisionResult.Contradicted`, and which side holds is a strategy,
+`StandingChangeResolver`, given to `LlmPropositionReviser.withStandingResolver(...)`:
+
+[cols="1,3", options="header"]
+|===
+| Resolver | What it decides
+
+| `DEFAULT`
+| Nothing: both propositions stay `ACTIVE`, the new one listing the old in `temporal.contradicts`
+(`ConflictType.Contradiction`, `Evidence.Conflicting`). A scientific debate keeps both positions.
+
+| `NEWEST`
+| The newer statement holds, by `temporal.observedAt`, else `validFrom`, else `contentRevised`: the old
+one becomes `SUPERSEDED` (its standing and confidence kept) and the new one lists it in
+`temporal.supersedes` (`ConflictType.WorldProgression`, `Evidence.Superseded`). A conversation moves
+on. An older statement read late is stored as superseded by the newer one already held.
+
+| `of(name, detector)`
+| An existing `ConflictDetector`, such as `TemporalConflictDetector`: `Revision` and `WorldProgression`
+let the new one hold, anything else stays open.
+
+| `byClassifier(reviser)`
+| Asks `PropositionReviser.classify`, which is shown both standings: `CONTRADICTORY` stays open as
+contested; `IDENTICAL`, `SIMILAR` or `GENERALIZES` (the matter moved on) let the newer hold; no answer,
+`UNRELATED` or a failure stays open.
+
+| `byRules(engine, goal)`
+| Asks a Prolog rule base `supersedes_standing(New, Old)` with standing words as atoms (`unsaid` for
+none; a word that is no plain atom, such as `überprüft`, is quoted), then the other way round; neither
+stays open.
+|===
+
+`resolver.unlessOutranked(authorityResolver)` keeps a lower `AuthorityTier` from holding over a
+higher one: a subordinate cannot override a manager, and the change stays open instead. A pinned
+proposition, stored or new, is never superseded. Within one batch, the same words in several
+standings are linked the same way, each to the one the batch left holding. Every resolution records what decided it, on the new
+proposition under `DiceMetadataKeys.RESOLVED_BY` (for example `newest: incoming is not older than
+stored`). With Spring Boot, `embabel.dice.revision.standing-changes=open|newest` builds the
+`StandingChangeResolver` bean; declare your own to use another.
+
+An open conflict is resolved later by the `ContradictionResolutionPass` in the dream loop, which
+retires the weaker side and records why under the same key, or by a person.
+
+Propositions with different standings are different claims, and the duplicate sweep keeps them
+apart. `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` never fold two propositions
+whose standings differ, however alike their words: "Jonas proposes Malerbetrieb Nord" and the same
+words agreed both stay `ACTIVE` while a change is open. Each strategy records such a pair's edge in
+its trace as vetoed by a `standing` signal, whatever other signals are configured. The same standing,
+or none on both sides, folds as before; one that says none beside a stated one follows the rule in
+<<concepts-no-standing-said>>. Only once a chain has collapsed them, one `SUPERSEDED` by the other, is there one claim left:
+the sweep reads `ACTIVE` propositions only, so the superseded one keeps its standing and its link and
+is never merged into the one that holds, which may still fold with others of its own standing.
+`PropositionStanding.keyOf(standing)` (the name, or `-` for none) is the one key that says which
+propositions are the same claim; the graph store's exact-text dedup uses it too.
+
+Session consolidation keeps the same rule. `DefaultMemoryConsolidator`, which `SessionConsolidationPass`
+and `DefaultMemoryMaintenanceOrchestrator` delegate to, reinforces or merges a session proposition
+only into a stored one of its own standing (or none, when it says none). A session proposition that
+says the same words as an `ACTIVE` stored one in another standing is a standing change, handled as
+the reviser handles one: stored as its own proposition, linked, with the side that holds decided by
+the `StandingChangeResolver` given to `DefaultMemoryConsolidator(..., standingResolver)` (`DEFAULT`,
+left open, when none is given), and returned in `ConsolidationResult.standingChanges` with any stored
+proposition the change superseded or linked. Similar words in another standing are kept as their own
+proposition, promoted or discarded as any other. Consolidation asks no classifier, so by design only the
+same words make a standing change there: a later stage in other words ("Jonas chose Malerbetrieb Nord"
+after "Jonas proposes Malerbetrieb Nord") is kept as its own, and only the reviser, which can classify
+it `IDENTICAL`, links it. A session proposition with no standing changes no
+stored standing; whether it reinforces a stated one is the rule in <<concepts-no-standing-said>>, and a
+merge of the two keeps the stated standing. A session's propositions
+are taken in the order they were said (`observedAt`, else `validFrom`, else the content revision), so
+a chain of standing changes in one session comes out the same whatever order they are listed in.
+
+[[concepts-no-standing-said]]
+===== No standing said
+
+Most statements say no standing: "Jonas Weber prefers Malerbetrieb Nord" is neither asked nor agreed.
+Such a proposition never changes a standing, and one rule decides whether it joins a stated one with
+the same words, the same in the reviser (single and batch), the duplicate sweep (both strategies) and
+session consolidation. The same words means the same text once case, punctuation and extra spaces are
+set aside, in any script, with letters and digits folded to their plain forms (NFKC: "ＡＢＣ" is "abc",
+"m²" is "m2") and symbols dropped ("Acme™" is "acme"):
+
+* When that stated proposition is the only live (`ACTIVE`) standing for its words, the unsaid one
+supports it: it reinforces or merges into it, and the standing stays. This is also the case once a
+chain has collapsed, one standing `SUPERSEDED`: the unsaid one joins the proposition left holding.
+* While a chain is open, two or more `ACTIVE` standings for the same words, or a standing change
+left open in other words (`temporal.contradicts` joining two `ACTIVE` stated propositions, as an
+IDENTICAL classification links them), it joins no
+side, whichever side's words it shares or resembles: it may
+still fold with another proposition that says none, and is otherwise kept as its own. Which side it
+supports is a question the chain has not answered yet.
+
+A stated proposition with the same words as a stored unsaid one is a standing change, as before, and
+two stated ones are compared by their standings alone. In the sweep, an unsaid proposition joins one
+standing at most, so it never bridges two, and a stated member survives the fold.
+
+[[concepts-standing-abstraction]]
+===== Abstraction and standings
+
+`AbstractionPass` leaves a proposition out while it is a side of an open chain: `ACTIVE`, saying a
+standing, with the same words in another `ACTIVE` standing, or linked by `temporal.contradicts` to an
+`ACTIVE` proposition where a standing is said. Abstracting it would build on one side of a question
+still open. Once the chain is settled, one side superseded or contradicted, the proposition left
+holding is abstracted as any other; one that says no standing is on no side and is never held back.
+`LlmPropositionAbstractor` shows the model a `Standing:` line for each source that says one (its word
+and stage, as `agreed (settled)`) with a guideline not to present what is open as settled; with no
+standings the prompt is as it was. An abstraction says a standing only when every source it cites says
+the same one; otherwise it says none.
+
+[[concepts-standing-words]]
+===== Standing words of your own
+
+Mail and meetings ask, propose, agree, decline, look into, finish and state facts. Medicine suspects
+and rules out, science retracts and replicates, law drafts, enacts and repeals, news alleges and
+denies. A `StandingVocabulary` is the words an application's propositions may stand in, each mapped
+onto one of four fixed `StandingStage` values:
+
+[cols="1,3", options="header"]
+|===
+| Stage | What it means, with examples
+
+| `OPEN`
+| Not decided yet; it can still go either way: asked, proposed, under review, suspected, alleged, a
+draft.
+
+| `SETTLED`
+| Holds: agreed, done, a fact, confirmed, enacted.
+
+| `REJECTED`
+| Said no to: declined, ruled out, refuted, denied.
+
+| `WITHDRAWN`
+| Held once, then taken back: retracted, repealed, superseded.
+|===
+
+The word is the claim's identity and the stage is its meaning. "Lyme disease, suspected" and
+"Lyme disease, ruled out" are two claims, as proposed and agreed are, and the graph store's
+`standingKey`, the duplicate sweep and session consolidation all compare words. Code that has to
+know what a word means works on its stage: the classify prompts, which the reviser and `byClassifier`
+both ask, tell the model each word's stage. The same claim at another stage, even where its words
+change with the stage ("Jonas proposes Malerbetrieb Nord", then "Jonas chose Malerbetrieb Nord"), is to
+read as `IDENTICAL`, so the reviser links it as a standing change; a related but different claim
+(another person, amount or thing) as `SIMILAR` or `UNRELATED`, kept unlinked; and stages that cannot
+both hold (settled and rejected) as `CONTRADICTORY`.
+
+`StandingVocabulary.DEFAULT` is mail's seven words, `PropositionStanding.ASKED` to `FACT`, with
+the names stored before vocabularies existed, so stored data, JSON and the graph store's `standing`
+and `standingKey` values are unchanged. An application declares its own:
+
+[source,kotlin]
+----
+val medicine = StandingVocabulary.of(
+    PropositionStanding("suspected", StandingStage.OPEN, "the doctor suspects it, not yet confirmed"),
+    PropositionStanding("confirmed", StandingStage.SETTLED),
+    PropositionStanding("ruled out", StandingStage.REJECTED, "a test or the doctor excludes it"),
+)
+val extractor = LlmPropositionExtractor.withLlm(llm).withAi(ai)
+    .withAssembly(ExtractionAssembly.smallModel(standings = medicine))
+val store = JsonFilePropositionRepository(path, embeddingService, medicine)
+----
+
+A word is stored by its name: upper case, its parts joined by underscores (`RULED_OUT`), and a word
+is read leniently ("Ruled out", "ruled-out"). Give the vocabulary to whatever reads or asks for
+words:
+
+* The small-model extraction (`CompactFormat`, `ExtractionAssembly.smallModel(standings = ...)`)
+asks the model for the vocabulary's words, listing each with its description, or its stage when it
+has none; with mail's words its prompt is the one it has always been. The answer's JSON schema is made
+from the answer's class, so it cannot list an application's words: the prompt does, and a word the
+model writes outside the vocabulary reads as no standing.
+* The stores read stored words through it: `JsonFilePropositionRepository(path, embeddingService,
+standings)`, `DrivinePropositionRepository(..., standings)`, and a JSON reader given the vocabulary
+under `StandingVocabulary.JSON_ATTRIBUTE`.
+* `MemoryController(repository, standings)` takes a created proposition's standing as one of its
+words and refuses others with 400.
+
+Everything else reads the word and stage a proposition carries and needs no vocabulary. A stored word
+the vocabulary does not know (written by a later version, or dropped from the vocabulary) reads as
+no standing, so a store keeps opening.
+
+With Spring Boot, declare the words by property, in order; a word with spaces goes in brackets:
+
+[source,properties]
+----
+embabel.dice.standings.words.suspected=open
+embabel.dice.standings.words.confirmed=settled
+embabel.dice.standings.words[ruled out]=rejected
+embabel.dice.standings.descriptions.suspected=the doctor suspects it, not yet confirmed
+----
+
+That builds the `StandingVocabulary` bean (mail's words when none are declared), which the
+small-model format, the graph store and the REST controller take. Declare your own bean to build it
+another way; it wins.
+
+===== The agreement loop
+
+Small models answer unevenly. `AgreeingPropositionReviser` wraps one or more revisers and accepts a
+classification only when at least `quorum` answers agree, out of at most `maxVotes` (defaults: 2 of 3).
+Vote `i` goes to `voters[i % voters.size]`, so one model can be asked several times or several models
+in turn; the loop stops as soon as each candidate is decided or can no longer be. A voter that throws
+abstains, its failure recorded. Without agreement it returns no classification, which every caller
+reads as undecided: the contradiction-resolution pass retires nothing and `byClassifier` leaves the
+change open. The accepted classification's reasoning lists every vote, and an `AgreementListener`
+is told each outcome, open ones included.
+
+[source,kotlin]
+----
+val voting = AgreeingPropositionReviser(listOf(smallReviserA, smallReviserB, smallReviserC))
+val reviser = LlmPropositionReviser.withLlm(llm).withAi(ai)
+    .withStandingResolver(StandingChangeResolver.byClassifier(voting).unlessOutranked(authority))
+val pass = ContradictionResolutionPass(voting)
+----
 
 ==== Immutability
 

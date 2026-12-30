@@ -16,6 +16,7 @@
 package com.embabel.dice.proposition.extraction.assembly
 
 import com.embabel.agent.spi.LlmService
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.SuggestedProposition
 import org.jetbrains.annotations.ApiStatus
 
@@ -138,7 +139,8 @@ data class ExtractionAssembly(
          *   cut to [earlierChars] characters. A chunk with no turns found is one unit.
          * - Format: [CompactFormat]: a prompt a few hundred tokens long that names the output
          *   language, says the grounding is the turn's own words copied, keeps requests and proposals,
-         *   and asks where each statement stands ([PropositionStanding]); answered as
+         *   and asks where each statement stands, in [standings]' words
+         *   ([com.embabel.dice.proposition.PropositionStanding]); answered as
          *   [CompactPropositionsResult] (grounding first, text, standing, certainty), at most
          *   [maxPropositions] per turn.
          * - Language: [language], by default the source's ([OutputLanguage.OF_SOURCE]).
@@ -153,6 +155,7 @@ data class ExtractionAssembly(
          * @param maxTokens the most tokens of one answer, unless the model options set a limit
          * @param language the output language
          * @param reader how the turns of a chunk are found
+         * @param standings the standing words the model is asked for; mail's unless given
          * @return the assembly
          */
         @JvmStatic
@@ -164,10 +167,11 @@ data class ExtractionAssembly(
             maxTokens: Int = SMALL_MODEL_MAX_TOKENS,
             language: OutputLanguage = OutputLanguage.OF_SOURCE,
             reader: TurnReader = TurnReader.DEFAULT,
+            standings: StandingVocabulary = StandingVocabulary.DEFAULT,
         ): ExtractionAssembly = ExtractionAssembly(
             name = "small-model",
             units = PerTurnUnits(turnsBefore, earlierChars, reader),
-            format = CompactFormat(maxPropositions),
+            format = CompactFormat(maxPropositions, standings),
             language = language,
             checks = listOf(PropositionCheck.GROUNDING_IN_SOURCE, PropositionCheck.NUMBERS_IN_SOURCE),
             llm = ExtractionLlmTuning.nativeStructuredOutput(maxTokens),

@@ -17,6 +17,7 @@ package com.embabel.dice.operations.consolidation
 
 import com.embabel.agent.core.ContextId
 import com.embabel.dice.common.DiceEventListener
+import com.embabel.dice.common.DiceMetadataKeys
 import com.embabel.dice.common.PropositionRoutedToReview
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStatus
@@ -43,6 +44,11 @@ import org.slf4j.LoggerFactory
  * silence — which would let a wrong pin accumulate contradicting evidence invisibly — the pass
  * emits a [PropositionRoutedToReview] for it via [eventListener], so a human (or a later pass) is
  * prompted to resolve the conflict or unpin it.
+ *
+ * The retired proposition records what retired it under [DiceMetadataKeys.RESOLVED_BY]: this pass,
+ * the proposition it lost to, and the classifier's reasoning. Wrap the reviser in an
+ * [com.embabel.dice.proposition.revision.AgreeingPropositionReviser] to retire only what several
+ * answers agree is contradictory; a pair they do not agree on stays as it is.
  *
  * ## Idempotency
  *
@@ -100,8 +106,12 @@ class ContradictionResolutionPass @JvmOverloads constructor(
                                     )
                                 )
                             } else {
-                                // withStatus preserves the contentRevised decay anchor.
+                                // withStatus preserves the contentRevised decay anchor. What retired it is
+                                // recorded, with the classifier's reasoning (an agreement loop's votes).
+                                val stronger = if (weaker.id == p.id) c.proposition else p
+                                val because = "$name: weaker than ${stronger.id}" + (c.reasoning?.let { " ($it)" } ?: "")
                                 toSave += weaker.withStatus(PropositionStatus.CONTRADICTED)
+                                    .withMetadataValue(DiceMetadataKeys.RESOLVED_BY, because)
                             }
                         }
                     }

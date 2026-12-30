@@ -10,6 +10,95 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- Abstraction keeps standings. `AbstractionPass` leaves out a proposition that is a side of an open
+  standing chain (`ACTIVE` and saying a standing, with the same words in another `ACTIVE` standing,
+  or linked by `temporal.contradicts` to an `ACTIVE` proposition where a standing is said) until the
+  chain is settled; the proposition left holding is abstracted as before, and one that says no
+  standing is never held back. The pass judges a chain over the propositions it is given (the dream
+  loop gives the whole context); `DefaultMemoryMaintenanceOrchestrator.maintain`, which runs it one
+  entity's group at a time, judges over the whole context, so a side whose other side mentions
+  another entity waits too. `LlmPropositionAbstractor` shows a `Standing:` line (word and stage)
+  for each source that says one, with one guideline line, and the prompt with no standings is
+  unchanged; an abstraction says a standing only when all the sources it cites say the same one, else
+  none. Before, both sides of an open chain were abstracted together and every abstraction said no
+  standing. **Compatibility: behavioral.** A group whose members are in open chains may now fall
+  below `abstractionThreshold` and wait.
+
+- A proposition that says no standing now supports the stated claim with its words when that is the
+  only live standing for them. One rule, in the reviser (`revise` and `reviseAll`), both duplicate
+  sweeps (`DuplicateCollectorStrategy`, `MultiSignalCollectorStrategy`) and `DefaultMemoryConsolidator`:
+  an unsaid proposition reinforces or merges into the one `ACTIVE` standing for its words, or into the
+  proposition left holding once a chain collapsed; while a chain is open (two or more `ACTIVE`
+  standings for the same words, a batch's own included, or a standing change left open in
+  other words, two stated propositions linked by `temporal.contradicts`) it joins no side and is kept as its own, or folds
+  only with others that say none. The sweeps judge a chain open over the whole context's `ACTIVE`
+  propositions, not only their candidates. Before, the reviser folded it into whichever stated match came
+  first, even one side of an open chain, `reviseAll` dropped it as a duplicate of the batch's stated
+  one, and the sweep and consolidation kept it apart from every stated one. In the sweep it joins one
+  standing at most and a stated member survives the fold; a consolidation merge keeps the stated
+  standing. Stated against stated is unchanged. **Compatibility: behavioral.** Nothing to change; a
+  sweep or consolidation now folds unsaid propositions it used to keep beside a lone standing.
+
+- Session consolidation treats propositions with different standings as different claims.
+  `DefaultMemoryConsolidator` (behind `SessionConsolidationPass` and
+  `DefaultMemoryMaintenanceOrchestrator`) matched a session proposition against stored ones by text
+  and entity similarity alone, so a session "Jonas agrees to Malerbetrieb Nord" was reinforced into, or
+  merged with, a stored "Jonas proposes Malerbetrieb Nord", and the agreement was lost. Now only a
+  stored proposition with the same `PropositionStanding.keyOf(standing)` is reinforced or merged. A
+  session proposition that says a standing and the same words as an `ACTIVE` stored one in another
+  standing goes through the reviser's standing-change mechanism, now shared: stored as its own
+  proposition, linked, with the side that holds decided by a `StandingChangeResolver`, new constructor
+  parameter `standingResolver` (default `StandingChangeResolver.DEFAULT`, left open), pins respected,
+  and further standings of those words in the same session linked to the one left holding. Session
+  propositions are now taken in the order they were said (`observedAt`, else `validFrom`, else the
+  content revision; ties in list order), so `promoted`, `discarded` and `merged` follow that
+  order. The propositions to save are in the new `ConsolidationResult.standingChanges`, counted in
+  `storedCount` and saved by both callers. Similar words in another standing are kept as their own
+  proposition, promoted or discarded as before (for no standing said, see the entry above). Same standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive; binary for Kotlin `copy`.** Java
+  constructors of `DefaultMemoryConsolidator` and `ConsolidationResult` are kept; a custom caller of
+  `consolidate` that saves the result itself should also save `standingChanges`. Kotlin code compiled
+  against `ConsolidationResult.copy` must be recompiled (the source is unchanged).
+
+- The duplicate sweep treats propositions with different standings as different claims.
+  `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` used to fold the same words
+  proposed and agreed into one when a `StandingChangeResolver` (`DEFAULT` among them) left the change
+  open with both `ACTIVE`, retiring one side and moving its evidence onto the other. Now two
+  propositions whose standings differ are never folded while both are `ACTIVE` (for no standing
+  said, see the first entry). Same standing, or none on both sides, folds as before.
+  Once a chain has collapsed them, one `SUPERSEDED`, the superseded one is no sweep candidate, so it
+  keeps its standing and link, and the holder may still fold with others of its own standing. Each
+  strategy records an edge between standings as vetoed, by a zero-weight `standing` signal built in
+  whatever scorers are configured, and `MultiSignalCollectorStrategy`'s component guard takes an
+  unscored pair of them as a contradiction. New `PropositionStanding.keyOf(standing)` and
+  `PropositionStanding.UNSAID_KEY` say which propositions are the same claim, for the sweep and the
+  graph store's `standingKey` alike. **Compatibility: behavioral.** A sweep keeps propositions it
+  used to fold; nothing to change.
+
+- The graph store's exact-text dedup is keyed on `(contextId, text, standing)`, up from
+  `(contextId, text)`, so the same words said in another standing ("Ana asked for Tuesday", then the
+  same words agreed) are saved as a proposition of their own. Before, such a save folded back into
+  the stored proposition, and under `StandingChangeResolver.NEWEST` the original was then saved
+  `SUPERSEDED` with nothing for the claim left `ACTIVE`. The same words in the same standing, or
+  twice with no standing, still fold into one. The database constraint is now
+  `Proposition(contextId, text, standingKey)` (`DrivinePropositionRepository.exactTextConstraintSpec()`),
+  where `standingKey` is a new node property holding the standing's name, or `-` when there is none:
+  no standing has to be a value of its own, and a constraint on the nullable `standing` cannot say
+  that (Neo4j leaves a node without the property out of the constraint, SQLite's unique index takes
+  two nulls as distinct). The in-memory and JSON stores, which never dedup on text, are unchanged.
+  **Compatibility: behavioral.** Upgrade: none needed with `dice-storage-autoconfigure`. Provisioning
+  declares the new constraint, and a startup runner (`drivine.schema.enabled`, on unless set false)
+  drops the old `(contextId, text)` one, which Drivine would otherwise leave in place, refusing the
+  new saves. No data changes: the propositions the old constraint allowed, the new one allows too.
+  A node written before `standingKey` existed is outside the constraint until it is next saved, and
+  the dedup lookup still finds it by its `standing`, seeking a `(contextId, text)` range index
+  (`exactTextIndexSpec()`), which the runner makes in the old constraint's place. A host that declares
+  its own schema declares `exactTextConstraintSpec()` and `exactTextIndexSpec()` in place of
+  `(contextId, text)` and calls
+  `DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager)` once at startup.
+  World progression on SQLite drops both constraints. `PropositionNode` gains `standingKey`, so Kotlin
+  code calling its constructor or `copy` recompiles. `AbstractPropositionStoreContractTest` saves a
+  standing change in the same words and checks each link is its own proposition.
+
 - Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
   `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned
   and unpinned propositions together. A node with no `pinned` property counts as
@@ -264,6 +353,111 @@ and the consumer PRs that deliver it).
   **Compatibility: behavioral.**
 
 ### Added
+
+- `Proposition.standing`: where what a proposition says stands (`PropositionStanding`: asked,
+  proposed, agreed, declined, under review, done, fact), so a proposal is not stored as a decision.
+  Nullable; null for every proposition stored before it and for extraction that does not ask.
+  `SuggestedProposition`, `PropositionDraft`, the proposition DSL, `Proposition.create` and the REST
+  DTOs carry it; `withStanding` changes it and counts as a content change. The small-model extraction
+  format fills it (it no longer puts the standing word in `reasoning`). The graph store keeps it as a
+  `standing` node property by name; a node without one, or with a name this version does not know,
+  reads as null. The JSON file store writes it only when set, so a file without standings is
+  written byte for byte as before, and reads a name it does not know as null too. A reinforcement
+  never changes a stored standing. The reviser's classifier is shown each proposition's standing on a
+  `Standing:` line, with a short note on judging standings, only when some proposition in the call
+  says one, so a prompt without standings is unchanged. `AbstractPropositionStoreContractTest` checks that it round-trips.
+  **Compatibility: additive.** No migration. `SuggestedProposition.standing` is left out of the
+  answer schema, so Dice's default prompt is unchanged. `Proposition`'s previous constructor is
+  kept; Kotlin code calling `copy` or the defaulted constructor recompiles.
+
+- Standing words are the application's own (experimental). `PropositionStanding` is now a value, a
+  word on one of four fixed `StandingStage`s (`OPEN`, `SETTLED`, `REJECTED`, `WITHDRAWN`), rather
+  than a fixed enum, and a `StandingVocabulary` is the words an application uses: medicine's
+  suspected and ruled out, law's draft, enacted and repealed. The word is the identity (equality,
+  `keyOf`, the graph store's `standingKey`, the duplicate sweep and consolidation compare words);
+  the stage is what code that reasons about standings reads. `StandingVocabulary.DEFAULT` is mail's
+  seven words, kept as the constants `PropositionStanding.ASKED` to `FACT` with the stored names
+  unchanged. The small-model extraction asks for a vocabulary's words (`CompactFormat(max,
+  standings)`, `ExtractionAssembly.smallModel(standings = ...)`), listing each with its description
+  or stage; with mail's words its prompt is unchanged. `CompactProposition.standing` is now the word
+  the model wrote, read with the format's vocabulary: the answer schema is made from the class, so
+  it no longer lists the words (with embabel-agent 1.5.5 a schema cannot vary per call), the prompt
+  does, and a word outside the vocabulary reads as no standing rather than failing the answer. The
+  stores read stored words with a vocabulary: `JsonFilePropositionRepository(path, embeddingService,
+  standings)`, `DrivinePropositionRepository(..., standings)`, `PropositionGraphMapper.toProposition(view,
+  standings)`, and any JSON reader given one under `StandingVocabulary.JSON_ATTRIBUTE`; a stored word
+  not in the vocabulary reads as no standing, as before. `MemoryController(repository, standings)`
+  takes `CreatePropositionRequest.standing` as a word (now a `String`) and refuses one outside its
+  vocabulary with 400. The classify prompts tell the model each of an application's words' stage;
+  with mail's words they are unchanged. `byRules` quotes a word that is no plain Prolog atom. With
+  Spring Boot, `embabel.dice.standings.words.<word>=<stage>` (and `descriptions.<word>`) builds the
+  `StandingVocabulary` bean, mail's words when none are declared, which the small-model format and the
+  graph store take; an application's own bean wins. **Compatibility: additive for stored data;
+  source and binary changes within this unreleased experimental API.** Stored names, JSON and the
+  graph store's `standing` and `standingKey` values are unchanged for mail's words, and data written
+  with the enum reads back unchanged. `PropositionStanding.entries`, `valueOf` and `fromJson` are
+  gone (use `StandingVocabulary.DEFAULT.standings` and `StandingVocabulary.of`); Kotlin imports of
+  the constants go through `PropositionStanding.Companion`. A standing read from JSON is now read
+  leniently everywhere (a draft's too). The previous constructors of the stores, the mapper and the
+  controller are kept. `DiceStorageAutoConfiguration.drivinePropositionRepository`, a stable `@Bean`
+  method, takes an `ObjectProvider<StandingVocabulary>` too: binary-breaking only for code that calls
+  or overrides the bean method itself; Spring's wiring is unchanged.
+
+- Standing changes are chains, resolved by a strategy (experimental). Different standings are
+  different claims, linked as a chain only when they are the same claim. A new proposition that is the
+  same claim as a stored one (the same words by canonical text, or classified IDENTICAL) with a
+  different standing is no longer a merge or reinforcement: `LlmPropositionReviser` stores it as its own
+  proposition linked to the stored one and returns a `RevisionResult.Contradicted`, and
+  `StandingChangeResolver` decides which link holds: `DEFAULT` (open, both `ACTIVE`, the new one listing
+  the old in `temporal.contradicts`, `ConflictType.Contradiction`), `NEWEST` (the newer by observed,
+  valid-from or revision time holds; the other becomes `SUPERSEDED` with its standing and confidence
+  kept and is listed in `temporal.supersedes`, `ConflictType.WorldProgression`), `of(name, detector)`
+  over a `ConflictDetector`, `byClassifier(reviser)` over `PropositionReviser.classify`, and
+  `byRules(prologEngine)` over a `supersedes_standing/2` rule base; `unlessOutranked(authorityResolver)`
+  keeps a lower authority tier from holding over a higher one. A claim only SIMILAR, or matched on
+  embedding score alone (auto-merge), in another standing is a different claim: kept as its own,
+  unlinked, and never retires the stored one; auto-merge leaves such a candidate to the classifier.
+  (An earlier build of this change also chained SIMILAR matches and auto-merges, and under `NEWEST` a
+  small model's loose SIMILAR at 0.7 to 0.8 superseded true claims. What that build stored is left
+  as it is: nothing re-checks its links, and an open one keeps unsaid propositions with either side's
+  words apart until a side is retired.) The same standing, SIMILAR
+  included, reinforces as before. The classify prompts' standings guidance says so: the same claim at
+  another stage, its words changed with the stage ("Jonas proposes", then "Jonas chose"), is IDENTICAL;
+  a related but different claim is SIMILAR or UNRELATED (before, a later stage was SIMILAR); a prompt
+  with no standings is unchanged. `DefaultMemoryConsolidator` asks no classifier, so there only the same
+  words make a standing change, by design. `LlmPropositionReviser.reviseAll` now leaves the store as
+  `revise` on each proposition in turn, each result saved before the next, does: the same propositions
+  `ACTIVE` or `SUPERSEDED`, the same standings, the same links between the same claims and the same
+  grounding in each holder (a seeded property test pins it). It takes `revise`'s own decisions against a
+  run view that finds the batch's earlier propositions by their words, and a proposition whose fast path
+  could depend on one still waiting for the classifier waits for its answer. Two documented exceptions:
+  similarity searches do not see the batch's own propositions (not stored yet), so one in other words is
+  never linked to one the same batch added; and the same words in a standing already said in the batch
+  are dropped as before. Among several live standings of the same words, the new proposition's own is
+  taken first, then the one said last, whatever order the store lists them in. A pinned proposition, stored or new, is
+  never superseded. What decided is kept on the new proposition under the new
+  `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.
+  `withStandingResolver` sets it; `embabel.dice.revision.standing-changes=open|newest` builds the bean
+  with Spring Boot (`StandingResolutionAutoConfiguration`). A batch no longer drops the same words said
+  in a second standing as a duplicate: it links them as a chain the same way, and among several matches one with the new proposition's own
+  standing is reinforced first. `EvidenceConverter.fromContradiction` reads a new claim stored as
+  `SUPERSEDED` (an older statement read late) as the previous one.
+  **Compatibility: behavioral, for propositions with standings, and for a batch's order.** Propositions
+  without a standing revise as before, but for two things. Where several live stored propositions have
+  the same words, the one said last is now matched, not the first the store lists. And in `reviseAll`, a
+  proposition after one waiting for the classifier that may change what it matches is decided after it, as `revise` in turn decides,
+  so a restatement after a contradiction of the same stored proposition is now its own proposition
+  rather than merged into the contradicted one; such a batch may take more classify calls. `LlmPropositionReviser`'s previous constructor is kept; Kotlin code
+  calling `copy` recompiles.
+
+- Agreement loop (experimental). `AgreeingPropositionReviser` wraps one or more revisers and accepts a
+  classification only when at least `quorum` answers agree, of at most `maxVotes` (defaults 2 of 3),
+  asking `voters[i % voters.size]` for vote `i` and stopping once each candidate is decided or can no
+  longer be. A voter that throws abstains. Without agreement it gives no classification, which the
+  contradiction-resolution pass and `StandingChangeResolver.byClassifier` read as undecided. Each vote
+  is recorded (`ClassificationVote`, `AgreementOutcome`, `AgreementListener`), and the accepted
+  classification's reasoning lists them. `revise` and `reviseAll` go to the first voter.
+  **Compatibility: additive.**
 
 - Extraction assemblies. `LlmPropositionExtractor` is now assembled from strategies, in
   `com.embabel.dice.proposition.extraction.assembly`: how a chunk is split into calls
@@ -1245,6 +1439,24 @@ and the consumer PRs that deliver it).
   Java code that called the constructor directly uses the factories instead.
 
 ### Fixed
+
+- The reviser's canonical match keeps the letters and digits of every script. Its canonical text kept
+  only `a-z` and `0-9`, so it dropped every other letter: "Jörg zahlt" and "Jürg zahlt" were the
+  same words, and any two all-Japanese, Thai, Greek or Cyrillic propositions were too, so
+  `LlmPropositionReviser` reinforced one into another without asking the model. Each character now
+  counts by its own Unicode category: letters, combining marks and digits are kept, NFKC-normalised
+  and lower-cased (`Locale.ROOT`), so composed and decomposed forms, and full-width and plain forms,
+  still match; any Unicode space separates words; punctuation, symbols and format characters are
+  dropped, even where NFKC would spell a symbol as letters ("™", "㎏", "㈱"). The modifier letter
+  apostrophe and the variation selectors are dropped too. The same rule decides "the same words" for
+  the no-standing rule and session consolidation. This was also the behaviour before standings.
+  **Compatibility: behavioral.** Propositions that differed only in non-ASCII letters are no longer
+  reinforced into each other. ASCII text comes out as before. Other characters in English text change
+  too: accented letters are kept ("Zoë" no longer matches "Zo"); a no-break space or a next-line
+  character (U+0085) separates words like a plain space; ligatures, superscripts, circled numbers and
+  fractions count as their letters and digits ("ﬁle" matches "file", "5 m²" matches "5 m2" and
+  "①" matches "1"; they matched "le", "5 m" and nothing; "½" matches "1/2"). A Turkish dotted
+  capital keeps its dot: "İstanbul" no longer matches "istanbul", though it still matches "İSTANBUL".
 
 - Reinforcement never lowers confidence. A stored proposition above a rule's cap keeps its value.
   `LlmPropositionReviser` returned 0.95 for a 0.98 proposition reinforced by a similar one, and 0.99

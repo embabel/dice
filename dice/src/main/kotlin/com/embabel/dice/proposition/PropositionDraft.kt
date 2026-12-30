@@ -22,6 +22,7 @@ import com.embabel.dice.temporal.TemporalMetadata
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
+import org.jetbrains.annotations.ApiStatus
 import java.time.Instant
 import java.util.Collections
 import java.util.UUID
@@ -97,6 +98,7 @@ import java.util.UUID
  * @property uri The proposition's URI, or null.
  * @property temporal The valid-time and observed-time details, or null.
  * @property provenanceEntries The source material entries that support the statement.
+ * @property standing Where what the statement says stands, or null when nobody said.
  */
 class PropositionDraft private constructor(
     private val values: Values,
@@ -132,6 +134,7 @@ class PropositionDraft private constructor(
         val uri: String?,
         val temporal: TemporalMetadata?,
         val provenanceEntries: List<ProvenanceEntry>,
+        val standing: PropositionStanding?,
     )
 
     @get:JsonProperty("contextId")
@@ -178,6 +181,9 @@ class PropositionDraft private constructor(
     val temporal: TemporalMetadata? get() = values.temporal
 
     val provenanceEntries: List<ProvenanceEntry> get() = values.provenanceEntries
+
+    @get:ApiStatus.Experimental
+    val standing: PropositionStanding? get() = values.standing
 
     /** The context id as a plain string, for Java callers. */
     @get:JsonIgnore
@@ -278,6 +284,10 @@ class PropositionDraft private constructor(
     fun withProvenance(entries: List<ProvenanceEntry>): PropositionDraft =
         PropositionDraft(values.copy(provenanceEntries = Collections.unmodifiableList(entries.distinct())), origin)
 
+    /** Sets the standing; null when nobody said. */
+    @ApiStatus.Experimental
+    fun withStanding(standing: PropositionStanding?): PropositionDraft = PropositionDraft(values.copy(standing = standing), origin)
+
     /**
      * Builds the proposition through its primary constructor.
      *
@@ -311,6 +321,7 @@ class PropositionDraft private constructor(
             uri = uri,
             temporal = temporal,
             provenanceEntries = provenanceEntries,
+            standing = standing,
         )
         return withRevisionRecord(built)
     }
@@ -326,7 +337,8 @@ class PropositionDraft private constructor(
         val origin = origin?.takeIf { it.id == built.id } ?: return built
         val changed = built.text != origin.text ||
             built.mentions != origin.mentions ||
-            built.confidence != origin.confidence
+            built.confidence != origin.confidence ||
+            built.standing != origin.standing
         if (changed) {
             val at = values.contentRevised?.takeIf { it != origin.contentRevised } ?: Instant.now()
             return ContentRevisions.record(built, at)
@@ -378,6 +390,7 @@ class PropositionDraft private constructor(
             @JsonProperty("uri") uri: String?,
             @JsonProperty("temporal") temporal: TemporalMetadata?,
             @JsonProperty("provenanceEntries") provenanceEntries: List<ProvenanceEntry>?,
+            @JsonProperty("standing") standing: PropositionStanding?,
         ): PropositionDraft {
             requireNotNull(contextId) { "PropositionDraft JSON needs a contextId" }
             requireNotNull(text) { "PropositionDraft JSON needs a text" }
@@ -406,6 +419,7 @@ class PropositionDraft private constructor(
                     uri = uri,
                     temporal = temporal,
                     provenanceEntries = Collections.unmodifiableList(ArrayList(provenanceEntries.orEmpty())),
+                    standing = standing,
                 ),
             )
             // A draft with an id describes a stored claim, as toDraft() does, so it keeps that
@@ -447,6 +461,7 @@ class PropositionDraft private constructor(
                     uri = TEMPLATE.uri,
                     temporal = TEMPLATE.temporal,
                     provenanceEntries = TEMPLATE.provenanceEntries,
+                    standing = TEMPLATE.standing,
                 ),
             )
 
@@ -484,6 +499,7 @@ class PropositionDraft private constructor(
                     uri = proposition.uri,
                     temporal = proposition.temporal,
                     provenanceEntries = Collections.unmodifiableList(ArrayList(proposition.provenanceEntries)),
+                    standing = proposition.standing,
                 ),
                 // Holds the copies, so a caller changing the proposition's own lists cannot
                 // make the built proposition look revised.

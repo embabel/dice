@@ -17,6 +17,7 @@ package com.embabel.dice.projection.memory.collector
 
 import com.embabel.agent.core.ContextId
 import com.embabel.dice.projection.memory.RunAwareCollectorStrategy
+import com.embabel.dice.proposition.LiveStandings
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.spi.CandidatePair
@@ -49,9 +50,21 @@ import org.slf4j.LoggerFactory
  *    but vetoed - a veto only drops that one edge from the union, it doesn't stop A and C landing
  *    in the same component via bridging B. So before survivors are picked, every such never-scored
  *    or vetoed intra-component pair is treated as a cannot-cohabit constraint and one side of any
- *    contradicting pair is vetoed out of the component (see `resolveContradictions`);
+ *    contradicting pair is vetoed out of the component (see `resolveContradictions`). Two
+ *    propositions whose standings differ are such a pair too;
  * 4. each surviving component of size 2+ gets one survivor (via [survivorPolicy]); everyone else
  *    in the component is marked [MarkReason.Duplicate] pointing at the survivor.
+ *
+ * Propositions with different standings are different claims and never fold into each other: the
+ * same words proposed and agreed stay apart while both are ACTIVE. One that says no standing folds
+ * into a stated one only while that is the only live standing for their words; beside an open chain
+ * (two or more `ACTIVE` standings for the same words) it stays apart from both sides, the rule the
+ * reviser and session consolidation hold too. A component that mixes the two keeps a stated member
+ * as its survivor, so the standing stays. Every pair that is not one claim carries a built-in
+ * zero-weight `standing` veto on its edge, whatever [scorers] are configured, and the component
+ * guard treats an unscored pair of them as a contradiction, so an unsaid member never bridges two
+ * standings. Same standing, or none on both sides, folds as before. A proposition a standing
+ * chain has superseded is not ACTIVE, so it is no candidate and keeps its standing and link.
  *
  * Every edge, component, and decision is recorded in [traceStore] under the run's id, so a run
  * can be inspected or reversed after the fact — see [RetiredProposition] for what's kept about
@@ -105,8 +118,10 @@ class MultiSignalCollectorStrategy(
         val tracing = ctx.runId.isNotBlank()
         if (tracing) trace("recordRunContext") { traceStore.recordRunContext(ctx.runId, contextId) }
 
+        // The whole context's live standings, so a chain whose other side is no candidate still counts.
+        val live = LiveStandings.inContext(repository, contextId, candidates)
         val pairs = collectPairs(candidates, contextId)
-        val edges = pairs.map { pair -> scoreAndAggregate(pair, contextId) }
+        val edges = pairs.map { pair -> scoreAndAggregate(pair, contextId, live) }
         if (tracing) trace("recordCandidateEdges") { traceStore.recordCandidateEdges(ctx.runId, edges) }
 
         val eligibleEdges = edges.filter { !it.vetoed && it.aggregateScore >= matchThreshold }
@@ -131,7 +146,7 @@ class MultiSignalCollectorStrategy(
         val safeScoredPairKeys = edgeByPairKey.filterValues { !it.vetoed }.keys
 
         val resolvedComponents = components.mapNotNull { component ->
-            resolveContradictions(component, byId, safeScoredPairKeys, vetoedPairKeys, eligibleEdges, contextId)
+            resolveContradictions(component, byId, safeScoredPairKeys, vetoedPairKeys, eligibleEdges, contextId, live)
         }
 
         val marks = resolvedComponents
@@ -174,8 +189,9 @@ class MultiSignalCollectorStrategy(
             .distinctBy { it.anchor.id to it.member.id }
     }
 
-    private fun scoreAndAggregate(pair: CandidatePair, contextId: ContextId): CollectorCandidateEdge {
-        val signals = scorers.mapNotNull { it.score(pair, contextId) }
+    /** Scores one pair with every scorer, plus the built-in standing veto (see [sameStanding]). */
+    private fun scoreAndAggregate(pair: CandidatePair, contextId: ContextId, live: LiveStandings): CollectorCandidateEdge {
+        val signals = scorers.mapNotNull { it.score(pair, contextId) } + listOfNotNull(standingVeto(pair.anchor, pair.member, live))
         return CollectorEdgeAggregator.aggregate(pair, signals)
     }
 
@@ -205,6 +221,7 @@ class MultiSignalCollectorStrategy(
         vetoedPairKeys: Set<Pair<String, String>>,
         eligibleEdges: List<CollectorCandidateEdge>,
         contextId: ContextId,
+        live: LiveStandings,
     ): CollectorComponent? {
         if (component.memberIds.size > MAX_CONTRADICTION_CHECK_MEMBERS) {
             logger.warn(
@@ -217,7 +234,7 @@ class MultiSignalCollectorStrategy(
 
         var members = component.memberIds
         while (true) {
-            val contradiction = findContradiction(members, byId, safeScoredPairKeys, vetoedPairKeys, contextId)
+            val contradiction = findContradiction(members, byId, safeScoredPairKeys, vetoedPairKeys, contextId, live)
                 ?: break
             val (a, b) = contradiction
             val edgeCounts = surviveEdgeCounts(members, eligibleEdges)
@@ -236,9 +253,9 @@ class MultiSignalCollectorStrategy(
 
     /**
      * First pair among [members] that is a cannot-cohabit constraint: either it was proposed,
-     * scored, and vetoed at the edge stage, or it was never scored at all and the guard's own
-     * polarity check flags it now. Pairs already known safe ([safeScoredPairKeys] - scored and
-     * not vetoed) are skipped.
+     * scored, and vetoed at the edge stage, or it was never scored at all and its standings differ
+     * or the guard's own polarity check flags it now. Pairs already known safe
+     * ([safeScoredPairKeys] - scored and not vetoed) are skipped.
      */
     private fun findContradiction(
         members: List<String>,
@@ -246,6 +263,7 @@ class MultiSignalCollectorStrategy(
         safeScoredPairKeys: Set<Pair<String, String>>,
         vetoedPairKeys: Set<Pair<String, String>>,
         contextId: ContextId,
+        live: LiveStandings,
     ): Pair<String, String>? {
         for (i in members.indices) {
             for (j in i + 1 until members.size) {
@@ -256,6 +274,7 @@ class MultiSignalCollectorStrategy(
                 if (key in safeScoredPairKeys) continue
                 val anchor = byId[a] ?: continue
                 val member = byId[b] ?: continue
+                if (!sameStanding(anchor, member, live)) return a to b
                 val score = polarityGuard.score(CandidatePair(anchor, member), contextId)
                 if (score?.veto == true) return a to b
             }
@@ -296,7 +315,8 @@ class MultiSignalCollectorStrategy(
     ): List<PropositionMark> {
         val members = component.memberIds.mapNotNull { byId[it] }
         if (members.size < 2) return emptyList()
-        val survivor = survivorPolicy.choose(members)
+        // A member that says a standing survives over one that says none, so the fold keeps it.
+        val survivor = survivorPolicy.choose(members.filter { it.standing != null }.ifEmpty { members })
         val losers = members.filter { it.id != survivor.id }
 
         if (tracing) {

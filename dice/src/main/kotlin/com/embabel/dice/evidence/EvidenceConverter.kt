@@ -228,10 +228,15 @@ class EvidenceConverter private constructor(
      * | `Contradiction`, `Custom` | [Evidence.Conflicting], the original first and the new claim second |
      * | `Revision`, `WorldProgression` | [Evidence.Superseded], the new claim current and the original previous |
      * | `Revision`, `WorldProgression` with a pinned original | [Evidence.Conflicting] with [ConflictType.Contradiction] |
+     * | `Revision`, `WorldProgression` with the new claim [PropositionStatus.SUPERSEDED] | [Evidence.Superseded], the original current and the new claim previous |
      *
      * The reviser never replaces a pinned original. It keeps the claim as it is and stores the new claim
      * beside it for someone to resolve, so the two are reported as a conflict and neither as the one that
      * holds.
+     *
+     * A new claim the reviser stored as [PropositionStatus.SUPERSEDED] is older than the original it was
+     * matched with (a standing change that [com.embabel.dice.proposition.revision.StandingChangeResolver]
+     * let the stored claim hold), so the original is the current one.
      *
      * In a superseded result, an original the reviser marked [PropositionStatus.CONTRADICTED] reads
      * [PropositionStatus.SUPERSEDED]. Its confidence is the stored one, which the reviser already lowered.
@@ -251,7 +256,10 @@ class EvidenceConverter private constructor(
         return when (val conflictType = contradicted.conflictType) {
             ConflictType.Contradiction, is ConflictType.Custom -> unresolved(conflictType)
             ConflictType.Revision, ConflictType.WorldProgression ->
-                if (original.pinned) {
+                if (contradicted.new.status == PropositionStatus.SUPERSEDED) {
+                    // An older claim read late: the stored one holds, and the new one is the previous.
+                    Evidence.superseded(convert(original, now), listOf(convert(contradicted.new, now)), conflictType)
+                } else if (original.pinned) {
                     unresolved(ConflictType.Contradiction)
                 } else {
                     val status = original.status.takeUnless { it == PropositionStatus.CONTRADICTED }

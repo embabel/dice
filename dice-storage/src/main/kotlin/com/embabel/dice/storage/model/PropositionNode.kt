@@ -57,6 +57,23 @@ data class PropositionNode(
     val importance: Double = 0.5,
     val reasoning: String? = null,
 
+    /**
+     * [com.embabel.dice.proposition.PropositionStanding] name, or null when nobody said. Absent on
+     * nodes written before the field existed, which read as null: no migration is needed.
+     */
+    val standing: String? = null,
+
+    /**
+     * [standing], or [UNSAID_STANDING_KEY] when there is none: the third property of the exact-text
+     * dedup key `(contextId, text, standingKey)`. Kept beside [standing] because a uniqueness
+     * constraint on a property that can be absent cannot say "two without a standing are the same":
+     * Neo4j leaves a node without one of the key's properties out of the constraint, and SQLite's
+     * unique index takes two nulls as distinct. Written on every save; on a node written before it
+     * existed it reads as the value [standing] gives.
+     */
+    @param:Default
+    val standingKey: String = standing ?: UNSAID_STANDING_KEY,
+
     @param:EmptyWhenAbsent
     val grounding: List<String> = emptyList(),
     @param:EmptyWhenAbsent
@@ -150,3 +167,12 @@ data class PropositionNode(
     @NodeStamp
     val stamp: String? = null,
 )
+
+/**
+ * The [PropositionNode.standingKey] of a proposition with no standing: the same value as
+ * `PropositionStanding.UNSAID_KEY`, which says what "the same claim" means for the store and the
+ * duplicate sweep alike. Repeated here because this package is compiled for code generation on its
+ * own, without `dice`; the mapper writes the key with `PropositionStanding.keyOf`, and a test
+ * checks the two values agree.
+ */
+internal const val UNSAID_STANDING_KEY = "-"

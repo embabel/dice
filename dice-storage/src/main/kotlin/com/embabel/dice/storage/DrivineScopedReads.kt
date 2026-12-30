@@ -15,6 +15,7 @@
  */
 package com.embabel.dice.storage
 
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.storage.model.PropositionView
 import com.embabel.dice.store.CapabilityReporting
@@ -39,6 +40,7 @@ import org.drivine.query.GraphViewQueryBuilder
 internal class DrivineScopedReads(
     private val persistence: PersistenceManager,
     private val snapshot: PropositionReadSnapshot,
+    private val standings: StandingVocabulary = StandingVocabulary.DEFAULT,
 ) : ScopedReads, CapabilityReporting {
 
     override val capabilities: StoreCapabilities = StoreCapabilities.of(capability)
@@ -92,7 +94,7 @@ internal class DrivineScopedReads(
                     .transform(PropositionView::class.java),
             )
             budget.requireRows(rows.size)
-            persistence.readPropositions(rows)
+            persistence.readPropositions(rows, standings)
         }
     }
 

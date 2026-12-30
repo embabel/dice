@@ -20,6 +20,8 @@ import com.embabel.common.core.types.TextSimilaritySearchRequest
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
+import com.embabel.dice.proposition.matchesFilters
+import java.time.Instant
 
 /**
  * A read view of a repository that shows the latest copy of each stored proposition a revision
@@ -30,6 +32,10 @@ import com.embabel.dice.proposition.PropositionRepository
  * makes the second result start from the first one's copy instead. Writes go straight to the
  * repository underneath.
  *
+ * A batch reviser may also make the propositions a run adds visible ([recordBorn]): [query] and
+ * [findById] then find them, as they would find a saved one, while similarity searches still do not.
+ *
+ *
  * @param delegate the repository the run revises against
  */
 internal class InRunPropositions private constructor(
@@ -37,6 +43,9 @@ internal class InRunPropositions private constructor(
 ) : PropositionRepository by delegate {
 
     private val latest = LinkedHashMap<String, Proposition>()
+
+    /** Propositions the run added, not saved yet, made visible by [recordBorn]. */
+    private val born = LinkedHashMap<String, Proposition>()
 
     /**
      * Remembers the stored propositions [result] changed, so later revisions start from them.
@@ -53,6 +62,25 @@ internal class InRunPropositions private constructor(
     }
 
     /**
+     * Makes the propositions [result] adds (a new one, a generalization, the incoming side of a
+     * contradiction) visible to [query] and [findById] until [forgetBorn], as if saved. Similarity
+     * searches still do not see them: they are not stored, so they have no embedding yet.
+     *
+     * @param result a revision result from this run, already [record]ed
+     */
+    fun recordBorn(result: RevisionResult) {
+        when (result) {
+            is RevisionResult.New -> born[result.proposition.id] = result.proposition
+            is RevisionResult.Generalized -> born[result.proposition.id] = result.proposition
+            is RevisionResult.Contradicted -> born[result.new.id] = result.new
+            is RevisionResult.Merged, is RevisionResult.Reinforced -> Unit
+        }
+    }
+
+    /** Hides again what [recordBorn] made visible. The latest copies stay. */
+    fun forgetBorn() = born.clear()
+
+    /**
      * Hands this view's latest copies to [run], once a chunk revised through this view succeeded.
      * Results a reviser did not record here are recorded first, in order, without replacing a
      * copy the reviser did record, since that copy is the one it built on last.
@@ -66,10 +94,23 @@ internal class InRunPropositions private constructor(
         run.latest.putAll(latest)
     }
 
-    override fun findById(id: String): Proposition? = latest[id] ?: delegate.findById(id)
+    override fun findById(id: String): Proposition? = latest[id] ?: born[id] ?: delegate.findById(id)
 
-    override fun query(query: PropositionQuery): List<Proposition> =
-        delegate.query(query).mapNotNull { current(it, query) }
+    /**
+     * The repository's matches, as this run last left them, then the matching propositions the run
+     * added ([recordBorn]). Those come after the stored ones, outside the query's order and limit.
+     */
+    override fun query(query: PropositionQuery): List<Proposition> {
+        val found = delegate.query(query)
+        val stored = found.mapNotNull { current(it, query) }
+        if (born.isEmpty()) return stored
+        val asOf = query.effectiveConfidenceAsOf ?: Instant.now()
+        val storedIds = found.mapTo(HashSet()) { it.id }
+        return stored + born.values
+            .filter { it.id !in storedIds }
+            .map { latest[it.id] ?: it }
+            .filter { query.matchesFilters(it, asOf) }
+    }
 
     override fun findSimilarWithScores(
         textSimilaritySearchRequest: TextSimilaritySearchRequest,

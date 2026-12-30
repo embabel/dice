@@ -78,6 +78,11 @@ class PropositionDraftBuilder internal constructor(private var draft: Propositio
         draft = draft.withReasoning(reasoning)
     }
 
+    /** Sets where what the statement says stands. */
+    fun standing(standing: PropositionStanding) {
+        draft = draft.withStanding(standing)
+    }
+
     /** Appends the chunk ids to the grounding and removes duplicates. */
     fun grounding(vararg chunkIds: String) {
         grounding(chunkIds.toList())

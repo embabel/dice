@@ -244,8 +244,9 @@ flowchart TB
   own words copied, keeps requests and proposals, and asks where each statement stands
   (`PropositionStanding`: asked, proposed, agreed, declined, under review, done, fact); a compact
   answer (grounding, text, standing, certainty) that the server holds the model to with native
-  structured output; and every grounding and number checked against the source. Its propositions
-  carry no mentions, so entity resolution gets nothing from them.
+  structured output; and every grounding and number checked against the source. The standing is kept
+  on the proposition (`Proposition.standing`), so a proposal is never stored as a decision. Its
+  propositions carry no mentions, so entity resolution gets nothing from them.
 
 ```kotlin
 val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("local-small"))
@@ -283,6 +284,28 @@ Pick `SMALL_MODEL` when the model is small enough that the default prompt makes 
 answers in English for a German source, "grounding" that holds none of the source's words, proposals
 told as settled, numbers and dates nobody wrote. Strategies mix freely: `DEFAULT.withUnits(ExtractionUnitStrategy.perTurn())`,
 or `ExtractionAssembly.smallModel(turnsBefore = 1, language = OutputLanguage.fixed("German"))`.
+
+**Standing.** `Proposition.standing` says where what a proposition says stands. It is null when
+nobody said, as for every proposition stored before it existed and for `DEFAULT`, whose prompt does
+not ask. All stores keep it (the graph store as a `standing` property by name, absent when null;
+the JSON store leaves it out when null), so no migration is needed. Set it with
+`withStanding(...)`, which counts as a content change, or `standing(...)` in the proposition DSL.
+
+**Standing changes are chains, never overwrites.** A new proposition that is the same claim as a
+stored one (the same words by canonical text, or classified IDENTICAL) with a different standing is
+not a reinforcement: it is stored as its own proposition, linked to the stored one
+(`temporal.supersedes` or `temporal.contradicts`), and a
+`StandingChangeResolver` decides which link holds. `DEFAULT` leaves both active as an open conflict
+(a debate); `NEWEST` lets the newer statement hold and supersedes the older (a conversation);
+`of(detector)`, `byClassifier(reviser)` and `byRules(prologEngine)` reuse Dice's conflict detectors,
+reviser classification and Prolog rules; `unlessOutranked(authority)` keeps a lower authority from
+overriding a higher one. Every resolution records what decided it under `DiceMetadataKeys.RESOLVED_BY`.
+A claim only SIMILAR, or matched on embedding score alone, in another standing is a different claim:
+kept as its own, unlinked, so it never retires the stored one.
+`AgreeingPropositionReviser` asks one or more classifiers up to `maxVotes` times (default 3) and
+accepts only what `quorum` of them agree on (default 2), leaving the rest open; use it under
+`byClassifier` or `ContradictionResolutionPass`. Set `embabel.dice.revision.standing-changes=newest`
+for the Spring bean. See the user guide's "Standings, chains and resolvers".
 
 **The checks suit any model.** `GroundingInSource` keeps a proposition only when its grounding is
 found in the text asked about, not in the earlier turns shown with it, as a whole run of words

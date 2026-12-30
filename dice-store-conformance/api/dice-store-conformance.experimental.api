@@ -258,6 +258,9 @@ public abstract class com/embabel/dice/conformance/AbstractPropositionStoreContr
 	public fun pinnedKeepsOnlyPinnedOrOnlyUnpinnedPropositions ()V
 	public fun revisedAfterFiltersOnLastTouchedSoARecentMetadataTouchKeepsAnOldContentProposition ()V
 	public fun revisedDescOrdersByLastTouched ()V
+	public fun sameWordsWithAndWithoutAStandingAreTwoPropositions ()V
+	public fun standingChangeLinksAndResolutionRoundTrip ()V
+	public fun standingRoundTripsAndAbsentReadsAsNull ()V
 	protected abstract fun store ()Lcom/embabel/dice/proposition/PropositionStore;
 }
 

@@ -827,10 +827,12 @@ class MemoryMaintenanceOrchestratorTest {
             // Repository returns different results per query context
             // First call: consolidation stage (existing ACTIVE props)
             // Second call: abstraction stage (level 0 ACTIVE props)
-            // Third call: retirement stage (ACTIVE props)
+            // Third call: abstraction stage (the context's ACTIVE props, for open standing chains)
+            // Fourth call: retirement stage (ACTIVE props)
             val queryResults = mutableListOf(
                 emptyList(),                    // consolidation: existing
                 aliceProps,                     // abstraction: level 0 active
+                aliceProps,                     // abstraction: the context's live standings
                 listOf(decayedProp),            // retirement: active
             )
             every { repository.query(any()) } answers {

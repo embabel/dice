@@ -26,6 +26,9 @@ import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionStore
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
 import com.embabel.dice.storage.model.PropositionView
+import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.store.ContextReadScope
 import com.embabel.dice.store.ReadBudget
@@ -41,6 +44,7 @@ import org.drivine.StaleObjectException
 import org.drivine.manager.PersistenceManager
 import org.drivine.manager.StatelessGraphObjectManager
 import org.drivine.manager.load
+import org.drivine.schema.UniquenessConstraintSpec
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -368,6 +372,82 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
 
         assertThrows<StaleObjectException> {
             graphObjectManager.save(loaded, DrivinePropositionRepository.REPLACE_MENTIONS)
+        }
+    }
+
+    private fun said(text: String, standing: PropositionStanding?): Proposition =
+        Proposition.draft("standing-key-ctx", text, 0.9).toProposition().copy(standing = standing)
+
+    @Test
+    fun `the same words in the same standing still fold into the proposition stored`() {
+        val agreed = repository.save(said("Ana agreed to Tuesday", PropositionStanding.AGREED))
+        val again = repository.save(said("Ana agreed to Tuesday", PropositionStanding.AGREED))
+        val unsaid = repository.save(said("Ana and Tuesday", null))
+        val unsaidAgain = repository.save(said("Ana and Tuesday", null))
+
+        assertEquals(agreed.id, again.id)
+        assertEquals(unsaid.id, unsaidAgain.id, "no standing is a value of its own: two saves without one are one")
+        assertEquals(2, repository.query(PropositionQuery.forContextId(ContextId("standing-key-ctx"))).size)
+    }
+
+    @Test
+    fun `a store given an application's standing words keeps them by name and reads them back with their stage`() {
+        val medicine = StandingVocabulary.of(
+            PropositionStanding("suspected", StandingStage.OPEN),
+            PropositionStanding("ruled out", StandingStage.REJECTED),
+        )
+        val medical = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager, medicine)
+        val suspected = medical.save(said("Lyme disease", medicine.of("suspected")))
+        val ruledOut = medical.save(said("Lyme disease", medicine.of("ruled out")))
+
+        assertTrue(suspected.id != ruledOut.id, "the same words in two standings are two claims")
+        assertEquals(StandingStage.REJECTED, medical.findById(ruledOut.id)?.standing?.stage)
+        assertEquals(medicine.of("suspected"), medical.findById(suspected.id)?.standing)
+        assertEquals(suspected.id, medical.save(said("Lyme disease", medicine.of("suspected"))).id)
+        // A store given mail's words does not know them: unsaid, as a word written by a later version.
+        assertEquals(null, repository.findById(ruledOut.id)?.standing)
+    }
+
+    @Test
+    fun `a store provisioned with the text-only constraint takes the same words in another standing once provisioned again`() {
+        val constraints = persistenceManager.constraints
+        val textOnly = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
+        val key = DrivinePropositionRepository.exactTextConstraintSpec()
+        val index = DrivinePropositionRepository.exactTextIndexSpec()
+        // A store as provisioned before standings: the text-only constraint and neither the wider one
+        // nor the index, and a node written before standingKey existed.
+        constraints.drop(key)
+        persistenceManager.indexes.drop(index)
+        constraints.ensure(textOnly)
+        try {
+            val asked = repository.save(said("Ana asked for Tuesday", PropositionStanding.ASKED))
+            persistenceManager.execute(cypherQuery("MATCH (p:Proposition {id: \$id}) REMOVE p.standingKey").bind(mapOf("id" to asked.id)))
+            assertTrue(
+                runCatching { repository.save(said("Ana asked for Tuesday", PropositionStanding.AGREED)) }.isFailure,
+                "the text-only constraint refuses the same words in another standing",
+            )
+
+            // Provisioning again, as dice-storage-autoconfigure does at startup, the schema run first:
+            // where the text-only constraint stands, Neo4j makes no index on the same properties.
+            persistenceManager.indexes.ensure(index)
+            constraints.ensure(key)
+            assertTrue(DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager))
+
+            assertEquals(null, constraints.find(textOnly))
+            assertTrue(constraints.find(key) != null)
+            assertTrue(persistenceManager.indexes.find(index) != null, "the dedup lookup's index is made in its place")
+            val agreed = repository.save(said("Ana asked for Tuesday", PropositionStanding.AGREED))
+            assertTrue(agreed.id != asked.id)
+            assertEquals(PropositionStanding.ASKED, repository.findById(asked.id)?.standing)
+            assertEquals(PropositionStanding.AGREED, repository.findById(agreed.id)?.standing)
+            // The node without standingKey is still found by its standing.
+            assertEquals(asked.id, repository.save(said("Ana asked for Tuesday", PropositionStanding.ASKED)).id)
+            assertFalse(DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager), "nothing left to drop")
+        } finally {
+            repository.clearAll()
+            constraints.drop(textOnly)
+            constraints.ensure(key)
+            persistenceManager.indexes.ensure(index)
         }
     }
 }

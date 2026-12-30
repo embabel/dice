@@ -86,6 +86,10 @@ sealed class RevisionResult {
      * Contradicted an existing proposition. Both are stored; the [original] normally has its
      * confidence reduced and status set to CONTRADICTED — except a pinned original is kept intact
      * (conflict-protected), leaving the clash for explicit resolution.
+     *
+     * A standing change (the same claim said to stand differently) is a contradiction too, linked as
+     * a [StandingChangeResolver] decides: the side that does not hold is SUPERSEDED with its confidence
+     * kept, or, left open, both stay ACTIVE and [new] lists [original] in `temporal.contradicts`.
      */
     data class Contradicted(
         val original: Proposition,

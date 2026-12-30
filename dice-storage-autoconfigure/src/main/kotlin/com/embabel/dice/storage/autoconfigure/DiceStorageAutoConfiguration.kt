@@ -25,6 +25,7 @@ import com.embabel.dice.projection.lineage.CollectorRecordStore
 import com.embabel.dice.projection.lineage.InMemoryCollectorRecordStore
 import com.embabel.dice.projection.lineage.InMemoryProjectionRecordStore
 import com.embabel.dice.projection.lineage.ProjectionRecordStore
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.DecayManager
 import com.embabel.dice.proposition.DecaySweepConfig
 import com.embabel.dice.proposition.PropositionRepository
@@ -58,6 +59,7 @@ import org.springframework.beans.factory.BeanFactoryUtils
 import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
+import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionMessage
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome
@@ -72,6 +74,8 @@ import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.ConfigurationCondition
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Lazy
+import org.springframework.core.Ordered
+import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
 import org.springframework.core.io.ClassPathResource
 import org.springframework.core.type.AnnotatedTypeMetadata
@@ -119,6 +123,7 @@ class DiceStorageAutoConfiguration {
         ai: Ai,
         transactionManager: PlatformTransactionManager,
         embeddingServices: ObjectProvider<EmbeddingService>,
+        standings: ObjectProvider<StandingVocabulary>,
     ): PropositionRepository {
         logger.info(
             "Wiring graph proposition store (Drivine/Neo4j), vector index '{}'",
@@ -126,6 +131,7 @@ class DiceStorageAutoConfiguration {
         )
         return DrivinePropositionRepository(
             graphObjectManager, persistenceManager, storeEmbeddingService("graph", ai, embeddingServices), transactionManager,
+            standings.getIfAvailable { StandingVocabulary.DEFAULT },
         )
     }
 
@@ -317,15 +323,40 @@ class DiceStorageAutoConfiguration {
         return if (enabled) propositionSchema(includeExactTextConstraint = false) else propositionConstraintSchema()
     }
 
+    /**
+     * Drops the `(contextId, text)` proposition constraint a store provisioned before standings
+     * has, at startup beside Drivine's schema run and under the same switch (`drivine.schema.enabled`).
+     * The catalog above declares `(contextId, text, standingKey)` in its place, and Drivine leaves an
+     * item a catalog no longer declares where it is; while the old one stays, the same words said
+     * with another standing cannot be saved as a proposition of their own. No data changes: every
+     * proposition the old constraint allowed, the new one allows too. The two runners may run in
+     * either order. It runs ahead of the host's own runners, which may save propositions.
+     * See [DrivinePropositionRepository.retireTextOnlyConstraint].
+     */
+    @Bean(name = ["retireTextOnlyPropositionConstraint"])
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    @ConditionalOnBean(Ai::class)
+    @ConditionalOnDrivineStores
+    @ConditionalOnProperty(prefix = "drivine.schema", name = ["enabled"], havingValue = "true", matchIfMissing = true)
+    internal fun retireTextOnlyPropositionConstraint(
+        persistenceManager: ObjectProvider<PersistenceManager>,
+    ): ApplicationRunner = ApplicationRunner {
+        DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager.getObject())
+    }
+
     private fun propositionSchema(includeExactTextConstraint: Boolean): SchemaCatalog = SchemaCatalog.of(listOfNotNull(
         UniquenessConstraintSpec(label = "Proposition", property = "id"),
         UniquenessConstraintSpec(label = "Mention", property = "id"),
         UniquenessConstraintSpec(label = "ProcessedChunk", property = "id"),
         UniquenessConstraintSpec(label = "Source", property = "key"),
         // Cross-instance dedup backstop: the same fact minted by parallel writers as distinct ids
-        // collapses to one node; save() catches the violation and reuses the existing node.
-        UniquenessConstraintSpec(label = "Proposition", properties = listOf("contextId", "text"))
-            .takeIf { includeExactTextConstraint },
+        // collapses to one node; save() catches the violation and reuses the existing node. Keyed
+        // on (contextId, text, standingKey), so the same words with another standing are their own
+        // proposition; retireTextOnlyPropositionConstraint drops the (contextId, text) one it replaces.
+        DrivinePropositionRepository.exactTextConstraintSpec().takeIf { includeExactTextConstraint },
+        // What that dedup lookup seeks: it matches the standing by `standing`, which the constraint
+        // above cannot seek, so it finds nodes written before standingKey too.
+        DrivinePropositionRepository.exactTextIndexSpec(),
         RangeIndexSpec("Proposition", "contextId"),
         RangeIndexSpec("Proposition", "status"),
         RangeIndexSpec("Proposition", "level"),

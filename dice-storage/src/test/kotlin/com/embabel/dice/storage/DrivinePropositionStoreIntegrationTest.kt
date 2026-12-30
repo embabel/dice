@@ -957,7 +957,7 @@ class DrivinePropositionStoreIntegrationTest {
     }
 
     /**
-     * The source queries must plan on a store that never adopted the optional `(contextId, text)`
+     * The source queries must plan on a store that never adopted the optional `(contextId, text, standingKey)`
      * constraint — `dice-storage`'s schema is adopter-supplied, and Neo4j fails a query outright
      * when an index hint names something absent.
      */
@@ -1538,7 +1538,7 @@ class DrivinePropositionStoreIntegrationTest {
      * Tenant-first is the property being pinned, and it is visible in the plan: the operator that
      * produces `p` is an index seek on `contextId`, so only that tenant's propositions ever reach the
      * `DERIVED_FROM` expansion, and no `Filter` on `p.contextId` survives anywhere above it. That
-     * holds on the `contextId` range index `dice-storage-autoconfigure` ships; the `(contextId, text)`
+     * holds on the `contextId` range index `dice-storage-autoconfigure` ships; the `(contextId, text, standingKey)`
      * dedup constraint cannot supply it, because Neo4j will not use a composite index for a predicate
      * on only its first property.
      */
@@ -1600,6 +1600,42 @@ class DrivinePropositionStoreIntegrationTest {
                 )
             }
         }
+    }
+
+    /**
+     * The dedup lookup every save runs seeks `(contextId, text)` on the shipped index rather than
+     * reading every proposition in the context. It matches the standing as `coalesce(p.standing, '-')`
+     * so a node written before `standingKey` is found too, and Neo4j will not seek the
+     * `(contextId, text, standingKey)` constraint with no predicate on its last property: without
+     * [DrivinePropositionRepository.exactTextIndexSpec] each save scanned the whole context.
+     */
+    @Test
+    fun `the save-time dedup lookup seeks the exact-text index`() {
+        (1..40).forEach { repository.save(prop("dedup seek fact $it", context = "ctx-dedup-seek")) }
+        persistenceManager.execute(QuerySpecification.withStatement("CALL db.prepareForReplanning()"))
+        persistenceManager.execute(QuerySpecification.withStatement("CALL db.awaitIndexes(60)"))
+        val captured = mutableListOf<CapturedSourceQuery>()
+        val capturing = object : PersistenceManager by persistenceManager {
+            override fun <T : Any> maybeGetOne(spec: QuerySpecification<T>): T? {
+                if (spec.parameters.keys == setOf("contextId", "text", "standingKey", "excludeId")) {
+                    @Suppress("UNCHECKED_CAST")
+                    captured += CapturedSourceQuery(
+                        requireNotNull(spec.statement).text,
+                        spec.parameters.toMap() as Map<String, Any>,
+                    )
+                }
+                return persistenceManager.maybeGetOne(spec)
+            }
+        }
+        newTransactionProxiedRepository(capturing).save(prop("dedup seek fact 7", context = "ctx-dedup-seek"))
+        val lookup = captured.first()
+
+        val plan = explainStatement("dedup-lookup", lookup.statement, lookup.parameters)
+
+        assertTrue(
+            plan.lineSequence().any { it.contains("IndexSeek") && it.contains("text") },
+            "the dedup lookup must seek an index on text, not filter the context:\n$plan",
+        )
     }
 
     /**
@@ -2033,7 +2069,7 @@ class DrivinePropositionStoreIntegrationTest {
 
         override fun <T : Any> maybeGetOne(spec: QuerySpecification<T>): T? {
             val result = delegate.maybeGetOne(spec)
-            if (result == null && spec.parameters.keys == setOf("contextId", "text", "excludeId")) {
+            if (result == null && spec.parameters.keys == setOf("contextId", "text", "standingKey", "excludeId")) {
                 barrier.countDown()
                 assertTrue(barrier.await(10, TimeUnit.SECONDS), "both repositories must observe no duplicate")
             }
@@ -2756,36 +2792,23 @@ class DrivinePropositionStoreIntegrationTest {
         }
     }
 
-    /** Run [body] with the (contextId, text) uniqueness constraint dropped, then restore it. */
+    /** Run [body] with the exact-text uniqueness constraint dropped, then restore it. */
     private fun withoutContextTextConstraint(body: () -> Unit) {
-        val name = persistenceManager.maybeGetOne(
-            QuerySpecification
-                .withStatement(
-                    "SHOW CONSTRAINTS YIELD name, labelsOrTypes, properties " +
-                        "WHERE 'Proposition' IN labelsOrTypes AND properties = ['contextId', 'text'] " +
-                        "RETURN name",
-                )
-                .transform(String::class.java),
-        )
-        name?.let { persistenceManager.execute(QuerySpecification.withStatement("DROP CONSTRAINT $it IF EXISTS")) }
+        val constraint = DrivinePropositionRepository.exactTextConstraintSpec()
+        persistenceManager.constraints.drop(constraint)
         try {
             body()
         } finally {
             // Duplicate rows seeded while the constraint was off would block recreating it, so clear
             // Proposition nodes first, then restore the constraint.
             persistenceManager.execute(QuerySpecification.withStatement("MATCH (p:Proposition) DETACH DELETE p"))
-            persistenceManager.execute(
-                QuerySpecification.withStatement(
-                    "CREATE CONSTRAINT proposition_context_text_unique IF NOT EXISTS " +
-                        "FOR (p:Proposition) REQUIRE (p.contextId, p.text) IS UNIQUE",
-                ),
-            )
+            persistenceManager.constraints.ensure(constraint)
         }
     }
 
     /**
      * An in-place `save` of an already-stored proposition must update its own node, not redirect to a
-     * same-text sibling and drop the update. The `(contextId, text)` constraint normally rules that
+     * same-text sibling and drop the update. The `(contextId, text, standingKey)` constraint normally rules that
      * sibling out, but the schema is adopter-supplied, so this checks `save` stays correct without it.
      */
     @Test
@@ -2826,7 +2849,7 @@ class DrivinePropositionStoreIntegrationTest {
     fun `update of an existing id does not silently merge into an ACTIVE same-text sibling`() {
         withoutContextTextConstraint {
             val original = repository.save(prop("Ada Lovelace wrote the first algorithm", grounding = listOf("g-original")))
-            // An ACTIVE same-text twin — only reachable without the (contextId, text) constraint.
+            // An ACTIVE same-text twin — only reachable without the (contextId, text, standingKey) constraint.
             val twin = prop("Ada Lovelace wrote the first algorithm", status = PropositionStatus.ACTIVE)
             seedRawNode(twin)
 

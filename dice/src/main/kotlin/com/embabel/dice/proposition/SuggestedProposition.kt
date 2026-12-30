@@ -77,6 +77,9 @@ data class SuggestedMention(
  *   [com.embabel.dice.proposition.extraction.assembly.ExtractionUnit.provenance]). It becomes the
  *   [Proposition.metadata] of the proposition made from this. Never read from the model's answer, and not
  *   in the schema the model is given.
+ * @property standing Where what it says stands, when the extraction asked (see [PropositionStanding]).
+ *   Left out of the JSON schema and of what is read from a model's answer, so Dice's default prompt
+ *   and answer are unchanged; an extraction format that asks for it sets it when it reads its answer.
  */
 data class SuggestedProposition(
     @param:JsonPropertyDescription("The factual statement in natural language (e.g., 'Jim is an expert in GOAP')")
@@ -102,9 +105,12 @@ data class SuggestedProposition(
     @field:JsonIgnore
     @get:JsonIgnore
     val metadata: Map<String, Any> = emptyMap(),
+    @field:JsonIgnore
+    @get:JsonIgnore
+    val standing: PropositionStanding? = null,
 ) : Suggestion {
 
-    /** The constructor as it was before [metadata], kept so code compiled against it still links. */
+    /** The constructor as it was before [metadata] and [standing], kept so code compiled against it still links. */
     constructor(
         text: String,
         mentions: List<SuggestedMention>,
@@ -114,7 +120,20 @@ data class SuggestedProposition(
         reasoning: String,
         grounding: List<String>,
         source: String,
-    ) : this(text, mentions, confidence, decay, importance, reasoning, grounding, source, emptyMap())
+    ) : this(text, mentions, confidence, decay, importance, reasoning, grounding, source, emptyMap(), null)
+
+    /** The constructor as it was before [standing], kept so code compiled against it still links. */
+    constructor(
+        text: String,
+        mentions: List<SuggestedMention>,
+        confidence: ZeroToOne,
+        decay: ZeroToOne,
+        importance: ZeroToOne,
+        reasoning: String,
+        grounding: List<String>,
+        source: String,
+        metadata: Map<String, Any>,
+    ) : this(text, mentions, confidence, decay, importance, reasoning, grounding, source, metadata, null)
 
     /**
      * Convert to a Proposition with the given chunk grounding.
@@ -131,6 +150,7 @@ data class SuggestedProposition(
             reasoning = reasoning.ifBlank { null },
             grounding = chunkIds,
             metadata = metadata,
+            standing = standing,
         )
 }
 

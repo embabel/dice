@@ -38,6 +38,8 @@ import com.embabel.dice.proposition.extraction.ExtractionPerspective
 import com.embabel.dice.proposition.extraction.LlmPropositionExtractor
 import com.embabel.dice.proposition.extraction.PropositionsResult
 import com.embabel.dice.proposition.extraction.TemplateModel
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -139,13 +141,13 @@ class LlmPropositionExtractorAssemblyTest {
         val unit = (model["model"] as TemplateModel).unit!!
         return CompactPropositionsResult(
             when (unit.index) {
-                0 -> listOf(CompactProposition("envoyer le devis du plombier avant vendredi", "Claire Dubois demande le devis avant vendredi.", PropositionStanding.ASKED, Certainty.FIRM))
+                0 -> listOf(CompactProposition("envoyer le devis du plombier avant vendredi", "Claire Dubois demande le devis avant vendredi.", "ASKED", Certainty.FIRM))
                 1 -> listOf(
-                    CompactProposition("Martin Leroy propose 1 240 €", "Martin Leroy propose 1240 € pour la chaudière.", PropositionStanding.PROPOSED, Certainty.FIRM),
-                    CompactProposition("peut commencer le 12 janvier", "Martin Leroy peut commencer le 12 janvier à 9 h.", PropositionStanding.PROPOSED, Certainty.FIRM),
-                    CompactProposition("le devis du plombier", "Claire a demandé le devis.", PropositionStanding.ASKED, Certainty.FIRM),
+                    CompactProposition("Martin Leroy propose 1 240 €", "Martin Leroy propose 1240 € pour la chaudière.", "PROPOSED", Certainty.FIRM),
+                    CompactProposition("peut commencer le 12 janvier", "Martin Leroy peut commencer le 12 janvier à 9 h.", "PROPOSED", Certainty.FIRM),
+                    CompactProposition("le devis du plombier", "Claire a demandé le devis.", "ASKED", Certainty.FIRM),
                 )
-                else -> listOf(CompactProposition("réservons-le", "Claire Dubois accepte de réserver Martin Leroy.", PropositionStanding.AGREED, Certainty.FIRM))
+                else -> listOf(CompactProposition("réservons-le", "Claire Dubois accepte de réserver Martin Leroy.", "AGREED", Certainty.FIRM))
             },
         )
     }
@@ -166,10 +168,10 @@ class LlmPropositionExtractorAssemblyTest {
         assertThat(calls.first().options.getNativeStructuredOutput()).isEqualTo(NativeStructuredOutputMode.ENABLED)
         assertThat(calls.first().options.maxTokens).isEqualTo(ExtractionAssembly.SMALL_MODEL_MAX_TOKENS)
         assertThat(result.chunkId).isEqualTo(thread.id)
-        assertThat(result.propositions.map { it.text to it.reasoning }).containsExactly(
-            "Claire Dubois demande le devis avant vendredi." to "asked",
-            "Martin Leroy propose 1240 € pour la chaudière." to "proposed",
-            "Claire Dubois accepte de réserver Martin Leroy." to "agreed",
+        assertThat(result.propositions.map { it.text to it.standing }).containsExactly(
+            "Claire Dubois demande le devis avant vendredi." to PropositionStanding.ASKED,
+            "Martin Leroy propose 1240 € pour la chaudière." to PropositionStanding.PROPOSED,
+            "Claire Dubois accepte de réserver Martin Leroy." to PropositionStanding.AGREED,
         )
         assertThat(dropped).containsExactly(
             "1 number not in source: Martin Leroy peut commencer le 12 janvier à 9 h.",
@@ -182,6 +184,37 @@ class LlmPropositionExtractorAssemblyTest {
         assertThat(prompt).contains(""""turn":{"speaker":"Marc","text":"Martin Leroy propose""")
         assertThat(prompt).doesNotContain("English")
         assertThat(prompt.length).isLessThan(2_000)
+    }
+
+    @Test
+    fun `with mail's words the small-model prompt is as it was`() {
+        val calls = ArrayList<Call>()
+        LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls, ::answerFrench))
+            .withAssembly(ExtractionAssembly.SMALL_MODEL)
+            .extract(thread, context.withPromptVariables(mapOf("language" to "French")))
+        for (call in calls) {
+            assertThat(render(call.template, call.model)).isEqualTo(render("before/extract_propositions_small_model", call.model))
+        }
+    }
+
+    @Test
+    fun `the small-model prompt asks for an application's own standing words`() {
+        val calls = ArrayList<Call>()
+        val medicine = StandingVocabulary.of(
+            PropositionStanding("suspected", StandingStage.OPEN, "the doctor suspects it, not yet confirmed"),
+            PropositionStanding("confirmed", StandingStage.SETTLED),
+            PropositionStanding("ruled out", StandingStage.REJECTED, "a test or the doctor excludes it"),
+        )
+        LlmPropositionExtractor.withLlm(LlmOptions.withModel("small"))
+            .withAi(ai(calls) { _, _ -> CompactPropositionsResult(emptyList()) })
+            .withAssembly(ExtractionAssembly.smallModel(standings = medicine))
+            .extract(Chunk.create("Dr. Kim: Borreliose ist ausgeschlossen.", "doc"), context)
+        val prompt = render(calls.single().template, calls.single().model)
+        assertThat(prompt).contains("- \"standing\": SUSPECTED, CONFIRMED or RULED_OUT.")
+        assertThat(prompt).contains("  - SUSPECTED: the doctor suspects it, not yet confirmed")
+        assertThat(prompt).contains("  - CONFIRMED: settled")
+        assertThat(prompt).contains("  - RULED_OUT: a test or the doctor excludes it")
+        assertThat(prompt).doesNotContain("ASKED", "PROPOSED", "proposes, agrees to")
     }
 
     @Test
@@ -236,7 +269,7 @@ class LlmPropositionExtractorAssemblyTest {
             Turn("Parfait, réservons-le.", "Claire Dubois", id = "m3"),
         )
         val result = LlmPropositionExtractor.withLlm(LlmOptions.withModel("small")).withAi(ai(calls) { _, _ ->
-            CompactPropositionsResult(listOf(CompactProposition("réservons-le", "Claire Dubois accepte de réserver Martin Leroy.", PropositionStanding.AGREED, Certainty.FIRM)))
+            CompactPropositionsResult(listOf(CompactProposition("réservons-le", "Claire Dubois accepte de réserver Martin Leroy.", "AGREED", Certainty.FIRM)))
         }).withAssembly(ExtractionAssembly.SMALL_MODEL).extract(ConversationChunks.of(turns, "thread"), context)
 
         assertThat(calls).hasSize(1)

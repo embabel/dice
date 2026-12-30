@@ -23,7 +23,11 @@ import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionRepository
+import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.PropositionStatus
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -217,6 +221,56 @@ class MemoryControllerTest {
                 .andExpect(jsonPath("$.confidence").value(0.9))
                 .andExpect(jsonPath("$.action").value("CREATED"))
                 .andExpect(jsonPath("$.mentions.length()").value(2))
+        }
+    }
+
+    @Nested
+    inner class StandingTests {
+
+        @Test
+        fun `POST memory keeps the standing, and a proposition without one has no standing in the JSON`() {
+            val contextId = "test-context"
+            mockMvc.perform(
+                post("/api/v1/contexts/$contextId/memory")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"text": "Jonas proposes Malerbetrieb Nord", "standing": "PROPOSED"}""")
+            )
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.standing").value("PROPOSED"))
+            assertEquals(PropositionStanding.PROPOSED, propositionRepository.findAll().single().standing)
+
+            val unsaid = propositionRepository.save(
+                Proposition(contextId = ContextId(contextId), text = "Lea lives in Hamburg", mentions = emptyList(), confidence = 0.9),
+            )
+            mockMvc.perform(get("/api/v1/contexts/$contextId/memory/${unsaid.id}"))
+                .andExpect(status().isOk)
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("standing"))))
+        }
+
+        @Test
+        fun `POST memory takes the controller's own standing words and refuses others`() {
+            val medicine = StandingVocabulary.of(
+                PropositionStanding("suspected", StandingStage.OPEN),
+                PropositionStanding("ruled out", StandingStage.REJECTED),
+            )
+            val medical = MockMvcBuilders.standaloneSetup(MemoryController(propositionRepository, medicine))
+                .setMessageConverters(JacksonJsonHttpMessageConverter(mapper))
+                .build()
+            medical.perform(
+                post("/api/v1/contexts/clinic/memory")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"text": "Lyme disease", "standing": "ruled out"}""")
+            )
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.standing").value("RULED_OUT"))
+            assertEquals(StandingStage.REJECTED, propositionRepository.findAll().single().standing?.stage)
+
+            medical.perform(
+                post("/api/v1/contexts/clinic/memory")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"text": "Lyme disease", "standing": "PROPOSED"}""")
+            ).andExpect(status().isBadRequest)
+            assertEquals(1, propositionRepository.findAll().size)
         }
     }
 
