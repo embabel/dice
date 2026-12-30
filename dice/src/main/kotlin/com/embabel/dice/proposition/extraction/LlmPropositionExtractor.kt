@@ -34,6 +34,7 @@ import com.embabel.dice.proposition.PropositionExtractor
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.SuggestedMention
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.SuggestedPropositions
 import com.embabel.dice.proposition.extraction.assembly.DroppedPropositionListener
@@ -41,6 +42,7 @@ import com.embabel.dice.proposition.extraction.assembly.ExtractionAssembly
 import com.embabel.dice.proposition.extraction.assembly.ExtractionFormat
 import com.embabel.dice.proposition.extraction.assembly.ExtractionUnit
 import com.embabel.dice.proposition.extraction.assembly.PropositionVerdict
+import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
 
 
@@ -110,6 +112,8 @@ interface ExtractionConfig {
  *   Null only when a caller builds the model itself.
  * @property language the language the propositions are to be written in, or null when the extraction
  *   assembly leaves it to the template (the default prompt asks for English)
+ * @property standings the standing words the format asks for, or null when it asks for none
+ *   ([ExtractionFormat.standings])
  */
 data class TemplateModel(
     val context: SourceAnalysisContext,
@@ -119,6 +123,8 @@ data class TemplateModel(
     val perspective: ExtractionPerspective = ExtractionPerspective.ALL,
     val unit: ExtractionUnit? = null,
     val language: String? = null,
+    @get:ApiStatus.Experimental
+    val standings: StandingVocabulary? = null,
 ) : ExtractionConfig {
 
     /** The constructor as it was before extraction assemblies, kept so code compiled against it still links. */
@@ -136,6 +142,27 @@ data class TemplateModel(
      */
     val speakerFocus: String?
         get() = perspective.takeIf { it != ExtractionPerspective.ALL }?.description
+
+    /**
+     * The standing words to choose from, as a prompt lists them ("ASKED, PROPOSED … or FACT"), or null
+     * when the format asks for none.
+     */
+    @get:ApiStatus.Experimental
+    val standingChoices: String?
+        get() = standings?.names?.let { names ->
+            if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " or " + names.last()
+        }
+
+    /**
+     * Each standing word with what it means (its description, else its stage), for a prompt that asks for
+     * an application's own words; empty for mail's ([StandingVocabulary.DEFAULT]), whose prompt says
+     * what they mean in its own words, and when the format asks for none.
+     */
+    @get:ApiStatus.Experimental
+    val standingMeanings: List<String>
+        get() = standings?.takeIf { it != StandingVocabulary.DEFAULT }?.standings
+            ?.map { "${it.name}: ${it.description ?: it.stage.word}" }
+            .orEmpty()
 }
 
 /**
@@ -387,6 +414,7 @@ data class LlmPropositionExtractor(
                 perspective = context.perspective ?: perspective,
                 unit = unit,
                 language = assembly.language.languageFor(unit, context),
+                standings = assembly.format.standings,
             )
             val answer = try {
                 ask(assembly.format, options, model, context)

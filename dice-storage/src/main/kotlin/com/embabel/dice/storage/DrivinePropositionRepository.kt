@@ -33,6 +33,7 @@ import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionQuery.OrderBy
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.ProvenanceSubtractionCapable
 import com.embabel.dice.proposition.GraphQueryCapable
 import com.embabel.dice.proposition.PropositionStatus
@@ -135,11 +136,17 @@ internal object SourceProvenanceQueryStatements {
  * - Detached re-saves with changed mentions may leave orphan Mention nodes (load-then-save avoids it).
  */
 @Transactional
-class DrivinePropositionRepository(
+class DrivinePropositionRepository @JvmOverloads constructor(
     private val graphObjectManager: StatelessGraphObjectManager,
     private val persistenceManager: PersistenceManager,
     private val embeddingService: EmbeddingService,
     transactionManager: PlatformTransactionManager,
+    /**
+     * The standing words stored `standing` values are read with; mail's unless given. A stored word
+     * not in them reads as no standing. Writing is by word whatever they are, so the dedup key
+     * `(contextId, text, standingKey)` is the same for every vocabulary.
+     */
+    private val standings: StandingVocabulary = StandingVocabulary.DEFAULT,
 ) : PropositionRepository, GraphQueryCapable, SourceRevisionQueryCapable, ProvenanceSubtractionCapable {
 
     private val logger = LoggerFactory.getLogger(DrivinePropositionRepository::class.java)
@@ -185,7 +192,7 @@ class DrivinePropositionRepository(
      */
     @ApiStatus.Experimental
     @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
-    fun scopedReads(): ScopedReads = DrivineScopedReads(persistenceManager, readSnapshot)
+    fun scopedReads(): ScopedReads = DrivineScopedReads(persistenceManager, readSnapshot, standings)
 
     /**
      * True on SQLite, where a transaction holds the file's write lock from its first statement until
@@ -529,7 +536,7 @@ class DrivinePropositionRepository(
     private fun loadStamped(id: String): StampedProposition? = readSnapshot.read {
         graphObjectManager.load<PropositionView>(id)?.let { view ->
             StampedProposition(
-                withRawProvenance(persistenceManager.readPropositions(listOf(view))).single(),
+                withRawProvenance(persistenceManager.readPropositions(listOf(view), standings)).single(),
                 view.proposition.stamp,
             )
         }
@@ -1844,13 +1851,13 @@ class DrivinePropositionRepository(
 
     private fun readPropositions(spec: GraphQuerySpec<PropositionViewQueryDsl>.() -> Unit): List<Proposition> =
         readSnapshot.read {
-            persistenceManager.readPropositions(graphObjectManager.loadAll<PropositionView>(spec))
+            persistenceManager.readPropositions(graphObjectManager.loadAll<PropositionView>(spec), standings)
         }
 
     private fun readScoredPropositions(load: () -> List<Scored<PropositionView>>): List<SimilarityResult<Proposition>> =
         readSnapshot.read {
             val hits = load()
-            persistenceManager.readPropositions(hits.map { it.value }).zip(hits) { proposition, hit ->
+            persistenceManager.readPropositions(hits.map { it.value }, standings).zip(hits) { proposition, hit ->
                 SimilarityResult(match = proposition, score = toRawCosine(hit.score))
             }
         }

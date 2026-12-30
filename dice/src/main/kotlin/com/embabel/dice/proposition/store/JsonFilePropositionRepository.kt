@@ -20,6 +20,7 @@ import com.embabel.common.ai.model.EmbeddingService
 import com.embabel.common.core.types.SimilarityResult
 import com.embabel.common.core.types.TextSimilaritySearchRequest
 import com.embabel.dice.common.support.diceFileJsonMapper
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.ConsecutiveFailureBreaker
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.ProvenanceScanningSourceRevisionQueries
@@ -35,7 +36,6 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.embabel.dice.store.ScopedReads
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
-import tools.jackson.module.kotlin.readValue
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -54,12 +54,17 @@ import java.util.concurrent.ConcurrentHashMap
  * The embedding service is optional. When supplied, vector similarity search works; when absent
  * (the default), it returns empty results while plain storage and lookups keep working.
  *
+ * A standing is stored by its word and read back with [standings]: a stored word not in it reads as
+ * no standing, as a word written by a later version does.
+ *
  * @param path the JSON file the store is persisted to and loaded from.
  * @param embeddingService optional embedder; when null, vector paths return empty results.
+ * @param standings the standing words the file is read with; mail's unless given.
  */
 class JsonFilePropositionRepository @JvmOverloads constructor(
     private val path: Path,
     private val embeddingService: EmbeddingService? = null,
+    private val standings: StandingVocabulary = StandingVocabulary.DEFAULT,
 ) : PropositionRepository, ProvenanceScanningSourceRevisionQueries {
 
     private val logger = LoggerFactory.getLogger(JsonFilePropositionRepository::class.java)
@@ -100,7 +105,10 @@ class JsonFilePropositionRepository @JvmOverloads constructor(
      */
     init {
         if (Files.exists(path)) {
-            val loaded: List<Proposition> = reader.readValue(path.toFile())
+            val loaded: List<Proposition> = reader
+                .readerForListOf(Proposition::class.java)
+                .withAttribute(StandingVocabulary.JSON_ATTRIBUTE, standings)
+                .readValue(path.toFile())
             loaded.forEach { propositions[it.id] = it }
             embeddingService?.let { embedOnLoad(loaded, it) }
             logger.info("Loaded {} proposition(s) from {}", propositions.size, path)

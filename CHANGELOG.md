@@ -342,6 +342,37 @@ and the consumer PRs that deliver it).
   answer schema, so Dice's default prompt is unchanged. `Proposition`'s previous constructor is
   kept; Kotlin code calling `copy` or the defaulted constructor recompiles.
 
+- Standing words are the application's own (experimental). `PropositionStanding` is now a value, a
+  word on one of four fixed `StandingStage`s (`OPEN`, `SETTLED`, `REJECTED`, `WITHDRAWN`), rather
+  than a fixed enum, and a `StandingVocabulary` is the words an application uses: medicine's
+  suspected and ruled out, law's draft, enacted and repealed. The word is the identity (equality,
+  `keyOf`, the graph store's `standingKey`, the duplicate sweep and consolidation compare words);
+  the stage is what code that reasons about standings reads. `StandingVocabulary.DEFAULT` is mail's
+  seven words, kept as the constants `PropositionStanding.ASKED` to `FACT` with the stored names
+  unchanged. The small-model extraction asks for a vocabulary's words (`CompactFormat(max,
+  standings)`, `ExtractionAssembly.smallModel(standings = ...)`), listing each with its description
+  or stage; with mail's words its prompt is unchanged. `CompactProposition.standing` is now the word
+  the model wrote, read with the format's vocabulary: the answer schema is made from the class, so
+  it no longer lists the words (with embabel-agent 1.5.5 a schema cannot vary per call), the prompt
+  does, and a word outside the vocabulary reads as no standing rather than failing the answer. The
+  stores read stored words with a vocabulary: `JsonFilePropositionRepository(path, embeddingService,
+  standings)`, `DrivinePropositionRepository(..., standings)`, `PropositionGraphMapper.toProposition(view,
+  standings)`, and any JSON reader given one under `StandingVocabulary.JSON_ATTRIBUTE`; a stored word
+  not in the vocabulary reads as no standing, as before. `MemoryController(repository, standings)`
+  takes `CreatePropositionRequest.standing` as a word (now a `String`) and refuses one outside its
+  vocabulary with 400. The classify prompts tell the model each of an application's words' stage;
+  with mail's words they are unchanged. `byRules` quotes a word that is no plain Prolog atom. With
+  Spring Boot, `embabel.dice.standings.words.<word>=<stage>` (and `descriptions.<word>`) builds the
+  `StandingVocabulary` bean, mail's words when none are declared, which the small-model format and the
+  graph store take; an application's own bean wins. **Compatibility: additive for stored data;
+  source and binary changes within this unreleased experimental API.** Stored names, JSON and the
+  graph store's `standing` and `standingKey` values are unchanged for mail's words, and data written
+  with the enum reads back unchanged. `PropositionStanding.entries`, `valueOf` and `fromJson` are
+  gone (use `StandingVocabulary.DEFAULT.standings` and `StandingVocabulary.of`); Kotlin imports of
+  the constants go through `PropositionStanding.Companion`. A standing read from JSON is now read
+  leniently everywhere (a draft's too). The previous constructors of the stores, the mapper and the
+  controller are kept.
+
 - Standing changes are chains, resolved by a strategy (experimental). A new proposition that says the
   same thing as a stored one (canonical match, auto-merge, IDENTICAL or SIMILAR) with a different
   standing is no longer a merge or reinforcement: `LlmPropositionReviser` stores it as its own

@@ -15,6 +15,11 @@
  */
 package com.embabel.dice.storage.autoconfigure
 
+import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
+import com.embabel.dice.proposition.extraction.assembly.CompactFormat
+import com.embabel.dice.proposition.extraction.assembly.ExtractionAssembly
 import com.embabel.dice.proposition.revision.StandingChangeResolver
 import com.embabel.dice.proposition.revision.StandingResolution
 import org.assertj.core.api.Assertions.assertThat
@@ -48,5 +53,53 @@ class StandingResolutionAutoConfigurationTest {
         runner.withPropertyValues("embabel.dice.revision.standing-changes=newest")
             .withBean(StandingChangeResolver::class.java, { own })
             .run { ctx -> assertThat(ctx.getBean(StandingChangeResolver::class.java)).isSameAs(own) }
+    }
+
+    @Test
+    fun `no standing words declared give mail's`() {
+        runner.run { ctx -> assertThat(ctx.getBean(StandingVocabulary::class.java)).isSameAs(StandingVocabulary.DEFAULT) }
+    }
+
+    @Test
+    fun `standing words are declared by property, each with its stage, in the order given`() {
+        runner.withPropertyValues(
+            "embabel.dice.standings.words.suspected=open",
+            "embabel.dice.standings.words.confirmed=settled",
+            "embabel.dice.standings.words[ruled out]=rejected",
+            "embabel.dice.standings.descriptions.suspected=the doctor suspects it, not yet confirmed",
+        ).run { ctx ->
+            val vocabulary = ctx.getBean(StandingVocabulary::class.java)
+            assertThat(vocabulary.standings.map { it.name }).containsExactly("SUSPECTED", "CONFIRMED", "RULED_OUT")
+            assertThat(vocabulary.of("ruled out")?.stage).isEqualTo(StandingStage.REJECTED)
+            assertThat(vocabulary.of("suspected")?.description).isEqualTo("the doctor suspects it, not yet confirmed")
+        }
+    }
+
+    @Test
+    fun `a description for a word not declared stops startup`() {
+        runner.withPropertyValues(
+            "embabel.dice.standings.words.suspected=open",
+            "embabel.dice.standings.descriptions.confirmed=settled by a test",
+        ).run { ctx -> assertThat(ctx).hasFailed() }
+    }
+
+    @Test
+    fun `an application's own vocabulary wins`() {
+        val own = StandingVocabulary.of(PropositionStanding("draft", StandingStage.OPEN))
+        runner.withPropertyValues("embabel.dice.standings.words.suspected=open")
+            .withBean(StandingVocabulary::class.java, { own })
+            .run { ctx -> assertThat(ctx.getBean(StandingVocabulary::class.java)).isSameAs(own) }
+    }
+
+    @Test
+    fun `the small-model format asks for the declared words`() {
+        runner.withConfiguration(AutoConfigurations.of(PropositionExtractionAutoConfiguration::class.java))
+            .withPropertyValues(
+                "embabel.dice.extraction.assembly=small-model",
+                "embabel.dice.standings.words.suspected=open",
+            ).run { ctx ->
+                val format = ctx.getBean(ExtractionAssembly::class.java).format as CompactFormat
+                assertThat(format.standings.standings.map { it.name }).containsExactly("SUSPECTED")
+            }
     }
 }

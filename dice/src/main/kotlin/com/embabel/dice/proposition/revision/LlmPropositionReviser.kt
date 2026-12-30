@@ -29,6 +29,8 @@ import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.PropositionStatus
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
@@ -540,7 +542,7 @@ data class LlmPropositionReviser(
                 .creating(BatchClassificationResponse::class.java)
                 .fromTemplate(
                     "dice/classify_propositions_batch",
-                    mapOf("items" to itemsData) + standingsFlag(chunk.flatMap { it.candidates + it.newProposition }),
+                    mapOf("items" to itemsData) + standingsFlag(chunk.flatMap { listOf(it.newProposition) + it.candidates }),
                 )
 
             logger.info(
@@ -749,7 +751,7 @@ data class LlmPropositionReviser(
                         "reasoning" to (newProposition.reasoning ?: "N/A"),
                     ) + standingOf(newProposition),
                     "candidates" to candidateData,
-                ) + standingsFlag(candidates + newProposition),
+                ) + standingsFlag(listOf(newProposition) + candidates),
             )
         logger.info(
             "Classified proposition {} against {} candidates:\n\t{}",
@@ -799,9 +801,12 @@ data class LlmPropositionReviser(
     private fun standingOf(p: Proposition): Map<String, Any> =
         p.standing?.let { mapOf("standing" to it.word) } ?: emptyMap()
 
-    /** The flag that shows the prompt's standings guidance, present only when some proposition says a standing. */
+    /**
+     * The prompt's standings guidance, present only when some proposition says a standing, so a prompt
+     * without one is as before. See [standingsGuide].
+     */
     private fun standingsFlag(propositions: List<Proposition>): Map<String, Any> =
-        if (propositions.any { it.standing != null }) mapOf("standings" to true) else emptyMap()
+        standingsGuide(propositions.mapNotNull { it.standing })?.let { mapOf("standings" to it) } ?: emptyMap()
 
     private fun parseRelation(relation: String): PropositionRelation =
         when (relation.uppercase()) {
@@ -840,6 +845,33 @@ data class LlmPropositionReviser(
     private fun reinforceProposition(existing: Proposition, new: Proposition): Proposition =
         reinforce(existing, new, similarRule)
 }
+
+/**
+ * What the classify prompts say about the standings they show, or null when they show none. With mail's
+ * words only ([StandingVocabulary.DEFAULT]), it is the guidance the prompts have always had. With an
+ * application's own words, it lists each word shown with its [StandingStage] and says what stages mean:
+ * the same matter at a later stage is SIMILAR, and stages that cannot both hold are CONTRADICTORY.
+ *
+ * @param standings the standings shown, in the order shown
+ * @return the guidance, or null for none
+ */
+internal fun standingsGuide(standings: List<PropositionStanding>): String? {
+    if (standings.isEmpty()) return null
+    if (standings.all { it in StandingVocabulary.DEFAULT }) return MAIL_STANDINGS_GUIDE
+    val words = standings.distinct().joinToString { "${it.word} (${it.stage.word})" }
+    return "STANDINGS: A \"Standing\" line says where a statement stands: $words. Each word is at a stage: " +
+        "open (not yet decided), settled (holds), rejected (said no to) or withdrawn (held once, then taken back). " +
+        "Judge the claim and its standing together: the same matter at a later stage (open, then settled or " +
+        "rejected; settled, then withdrawn) is SIMILAR; stages that cannot both hold for the same matter " +
+        "(settled and rejected) are CONTRADICTORY."
+}
+
+/** The guidance for mail's words, as the classify prompts have always had it. */
+private const val MAIL_STANDINGS_GUIDE: String =
+    "STANDINGS: A \"Standing\" line says where a statement stands (asked, proposed, agreed, declined, " +
+        "under_review, done, fact). Judge the claim and its standing together: the same matter at a later " +
+        "stage (proposed, then agreed) is SIMILAR; standings that cannot both hold for the same matter " +
+        "(agreed and declined) are CONTRADICTORY."
 
 /**
  * Proposition text for cheap comparison: lower case, without punctuation, single spaces. Two texts

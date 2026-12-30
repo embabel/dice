@@ -15,7 +15,7 @@
  */
 package com.embabel.dice.proposition.extraction.assembly
 
-import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.SuggestedProposition
 import com.embabel.dice.proposition.extraction.PropositionsResult
 import com.fasterxml.jackson.annotation.JsonCreator
@@ -62,6 +62,12 @@ interface ExtractionFormat<R : Any> {
      */
     fun propositions(result: R, unit: ExtractionUnit): List<SuggestedProposition>
 
+    /**
+     * The standing words this format asks the model for, or null when it asks for none ([FULL]). The
+     * template gets them as `model.standings`.
+     */
+    val standings: StandingVocabulary? get() = null
+
     companion object {
 
         /** Dice's own prompt, `dice/extract_propositions`. */
@@ -85,15 +91,19 @@ interface ExtractionFormat<R : Any> {
 
         /**
          * The short prompt ([COMPACT_TEMPLATE]) and [CompactPropositionsResult], keeping at most
-         * [maxPropositions] of one answer. See [CompactFormat].
+         * [maxPropositions] of one answer and asking for [standings]' words. See [CompactFormat].
          *
          * @param maxPropositions the most propositions kept from one answer
+         * @param standings the standing words the model is asked for
          * @return the format
          */
         @JvmStatic
         @JvmOverloads
-        fun compact(maxPropositions: Int = CompactFormat.DEFAULT_MAX_PROPOSITIONS): ExtractionFormat<CompactPropositionsResult> =
-            CompactFormat(maxPropositions)
+        fun compact(
+            maxPropositions: Int = CompactFormat.DEFAULT_MAX_PROPOSITIONS,
+            standings: StandingVocabulary = StandingVocabulary.DEFAULT,
+        ): ExtractionFormat<CompactPropositionsResult> =
+            CompactFormat(maxPropositions, standings)
     }
 }
 
@@ -136,9 +146,13 @@ enum class Certainty(val confidence: Double) {
  *
  * The grounding comes first, so the model copies the source's words before it puts them in its own.
  *
+ * The standing is a word, read by the format with its [StandingVocabulary]. The JSON schema the model is
+ * given is made from this class, so it cannot list a vocabulary's words: the prompt lists them, and a
+ * word outside the vocabulary reads as no standing.
+ *
  * @property grounding the words of the unit the proposition rests on, copied exactly
  * @property text what it says, in one short sentence
- * @property standing where it stands
+ * @property standing where it stands: one of the words the prompt lists
  * @property certainty how sure the source is of it
  */
 @ApiStatus.Experimental
@@ -148,8 +162,8 @@ data class CompactProposition(
     val grounding: String,
     @field:JsonPropertyDescription("What it says, in one short sentence")
     val text: String,
-    @field:JsonPropertyDescription("Where it stands")
-    val standing: PropositionStanding,
+    @field:JsonPropertyDescription("Where it stands: one of the standing words the prompt lists")
+    val standing: String,
     @field:JsonPropertyDescription("FIRM, or HEDGED where the source hedges")
     val certainty: Certainty,
 )
@@ -167,17 +181,23 @@ data class CompactPropositionsResult(
 /**
  * The short prompt for small models, answered as [CompactPropositionsResult]. The prompt names the
  * output language, says the grounding is the unit's own words copied, keeps requests and proposals,
- * and asks where each statement stands. Each proposition of the answer becomes a [SuggestedProposition] with its text,
- * its grounding as the only grounding string, its standing as its [SuggestedProposition.standing], and its certainty's
- * confidence. It has no mentions, so entity resolution gets nothing from it, and decay and importance
- * take their defaults. A proposition with blank text or grounding is left out, and at most
+ * and asks where each statement stands, in [standings]' words. Each proposition of the answer becomes a
+ * [SuggestedProposition] with its text, its grounding as the only grounding string, its standing word read
+ * with [standings] as its [SuggestedProposition.standing] (none for a word outside them), and its
+ * certainty's confidence. It has no mentions, so entity resolution gets nothing from it, and decay and
+ * importance take their defaults. A proposition with blank text or grounding is left out, and at most
  * [maxPropositions] are kept.
  *
+ * With mail's words ([StandingVocabulary.DEFAULT]) the prompt is the one it has always been. With an
+ * application's own, it lists each word with its description, or its stage when it has none.
+ *
  * @property maxPropositions the most propositions kept from one answer
+ * @property standings the standing words the model is asked for
  */
 @ApiStatus.Experimental
-data class CompactFormat(
+data class CompactFormat @JvmOverloads constructor(
     val maxPropositions: Int = DEFAULT_MAX_PROPOSITIONS,
+    override val standings: StandingVocabulary = StandingVocabulary.DEFAULT,
 ) : ExtractionFormat<CompactPropositionsResult> {
 
     override val template: String
@@ -199,7 +219,7 @@ data class CompactFormat(
                 SuggestedProposition(
                     text = it.text.trim(),
                     confidence = it.certainty.confidence,
-                    standing = it.standing,
+                    standing = standings.of(it.standing),
                     grounding = listOf(it.grounding.trim()),
                 )
             }

@@ -20,6 +20,7 @@ import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.provenance.ConnectorRef
 import com.embabel.dice.provenance.ContentAddressedLocator
@@ -79,11 +80,21 @@ object PropositionGraphMapper {
             provenance = p.provenanceEntries.map(::toDerivedFrom),
         )
 
-    fun toProposition(view: PropositionView): Proposition =
-        proposition(view.proposition, view.mentions, emptyList())
+    /**
+     * The proposition a lean view holds. Its stored standing word is read with [standings]: a word not
+     * in them reads as no standing.
+     */
+    @JvmOverloads
+    fun toProposition(view: PropositionView, standings: StandingVocabulary = StandingVocabulary.DEFAULT): Proposition =
+        proposition(view.proposition, view.mentions, emptyList(), standings)
 
-    fun toProposition(view: PropositionWithProvenanceView): Proposition =
-        proposition(view.proposition, view.mentions, view.provenance.map(::toProvenanceEntry))
+    /**
+     * The proposition a full view holds. Its stored standing word is read with [standings]: a word not
+     * in them reads as no standing.
+     */
+    @JvmOverloads
+    fun toProposition(view: PropositionWithProvenanceView, standings: StandingVocabulary = StandingVocabulary.DEFAULT): Proposition =
+        proposition(view.proposition, view.mentions, view.provenance.map(::toProvenanceEntry), standings)
 
     // ---- Proposition node <-> dice ----
 
@@ -133,6 +144,7 @@ object PropositionGraphMapper {
         n: PropositionNode,
         mentions: List<Mention>,
         provenance: List<ProvenanceEntry>,
+        standings: StandingVocabulary,
     ): Proposition = Proposition(
         id = n.id,
         contextId = ContextId(n.contextId),
@@ -156,8 +168,9 @@ object PropositionGraphMapper {
         uri = n.uri,
         temporal = toTemporal(n),
         provenanceEntries = provenance,
-        // A name this version does not know (written by a later one) reads as unsaid, not as an error.
-        standing = PropositionStanding.of(n.standing),
+        // A name the vocabulary does not know (written by a later version, or dropped from it) reads as
+        // unsaid, not as an error.
+        standing = standings.of(n.standing),
     )
 
     // ---- Mentions ----

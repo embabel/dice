@@ -4924,8 +4924,8 @@ public final class com/embabel/dice/proposition/extraction/PropositionsResult {
 
 public final class com/embabel/dice/proposition/extraction/TemplateModel : com/embabel/dice/proposition/extraction/ExtractionConfig {
 	public fun <init> (Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;)V
-	public fun <init> (Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;)V
-	public synthetic fun <init> (Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;Lcom/embabel/dice/proposition/StandingVocabulary;)V
+	public synthetic fun <init> (Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;Lcom/embabel/dice/proposition/StandingVocabulary;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/embabel/dice/common/SourceAnalysisContext;
 	public final fun component2 ()Lcom/embabel/agent/rag/model/Chunk;
 	public final fun component3 ()Lcom/embabel/dice/common/SchemaAdherence;
@@ -4933,8 +4933,9 @@ public final class com/embabel/dice/proposition/extraction/TemplateModel : com/e
 	public final fun component5 ()Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;
 	public final fun component6 ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;
 	public final fun component7 ()Ljava/lang/String;
-	public final fun copy (Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/TemplateModel;
-	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/TemplateModel;Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/TemplateModel;
+	public final fun component8 ()Lcom/embabel/dice/proposition/StandingVocabulary;
+	public final fun copy (Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;Lcom/embabel/dice/proposition/StandingVocabulary;)Lcom/embabel/dice/proposition/extraction/TemplateModel;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/TemplateModel;Lcom/embabel/dice/common/SourceAnalysisContext;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/common/SchemaAdherence;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;Lcom/embabel/dice/proposition/StandingVocabulary;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/TemplateModel;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getChunk ()Lcom/embabel/agent/rag/model/Chunk;
 	public final fun getContext ()Lcom/embabel/dice/common/SourceAnalysisContext;
@@ -4943,6 +4944,9 @@ public final class com/embabel/dice/proposition/extraction/TemplateModel : com/e
 	public final fun getPerspective ()Lcom/embabel/dice/proposition/extraction/ExtractionPerspective;
 	public fun getSchemaAdherence ()Lcom/embabel/dice/common/SchemaAdherence;
 	public final fun getSpeakerFocus ()Ljava/lang/String;
+	public final fun getStandingChoices ()Ljava/lang/String;
+	public final fun getStandingMeanings ()Ljava/util/List;
+	public final fun getStandings ()Lcom/embabel/dice/proposition/StandingVocabulary;
 	public final fun getUnit ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -5371,7 +5375,8 @@ public final class com/embabel/dice/proposition/store/InMemoryPropositionReposit
 public final class com/embabel/dice/proposition/store/JsonFilePropositionRepository : com/embabel/dice/proposition/PropositionRepository, com/embabel/dice/proposition/ProvenanceScanningSourceRevisionQueries {
 	public fun <init> (Ljava/nio/file/Path;)V
 	public fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;)V
-	public synthetic fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;Lcom/embabel/dice/proposition/StandingVocabulary;)V
+	public synthetic fun <init> (Ljava/nio/file/Path;Lcom/embabel/common/ai/model/EmbeddingService;Lcom/embabel/dice/proposition/StandingVocabulary;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun count ()I
 	public fun delete (Ljava/lang/String;)Z
 	public fun findAll ()Ljava/util/List;
@@ -6839,22 +6844,22 @@ public final class com/embabel/dice/web/rest/ChunkSummary {
 }
 
 public final class com/embabel/dice/web/rest/CreatePropositionRequest {
-	public fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/util/List;
 	public final fun component3 ()D
 	public final fun component4 ()D
 	public final fun component5 ()Ljava/lang/String;
-	public final fun component6 ()Lcom/embabel/dice/proposition/PropositionStanding;
-	public final fun copy (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
-	public static synthetic fun copy$default (Lcom/embabel/dice/web/rest/CreatePropositionRequest;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;ILjava/lang/Object;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/lang/String;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
+	public static synthetic fun copy$default (Lcom/embabel/dice/web/rest/CreatePropositionRequest;Ljava/lang/String;Ljava/util/List;DDLjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/embabel/dice/web/rest/CreatePropositionRequest;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getConfidence ()D
 	public final fun getDecay ()D
 	public final fun getMentions ()Ljava/util/List;
 	public final fun getReasoning ()Ljava/lang/String;
-	public final fun getStanding ()Lcom/embabel/dice/proposition/PropositionStanding;
+	public final fun getStanding ()Ljava/lang/String;
 	public final fun getText ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -7063,6 +7068,8 @@ public final class com/embabel/dice/web/rest/KnownEntityDto {
 
 public class com/embabel/dice/web/rest/MemoryController {
 	public fun <init> (Lcom/embabel/dice/proposition/PropositionRepository;)V
+	public fun <init> (Lcom/embabel/dice/proposition/PropositionRepository;Lcom/embabel/dice/proposition/StandingVocabulary;)V
+	public synthetic fun <init> (Lcom/embabel/dice/proposition/PropositionRepository;Lcom/embabel/dice/proposition/StandingVocabulary;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun createProposition (Ljava/lang/String;Lcom/embabel/dice/web/rest/CreatePropositionRequest;)Lorg/springframework/http/ResponseEntity;
 	public fun deleteProposition (Ljava/lang/String;Ljava/lang/String;)Lorg/springframework/http/ResponseEntity;
 	public fun getMemory (Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStatus;DI)Lorg/springframework/http/ResponseEntity;

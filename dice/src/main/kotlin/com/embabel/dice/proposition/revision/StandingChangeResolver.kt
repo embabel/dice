@@ -90,6 +90,9 @@ data class StandingResolution(
 
 private val logger = LoggerFactory.getLogger(StandingChangeResolver::class.java)
 
+/** A Prolog atom that needs no quotes. */
+private val PLAIN_ATOM = Regex("[a-z][a-zA-Z0-9_]*")
+
 /**
  * Decides which side of a standing change holds: two propositions that say the same thing, where the
  * incoming one says it stands differently ("Jonas proposes Malerbetrieb Nord", then "Jonas agrees to
@@ -221,7 +224,9 @@ fun interface StandingChangeResolver {
 
         /**
          * Asks a Prolog rule base. The goal is `goal(Incoming, Stored)` with each side's standing word
-         * as an atom (`unsaid` when none was said): true lets the incoming proposition hold. Otherwise
+         * as an atom (`unsaid` when none was said), in lower case and quoted when it is no plain atom
+         * (`'überprüft'`): true lets the incoming proposition hold. Rules name an application's own
+         * words as they are stored ([com.embabel.dice.proposition.PropositionStanding.word]: `ruled_out`). Otherwise
          * `goal(Stored, Incoming)` is asked, and true lets the stored one hold. Neither leaves the
          * change open. For example:
          *
@@ -255,7 +260,11 @@ fun interface StandingChangeResolver {
         @JvmField
         val DEFAULT_RULE_GOAL: String = "supersedes_standing"
 
-        private fun wordOf(p: Proposition): String = p.standing?.word ?: "unsaid"
+        /** The standing's word as a Prolog atom, quoted when it is no plain atom ('überprüft'); `unsaid` for none. */
+        private fun wordOf(p: Proposition): String {
+            val word = p.standing?.word ?: return "unsaid"
+            return if (PLAIN_ATOM.matches(word)) word else "'${word.replace("'", "\\'")}'"
+        }
 
         /** When [p] was said: its `temporal.observedAt`, else its `temporal.validFrom`, else its content revision. */
         internal fun timeOf(p: Proposition): Instant =

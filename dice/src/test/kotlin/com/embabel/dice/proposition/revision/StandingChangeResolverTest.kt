@@ -20,9 +20,10 @@ import com.embabel.dice.projection.prolog.PrologEngine
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStanding
-import com.embabel.dice.proposition.PropositionStanding.AGREED
-import com.embabel.dice.proposition.PropositionStanding.DECLINED
-import com.embabel.dice.proposition.PropositionStanding.PROPOSED
+import com.embabel.dice.proposition.PropositionStanding.Companion.AGREED
+import com.embabel.dice.proposition.PropositionStanding.Companion.DECLINED
+import com.embabel.dice.proposition.PropositionStanding.Companion.PROPOSED
+import com.embabel.dice.proposition.StandingStage
 import com.embabel.dice.proposition.revision.StandingResolution.Holds
 import com.embabel.dice.spi.AlwaysContradictionDetector
 import com.embabel.dice.spi.AuthorityResolver
@@ -136,6 +137,24 @@ class StandingChangeResolverTest {
         assertThat(resolver.resolve(said("u", null, t0), agreed).resolvedBy)
             .isEqualTo("rules: neither supersedes_standing(agreed, unsaid) nor supersedes_standing(unsaid, agreed)")
         assertThatThrownBy { StandingChangeResolver.byRules(rules, "Bad Goal") }.isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun `rules name an application's words as atoms, quoted where a word is no plain atom`() {
+        val suspected = said("s", PropositionStanding("suspected", StandingStage.OPEN), t0)
+        val ruledOut = said("r", PropositionStanding("ruled out", StandingStage.REJECTED), t1)
+        val geprueft = said("g", PropositionStanding("Überprüft", StandingStage.SETTLED), t1)
+        val rules = PrologEngine.fromTheory(
+            """
+            supersedes_standing(ruled_out, suspected).
+            supersedes_standing('überprüft', suspected).
+            """.trimIndent(),
+        )
+        val resolver = StandingChangeResolver.byRules(rules)
+        assertThat(resolver.resolve(suspected, ruledOut))
+            .isEqualTo(StandingResolution.incomingHolds("rules: supersedes_standing(ruled_out, suspected)"))
+        assertThat(resolver.resolve(suspected, geprueft))
+            .isEqualTo(StandingResolution.incomingHolds("rules: supersedes_standing('überprüft', suspected)"))
     }
 
     @Test

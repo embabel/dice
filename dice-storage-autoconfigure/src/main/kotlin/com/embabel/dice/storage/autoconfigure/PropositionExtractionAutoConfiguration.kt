@@ -20,6 +20,7 @@ import com.embabel.common.ai.model.LlmOptions
 import com.embabel.common.ai.model.ModelProvider
 import com.embabel.common.ai.model.ModelSelectionCriteria
 import com.embabel.dice.proposition.PropositionExtractor
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.extraction.LlmPropositionExtractor
 import com.embabel.dice.proposition.extraction.assembly.CompactFormat
 import com.embabel.dice.proposition.extraction.assembly.DroppedPropositionListener
@@ -47,7 +48,9 @@ import org.springframework.context.annotation.Bean
  * Each strategy of the assembly is its own `@ConditionalOnMissingBean` bean: how chunks are split
  * ([ExtractionUnitStrategy]), the format ([ExtractionFormat]: prompt, answer shape and reader, one
  * bean because they only work together), the output language ([OutputLanguage]) and the model-option
- * tuning ([ExtractionLlmTuning]). An application replaces one and keeps the rest. The built-in checks
+ * tuning ([ExtractionLlmTuning]). An application replaces one and keeps the rest. The small-model
+ * format asks for the words of the [StandingVocabulary] bean (`embabel.dice.standings.*`, see
+ * [StandingsProperties]), mail's when there is none. The built-in checks
  * follow `embabel.dice.extraction.checks.*`; every [PropositionCheck] bean in the context runs after
  * them, in `@Order`. The [ExtractionAssembly] bean is built from all of these, unless the application
  * declares its own.
@@ -80,8 +83,12 @@ class PropositionExtractionAutoConfiguration(
 
     @Bean
     @ConditionalOnMissingBean(ExtractionFormat::class)
-    fun extractionFormat(): ExtractionFormat<*> =
-        if (isSmallModel) CompactFormat(small.maxPropositions) else ExtractionFormat.FULL
+    fun extractionFormat(standings: ObjectProvider<StandingVocabulary>): ExtractionFormat<*> =
+        if (isSmallModel) {
+            CompactFormat(small.maxPropositions, standings.getIfAvailable { StandingVocabulary.DEFAULT })
+        } else {
+            ExtractionFormat.FULL
+        }
 
     @Bean
     @ConditionalOnMissingBean(OutputLanguage::class)

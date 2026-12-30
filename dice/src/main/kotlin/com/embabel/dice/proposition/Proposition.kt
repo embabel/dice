@@ -113,8 +113,9 @@ enum class PropositionStatus {
  * @property provenanceEntries Rich grounding entries linking this proposition to source
  *   material via [com.embabel.dice.provenance.SourceLocator]. Complements the legacy
  *   chunk-id-only [grounding] list.
- * @property standing Where what the proposition says stands: asked, proposed, agreed, declined,
- *   under review, done, or a plain fact. Null when nobody said, which is so for every proposition
+ * @property standing Where what the proposition says stands: one of the words of the application's
+ *   [StandingVocabulary] (mail's by default: asked, proposed, agreed, declined, under review, done, or a
+ *   plain fact), with its [StandingStage]. Null when nobody said, which is so for every proposition
  *   stored before this field existed and for extraction that does not ask (Dice's default prompt).
  *   A proposal is not a decision: "Jonas proposes Malerbetrieb Nord" and "Jonas chose Malerbetrieb
  *   Nord" differ only here when the text is short.

@@ -24,6 +24,7 @@ import com.embabel.dice.common.DiceMetadataKeys
 import com.embabel.dice.evidence.Evidence
 import com.embabel.dice.evidence.EvidenceConverter
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
 import com.embabel.dice.spi.ConflictType
@@ -86,13 +87,35 @@ class StandingRevisionTest {
         assertThat((model.captured["newProposition"] as Map<*, *>)["standing"]).isEqualTo("proposed")
         assertThat((model.captured["newProposition"] as Map<*, *>)["reasoning"]).isEqualTo("N/A")
         assertThat(((model.captured["candidates"] as List<*>).single() as Map<*, *>)["standing"]).isEqualTo("agreed")
-        assertThat(model.captured["standings"]).isEqualTo(true)
+        assertThat(model.captured["standings"]).isEqualTo(MAIL_GUIDE)
 
         val unsaid = proposition("Lea wohnt in Bremen.", null, "c4")
         reviser.classify(proposition("Lea wohnt in Hamburg.", null, "c3"), listOf(unsaid))
         assertThat(model.captured).doesNotContainKey("standings")
         assertThat((model.captured["newProposition"] as Map<*, *>).containsKey("standing")).isFalse()
         assertThat(((model.captured["candidates"] as List<*>).single() as Map<*, *>).containsKey("standing")).isFalse()
+    }
+
+    @Test
+    fun `the classifier is told the stage of each of an application's words it is shown`() {
+        val model = slot<Map<String, Any>>()
+        val creating = mockk<PromptRunner.Creating<ClassificationResponse>>()
+        every { creating.fromTemplate(any(), capture(model)) } returns ClassificationResponse()
+        val runner = mockk<PromptRunner>()
+        every { runner.withId(any()) } returns runner
+        every { runner.creating(ClassificationResponse::class.java) } returns creating
+        val ai = mockk<Ai>()
+        every { ai.withLlm(any<LlmOptions>()) } returns runner
+        val suspected = PropositionStanding("suspected", StandingStage.OPEN)
+        val ruledOut = PropositionStanding("ruled out", StandingStage.REJECTED)
+
+        LlmPropositionReviser(llmOptions = LlmOptions(), ai = ai)
+            .classify(proposition("Lyme disease", ruledOut, "c2"), listOf(proposition("Lyme disease", suspected, "c1")))
+
+        val guide = model.captured["standings"] as String
+        assertThat(guide).startsWith("STANDINGS: A \"Standing\" line says where a statement stands: ruled_out (rejected), suspected (open).")
+        assertThat(guide).contains("open, then settled or rejected").contains("CONTRADICTORY")
+        assertThat((model.captured["newProposition"] as Map<*, *>)["standing"]).isEqualTo("ruled_out")
     }
 
     private val reviser = LlmPropositionReviser(llmOptions = LlmOptions(), ai = mockk())
@@ -288,15 +311,31 @@ class StandingRevisionTest {
             mapOf(
                 "newProposition" to (unsaid["newProposition"] as Map<*, *>) + ("standing" to "agreed"),
                 "candidates" to listOf((unsaid["candidates"] as List<*>).single() as Map<*, *> + ("standing" to "proposed")),
-                "standings" to true,
+                "standings" to MAIL_GUIDE,
             ),
         )
         assertThat(said).contains("Reasoning: N/A\nStanding: agreed\n").contains("    Standing: proposed\n").contains("STANDINGS:")
+        // With mail's words, the prompts are as they were.
+        val before = renderer.renderLoadedTemplate(
+            "before/classify_proposition",
+            mapOf(
+                "newProposition" to (unsaid["newProposition"] as Map<*, *>) + ("standing" to "agreed"),
+                "candidates" to listOf((unsaid["candidates"] as List<*>).single() as Map<*, *> + ("standing" to "proposed")),
+                "standings" to true,
+            ),
+        )
+        assertThat(said).isEqualTo(before)
+        assertThat(plain).isEqualTo(renderer.renderLoadedTemplate("before/classify_proposition", unsaid))
         val batch = renderer.renderLoadedTemplate("dice/classify_propositions_batch", mapOf("items" to listOf(unsaid)))
         assertThat(batch).doesNotContain("Standing").doesNotContain("STANDINGS")
+        assertThat(batch).isEqualTo(renderer.renderLoadedTemplate("before/classify_propositions_batch", mapOf("items" to listOf(unsaid))))
     }
 
     private companion object {
         const val TEXT = "Jonas Weber schlägt Malerbetrieb Nord vor."
+        const val MAIL_GUIDE = "STANDINGS: A \"Standing\" line says where a statement stands (asked, proposed, agreed, " +
+            "declined, under_review, done, fact). Judge the claim and its standing together: the same matter at a later " +
+            "stage (proposed, then agreed) is SIMILAR; standings that cannot both hold for the same matter (agreed and " +
+            "declined) are CONTRADICTORY."
     }
 }

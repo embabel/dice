@@ -25,6 +25,7 @@ import com.embabel.dice.projection.lineage.CollectorRecordStore
 import com.embabel.dice.projection.lineage.InMemoryCollectorRecordStore
 import com.embabel.dice.projection.lineage.InMemoryProjectionRecordStore
 import com.embabel.dice.projection.lineage.ProjectionRecordStore
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.DecayManager
 import com.embabel.dice.proposition.DecaySweepConfig
 import com.embabel.dice.proposition.PropositionRepository
@@ -122,6 +123,7 @@ class DiceStorageAutoConfiguration {
         ai: Ai,
         transactionManager: PlatformTransactionManager,
         embeddingServices: ObjectProvider<EmbeddingService>,
+        standings: ObjectProvider<StandingVocabulary>,
     ): PropositionRepository {
         logger.info(
             "Wiring graph proposition store (Drivine/Neo4j), vector index '{}'",
@@ -129,6 +131,7 @@ class DiceStorageAutoConfiguration {
         )
         return DrivinePropositionRepository(
             graphObjectManager, persistenceManager, storeEmbeddingService("graph", ai, embeddingServices), transactionManager,
+            standings.getIfAvailable { StandingVocabulary.DEFAULT },
         )
     }
 

@@ -21,7 +21,9 @@ import com.embabel.common.core.types.TextSimilaritySearchRequest
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStatus
+import com.embabel.dice.proposition.StandingVocabulary
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
@@ -29,12 +31,20 @@ import org.springframework.web.bind.annotation.*
 /**
  * REST controller for DICE memory operations.
  * Provides endpoints for managing stored propositions (CRUD, search, retrieval).
+ *
+ * @param propositionRepository the store
+ * @param standings the standing words a created proposition may stand in; mail's unless given (with
+ *   Spring, the application's [StandingVocabulary] bean when there is one). A word outside them is refused.
  */
 @RestController
 @RequestMapping("/api/v1/contexts/{contextId}/memory")
-class MemoryController(
+class MemoryController @Autowired constructor(
     private val propositionRepository: PropositionRepository,
+    private val standings: StandingVocabulary = StandingVocabulary.DEFAULT,
 ) {
+
+    /** The constructor as it was before [standings], kept so code compiled against it still links: mail's words. */
+    constructor(propositionRepository: PropositionRepository) : this(propositionRepository, StandingVocabulary.DEFAULT)
 
     private val logger = LoggerFactory.getLogger(MemoryController::class.java)
 
@@ -153,6 +163,11 @@ class MemoryController(
     ): ResponseEntity<PropositionDto> {
         logger.info("Creating proposition for context: {}", contextId)
 
+        val standing = request.standing?.let { word ->
+            standings.of(word) ?: return ResponseEntity.badRequest().build<PropositionDto>().also {
+                logger.info("Refused a proposition for context {}: '{}' is not a standing of {}", contextId, word, standings)
+            }
+        }
         val proposition = Proposition(
             contextId = ContextId(contextId),
             text = request.text,
@@ -160,7 +175,7 @@ class MemoryController(
             confidence = request.confidence.coerceIn(0.0, 1.0),
             decay = request.decay.coerceIn(0.0, 1.0),
             reasoning = request.reasoning,
-            standing = request.standing,
+            standing = standing,
         )
 
         val saved = propositionRepository.save(proposition)

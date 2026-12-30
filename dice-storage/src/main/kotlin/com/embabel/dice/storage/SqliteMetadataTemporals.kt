@@ -16,6 +16,7 @@
 package com.embabel.dice.storage
 
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.storage.model.PropositionView
 import org.drivine.connection.DatabaseType
 import org.drivine.manager.DelegatingPersistenceManager
@@ -60,8 +61,11 @@ internal class PropositionReadSnapshot(
  * that same string. Check both conditions before restoring it. The only parameter for a value
  * is the original text, so any string the caller could save can be read back.
  */
-internal fun PersistenceManager.readPropositions(views: List<PropositionView>): List<Proposition> {
-    val propositions = views.map(PropositionGraphMapper::toProposition)
+internal fun PersistenceManager.readPropositions(
+    views: List<PropositionView>,
+    standings: StandingVocabulary = StandingVocabulary.DEFAULT,
+): List<Proposition> {
+    val propositions = views.map { PropositionGraphMapper.toProposition(it, standings) }
     if (type != DatabaseType.SQLITE) return propositions
     val candidates = buildList {
         propositions.forEachIndexed { row, proposition ->

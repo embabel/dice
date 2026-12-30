@@ -18,6 +18,8 @@ package com.embabel.dice.storage
 import com.embabel.agent.core.ContextId
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.storage.model.UNSAID_STANDING_KEY
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -51,8 +53,27 @@ class PropositionGraphMapperStandingTest {
     }
 
     @Test
+    fun `an application's words are stored by name and read back with its vocabulary`() {
+        val medicine = StandingVocabulary.of(
+            PropositionStanding("suspected", StandingStage.OPEN),
+            PropositionStanding("ruled out", StandingStage.REJECTED),
+        )
+        val view = PropositionGraphMapper.toView(proposition(medicine.of("ruled out")))
+        assertEquals("RULED_OUT", view.proposition.standing)
+        assertEquals("RULED_OUT", view.proposition.standingKey)
+        val read = PropositionGraphMapper.toProposition(view, medicine).standing
+        assertEquals(medicine.of("ruled out"), read)
+        assertEquals(StandingStage.REJECTED, read?.stage)
+        // Read with mail's words, it is a word this store does not know: unsaid.
+        assertNull(PropositionGraphMapper.toProposition(view).standing)
+        // And a node mail's words wrote is no standing of the medical vocabulary.
+        val mail = PropositionGraphMapper.toView(proposition(PropositionStanding.AGREED))
+        assertNull(PropositionGraphMapper.toProposition(mail, medicine).standing)
+    }
+
+    @Test
     fun `the dedup key is the standing's key, the one the duplicate sweep compares`() {
-        for (standing in PropositionStanding.entries + listOf(null)) {
+        for (standing in StandingVocabulary.DEFAULT.standings + listOf(null)) {
             assertEquals(
                 PropositionStanding.keyOf(standing),
                 PropositionGraphMapper.toView(proposition(standing)).proposition.standingKey,

@@ -27,6 +27,8 @@ import com.embabel.dice.proposition.PropositionStore
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
 import com.embabel.dice.storage.model.PropositionView
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.store.ContextReadScope
 import com.embabel.dice.store.ReadBudget
@@ -386,6 +388,24 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
         assertEquals(agreed.id, again.id)
         assertEquals(unsaid.id, unsaidAgain.id, "no standing is a value of its own: two saves without one are one")
         assertEquals(2, repository.query(PropositionQuery.forContextId(ContextId("standing-key-ctx"))).size)
+    }
+
+    @Test
+    fun `a store given an application's standing words keeps them by name and reads them back with their stage`() {
+        val medicine = StandingVocabulary.of(
+            PropositionStanding("suspected", StandingStage.OPEN),
+            PropositionStanding("ruled out", StandingStage.REJECTED),
+        )
+        val medical = DrivinePropositionRepository(graphObjectManager, persistenceManager, embeddingService, transactionManager, medicine)
+        val suspected = medical.save(said("Lyme disease", medicine.of("suspected")))
+        val ruledOut = medical.save(said("Lyme disease", medicine.of("ruled out")))
+
+        assertTrue(suspected.id != ruledOut.id, "the same words in two standings are two claims")
+        assertEquals(StandingStage.REJECTED, medical.findById(ruledOut.id)?.standing?.stage)
+        assertEquals(medicine.of("suspected"), medical.findById(suspected.id)?.standing)
+        assertEquals(suspected.id, medical.save(said("Lyme disease", medicine.of("suspected"))).id)
+        // A store given mail's words does not know them: unsaid, as a word written by a later version.
+        assertEquals(null, repository.findById(ruledOut.id)?.standing)
     }
 
     @Test

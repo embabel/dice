@@ -115,7 +115,7 @@ public class com/embabel/dice/storage/autoconfigure/DiceStorageAutoConfiguration
 	public fun drivineCollectorRecordStore (Lorg/drivine/manager/PersistenceManager;)Lcom/embabel/dice/projection/lineage/CollectorRecordStore;
 	public fun drivineExtractionRunStore (Lorg/drivine/manager/PersistenceManager;Lorg/springframework/transaction/PlatformTransactionManager;)Lcom/embabel/dice/proposition/extraction/ExtractionRunStore;
 	public fun drivineProjectionRecordStore (Lorg/drivine/manager/PersistenceManager;)Lcom/embabel/dice/projection/lineage/ProjectionRecordStore;
-	public fun drivinePropositionRepository (Lorg/drivine/manager/StatelessGraphObjectManager;Lorg/drivine/manager/PersistenceManager;Lcom/embabel/agent/api/common/Ai;Lorg/springframework/transaction/PlatformTransactionManager;Lorg/springframework/beans/factory/ObjectProvider;)Lcom/embabel/dice/proposition/PropositionRepository;
+	public fun drivinePropositionRepository (Lorg/drivine/manager/StatelessGraphObjectManager;Lorg/drivine/manager/PersistenceManager;Lcom/embabel/agent/api/common/Ai;Lorg/springframework/transaction/PlatformTransactionManager;Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;)Lcom/embabel/dice/proposition/PropositionRepository;
 	public fun drivinePropositionRunLinkStore (Lorg/drivine/manager/PersistenceManager;)Lcom/embabel/dice/proposition/extraction/PropositionRunLinkStore;
 	public fun extractionRunSchema ()Lorg/drivine/schema/SchemaCatalog;
 	public fun graphDecayManager (Lcom/embabel/dice/proposition/PropositionRepository;Lorg/drivine/manager/PersistenceManager;)Lcom/embabel/dice/proposition/DecayManager;

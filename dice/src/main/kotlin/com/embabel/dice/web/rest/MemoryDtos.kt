@@ -117,8 +117,8 @@ data class CreatePropositionRequest(
     val confidence: Double = 0.9,
     val decay: Double = 0.0,
     val reasoning: String? = null,
-    /** Where what it says stands, or null when unsaid. */
-    val standing: PropositionStanding? = null,
+    /** Where what it says stands, as one of the controller's standing words ("proposed"), or null when unsaid. */
+    val standing: String? = null,
 )
 
 data class MentionDto(

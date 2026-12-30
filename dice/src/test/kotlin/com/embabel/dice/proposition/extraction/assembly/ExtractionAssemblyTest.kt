@@ -16,6 +16,8 @@
 package com.embabel.dice.proposition.extraction.assembly
 
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.StandingStage
+import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.agent.spi.support.springai.SpringAiLlmService
 import com.embabel.agent.spi.support.springai.SpringAiNativeStructuredOutputConfigurer
 import com.embabel.common.ai.autoconfig.NativeStructuredOutputCapability
@@ -103,10 +105,10 @@ class ExtractionAssemblyTest {
     fun `the compact answer becomes suggested propositions, blank ones left out, at most the limit`() {
         val result = CompactPropositionsResult(
             listOf(
-                CompactProposition("Können wir verschieben?", "Jonas Weber fragt, ob das Treffen verschoben werden kann.", PropositionStanding.ASKED, Certainty.FIRM),
-                CompactProposition(" ", "Leer.", PropositionStanding.FACT, Certainty.FIRM),
-                CompactProposition("wenn niemand widerspricht", "Jonas Weber schlägt Malerbetrieb Nord vor.", PropositionStanding.PROPOSED, Certainty.HEDGED),
-                CompactProposition("drei", "Drei.", PropositionStanding.FACT, Certainty.FIRM),
+                CompactProposition("Können wir verschieben?", "Jonas Weber fragt, ob das Treffen verschoben werden kann.", "ASKED", Certainty.FIRM),
+                CompactProposition(" ", "Leer.", "FACT", Certainty.FIRM),
+                CompactProposition("wenn niemand widerspricht", "Jonas Weber schlägt Malerbetrieb Nord vor.", "PROPOSED", Certainty.HEDGED),
+                CompactProposition("drei", "Drei.", "FACT", Certainty.FIRM),
             ),
         )
         val props = CompactFormat(maxPropositions = 2).propositions(result, ExtractionUnit("x"))
@@ -120,29 +122,42 @@ class ExtractionAssemblyTest {
     }
 
     @Test
-    fun `standing words are read leniently and unknown ones are refused`() {
+    fun `standing words are read leniently, and a word outside the vocabulary reads as none`() {
         assertThat(PropositionStanding.of("Under review")).isEqualTo(PropositionStanding.UNDER_REVIEW)
         assertThat(PropositionStanding.of("under-review")).isEqualTo(PropositionStanding.UNDER_REVIEW)
         assertThat(PropositionStanding.of("asked.")).isEqualTo(PropositionStanding.ASKED)
         assertThat(PropositionStanding.of("maybe")).isNull()
         val read = diceJsonMapper().readValue(
-            """{"propositions":[{"grounding":"g","text":"t","standing":"agreed","certainty":"hedged"}]}""",
+            """{"propositions":[{"grounding":"g","text":"t","standing":"agreed","certainty":"hedged"},""" +
+                """{"grounding":"h","text":"u","standing":"maybe","certainty":"firm"}]}""",
             CompactPropositionsResult::class.java,
         )
-        assertThat(read.propositions.single().standing).isEqualTo(PropositionStanding.AGREED)
-        assertThat(read.propositions.single().certainty).isEqualTo(Certainty.HEDGED)
-        assertThatThrownBy { PropositionStanding.fromJson("maybe") }.isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(read.propositions.first().certainty).isEqualTo(Certainty.HEDGED)
+        val props = CompactFormat().propositions(read, ExtractionUnit("g h"))
+        assertThat(props.map { it.text to it.standing }).containsExactly("t" to PropositionStanding.AGREED, "u" to null)
     }
 
     @Test
-    fun `the compact schema puts the grounding first and offers only words for standing and certainty`() {
-        val schema: JsonNode = diceJsonMapper().readTree(JacksonOutputConverter(CompactPropositionsResult::class.java, diceJsonMapper()).jsonSchema)
-        val item = schema.path("properties").path("propositions").path("items")
-        assertThat(item.path("properties").propertyNames().toList()).containsExactly("grounding", "text", "standing", "certainty")
-        assertThat(words(item.path("properties").path("standing").path("enum")))
-            .containsExactlyElementsOf(PropositionStanding.entries.map { it.name })
-        assertThat(words(item.path("properties").path("certainty").path("enum"))).containsExactly("FIRM", "HEDGED")
-        assertThat(schema.toString()).doesNotContain("\$ref", "anyOf")
+    fun `the compact format asks for and reads its vocabulary's words`() {
+        val medicine = StandingVocabulary.of(
+            PropositionStanding("suspected", StandingStage.OPEN),
+            PropositionStanding("ruled out", StandingStage.REJECTED),
+        )
+        val format = CompactFormat(standings = medicine)
+        assertThat(format.standings).isEqualTo(medicine)
+        assertThat(ExtractionFormat.FULL.standings).isNull()
+        assertThat(CompactFormat().standings).isEqualTo(StandingVocabulary.DEFAULT)
+        assertThat(ExtractionAssembly.smallModel(standings = medicine).format.standings).isEqualTo(medicine)
+        val result = CompactPropositionsResult(
+            listOf(
+                CompactProposition("Borreliose ausgeschlossen", "Dr. Kim schließt Borreliose aus.", "ruled-out", Certainty.FIRM),
+                CompactProposition("Verdacht", "Dr. Kim vermutet Grippe.", "suspected", Certainty.HEDGED),
+                CompactProposition("zugestimmt", "Lea stimmt zu.", "agreed", Certainty.FIRM),
+            ),
+        )
+        val props = format.propositions(result, ExtractionUnit("x"))
+        assertThat(props.map { it.standing?.name }).containsExactly("RULED_OUT", "SUSPECTED", null)
+        assertThat(props.first().standing?.stage).isEqualTo(StandingStage.REJECTED)
     }
 
     @Test
