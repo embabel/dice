@@ -298,11 +298,12 @@ class InRunRevisionTest {
     }
 
     @Test
-    fun `a contradiction classified after a fast path merge of the same stored proposition is what gets saved`() {
+    fun `a restatement after a contradiction in the same chunk is decided after it, as revise in turn does`() {
         val repository = InMemoryPropositionRepository()
         val stored = stored(repository)
         // Every active proposition in the context comes back as a mid-range vector match, so the
-        // contradicting text goes to the model while the restated text merges on the canonical fast path.
+        // contradicting text goes to the model. The restated text has the stored words, so it waits for
+        // that answer rather than merging on the canonical fast path first.
         val searchable = object : PropositionRepository by repository {
             override fun findSimilarWithScores(
                 textSimilaritySearchRequest: TextSimilaritySearchRequest,
@@ -329,7 +330,10 @@ class InRunRevisionTest {
 
         val saved = repository.findById(stored.id)!!
         assertEquals(PropositionStatus.CONTRADICTED, saved.status)
-        assertTrue("chunk-1" in saved.grounding, "grounding: ${saved.grounding}")
+        // Contradicted first, the stored proposition is no longer active, so the restatement is its own.
+        val restated = (result.revisionResults[1] as RevisionResult.New).proposition
+        assertEquals(PropositionStatus.ACTIVE, repository.findById(restated.id)!!.status)
+        assertTrue("chunk-1" in repository.findById(restated.id)!!.grounding)
     }
 
     @Test

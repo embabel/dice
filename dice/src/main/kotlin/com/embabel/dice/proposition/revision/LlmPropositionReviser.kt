@@ -102,11 +102,13 @@ internal data class PendingClassification(
  * and links [standingResolver] decides: supersession (`temporal.supersedes`, the superseded side
  * [PropositionStatus.SUPERSEDED]) or an open conflict (`temporal.contradicts`, both active). The
  * incoming proposition records what decided under [DiceMetadataKeys.RESOLVED_BY]. A pinned
- * proposition, stored or incoming, is never superseded. In [reviseAll], a proposition with the same
- * words as an earlier one of the batch and another standing is linked to the one the batch left
- * holding for those words; the same words in a standing already said, or with none after none, are
- * dropped as duplicates. Where several stored propositions match, one with the new
- * proposition's own standing is taken first, so repeating a standing reinforces its own link.
+ * proposition, stored or incoming, is never superseded. [reviseAll] decides as [revise] in turn does
+ * (see there): a proposition with the same words as an earlier one of the batch and another standing
+ * is linked to the one the batch left holding for those words; the same words in a standing already
+ * said, or with none after none, are dropped as duplicates. Where several stored propositions match, one with the new
+ * proposition's own standing is taken first, so repeating a standing reinforces its own link; among
+ * the same words, the one said last (`temporal.observedAt`, else `validFrom`, else the content
+ * revision; ties by id) comes next, whatever order the store lists them in.
  *
  * A claim only SIMILAR, or matched on embedding score alone, is a different claim: in another standing
  * it is neither reinforced nor linked, and the stored proposition is never retired by it. Auto-merge
@@ -324,29 +326,6 @@ data class LlmPropositionReviser(
         }
 
     /**
-     * A proposition that says no standing, after [held], the one this batch left holding for its words:
-     * it supports [held] when the rule for no standing allows, judged on the store and the batch together;
-     * otherwise it goes the way any proposition does, and beside an open chain is kept as its own.
-     */
-    private fun unsaidBesideHeld(held: Proposition, unsaid: Proposition, repository: PropositionRepository, alsoLive: List<Proposition>): Any {
-        val live = LiveStandings.inContext(repository, unsaid.contextId, alsoLive)
-        return if (live.mayFoldInto(unsaid, held)) {
-            mergeOrChain(held, unsaid, identical = true)
-        } else {
-            retrieveAndFastPath(unsaid, repository, alsoLive)
-        }
-    }
-
-    /**
-     * The live stored proposition with [new]'s words ([key], canonical) and its standing, as the
-     * canonical match finds it, or null. In a batch, a stored one left open beside the batch's own
-     * standing is not the one held for its words, yet [revise] would reinforce it.
-     */
-    private fun ownStandingStored(new: Proposition, key: String, repository: PropositionRepository): Proposition? =
-        repository.query(PropositionQuery(contextId = new.contextId, statuses = setOf(PropositionStatus.ACTIVE)))
-            .firstOrNull { it.standing == new.standing && canonicalize(it.text) == key }
-
-    /**
      * Stores a standing change as its own proposition linked to the stored one, as [standingResolver]
      * decides (see [chainStandingChange]). The stored standing is never changed.
      *
@@ -401,18 +380,33 @@ data class LlmPropositionReviser(
         if (revised === original) revised else scoreAndCache(revised)
 
     /**
-     * Deduplicate a batch of propositions by canonical text, then use fast-path
-     * (canonical match + auto-merge) where possible and batch the rest into
-     * as few LLM calls as possible.
+     * Revises [propositions] as [revise] would, one after another, each result saved before the next,
+     * with fewer model calls: the same words are deduplicated first, the fast paths (canonical match,
+     * auto-merge) run without a model, and the rest are classified together, [classifyBatchSize] to a
+     * call. For standings the store ends as [revise] in turn leaves it: the same propositions `ACTIVE`
+     * or `SUPERSEDED`, with the same standings, the same `temporal.supersedes` and
+     * `temporal.contradicts` links between the same claims, and the same grounding in each holder.
+     * Every decision is [revise]'s own, taken against a run view that shows each earlier result: the
+     * copies it produced, and the propositions it added to every query by text. A proposition whose
+     * fast path could depend on one still waiting for the classifier (the same words as it or one of
+     * its candidates, or a proposition one of them may change) waits until those are classified.
+     *
+     * Two differences, both documented and deliberate:
+     * - Similarity searches (embedding and classifier) do not see the propositions this batch adds, as
+     *   they are not stored yet; the same words (canonical text) do find them. So a proposition of the
+     *   batch in other words is never linked as a standing change to one the same batch added, nor
+     *   reinforced into it: the classifier is never shown the pair. Each is kept as its own, as with
+     *   two batches revised before either was saved.
+     * - The same words said again in a standing already said in the batch, or with none after none,
+     *   are dropped before anything is revised, with their grounding, and have no result. A later
+     *   proposition of the same words in another standing is linked to the one the batch left holding.
      */
     override fun reviseAll(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
         // 1. Canonical text dedup within the batch. The same words said again in a standing already
-        // said, or with none after none, are a duplicate. The same words in another standing are a
-        // chain, and the same words with none after a stated one go to the rule for no standing below,
-        // which sees the store as well as the batch.
+        // said, or with none after none, are a duplicate.
         val seen = mutableMapOf<String, MutableSet<String>>()
         val deduped = propositions.filter {
             seen.getOrPut(canonicalize(it.text)) { mutableSetOf() }.add(PropositionStanding.keyOf(it.standing))
@@ -422,74 +416,84 @@ data class LlmPropositionReviser(
             logger.info("Batch dedup: dropped {} of {} propositions with identical canonical text and standing", dropped, propositions.size)
         }
 
-        // 2. For each proposition: embedding search + fast paths. Each result is revised against
-        // the copies earlier results in this call produced, so two propositions that back up the
-        // same stored one both keep their evidence.
+        // 2. Each proposition takes revise's own decision against a run view that shows every earlier
+        // result: the copies it produced, and the propositions it added, found by text (not by
+        // similarity: they are not stored yet). One that needs the classifier waits, so several are
+        // classified in one call; a later one whose fast path could depend on one waiting is held
+        // back until they are classified, so it decides on what revise would see.
         val inRun = InRunPropositions.over(repository)
-        val results = mutableListOf<Pair<Int, RevisionResult>>()
+        val results = arrayOfNulls<RevisionResult>(deduped.size)
         val pending = mutableListOf<Pair<Int, PendingClassification>>()
 
-        // A proposition this batch adds is not stored yet, so a later one with the same words and another
-        // standing cannot find it: it is linked here to the one that holds for those words. The batch's
-        // own live propositions also count when the rule for no standing asks whether a chain is open.
-        val heldInBatch = mutableMapOf<String, Proposition>()
-        val batchLive = LinkedHashMap<String, Proposition>()
-        fun foldedInBatch(original: Proposition, revised: Proposition, key: String) {
-            if (original.id in batchLive) batchLive[original.id] = revised
-            if (heldInBatch[key]?.id == original.id) heldInBatch[key] = revised
-        }
-        for ((index, prop) in deduped.withIndex()) {
-            val key = canonicalize(prop.text)
-            val held = heldInBatch[key]
-            val outcome = when {
-                held == null -> retrieveAndFastPath(prop, inRun, batchLive.values.toList())
-                // A live stored one of its own standing is reinforced, as revise does, whether a chain left it
-                // holding or open; else another standing chains on the one held.
-                prop.standing != null -> mergeOrChain(
-                    if (held.standing == prop.standing) held else ownStandingStored(prop, key, inRun) ?: held,
-                    prop,
-                    identical = true,
-                )
-                else -> unsaidBesideHeld(held, prop, inRun, batchLive.values.toList())
-            }
-            when (outcome) {
-                is RevisionResult -> {
-                    results.add(index to outcome.also(inRun::record))
-                    when (outcome) {
-                        is RevisionResult.New -> {
-                            heldInBatch[key] = outcome.proposition
-                            batchLive[outcome.proposition.id] = outcome.proposition
-                        }
-                        is RevisionResult.Contradicted -> {
-                            heldInBatch[key] = if (outcome.new.status == PropositionStatus.SUPERSEDED) outcome.original else outcome.new
-                            batchLive[outcome.new.id] = outcome.new
-                            if (outcome.original.id in batchLive) batchLive[outcome.original.id] = outcome.original
-                        }
-                        // Folded into a proposition this batch added or left holding: later ones build on the copy.
-                        is RevisionResult.Merged -> foldedInBatch(outcome.original, outcome.revised, key)
-                        is RevisionResult.Reinforced -> foldedInBatch(outcome.original, outcome.revised, key)
-                        else -> Unit
-                    }
-                }
-                is PendingClassification -> pending.add(index to outcome)
-            }
-        }
-
-        // 3. Batch classify remaining propositions
-        if (pending.isNotEmpty()) {
+        fun classifyPending() {
+            if (pending.isEmpty()) return
             logger.info(
                 "Batch classify: {} of {} propositions need LLM (batch size {})",
                 pending.size, deduped.size, classifyBatchSize
             )
-            val pendingItems = pending.map { it.second }
-            val batchResults = classifyBatch(pendingItems, inRun, batchLive.values.toList())
-            for ((i, result) in batchResults.withIndex()) {
-                results.add(pending[i].first to result)
+            // classifyBatch records each result in the run view as it goes.
+            for ((i, result) in classifyBatch(pending.map { it.second }, inRun).withIndex()) {
+                results[pending[i].first] = result
             }
+            pending.clear()
         }
 
-        // Return in original order
-        return results.sortedBy { it.first }.map { it.second }
+        try {
+            for ((index, prop) in deduped.withIndex()) {
+                var outcome = retrieveAndFastPath(prop, inRun)
+                if (pending.isNotEmpty() && dependsOnPending(prop, outcome, pending.map { it.second }, inRun)) {
+                    classifyPending()
+                    outcome = retrieveAndFastPath(prop, inRun)
+                }
+                when (outcome) {
+                    is RevisionResult -> results[index] = outcome.also { recordInRun(inRun, it) }
+                    is PendingClassification -> pending.add(index to outcome)
+                }
+            }
+            // 3. Classify what is still waiting.
+            classifyPending()
+        } finally {
+            inRun.forgetBorn()
+        }
+        return results.map { checkNotNull(it) }
+    }
+
+    /**
+     * Whether [prop], whose fast path gave [outcome] now, could decide otherwise once [pending] are
+     * classified, as [revise] in turn would see them: its words are the words of one waiting or of
+     * one's candidate (which a waiting result may add, retire, reinforce or link); its outcome
+     * touches a proposition a waiting one may change, or one with such words; or it says no standing
+     * beside a live stated proposition of its words while one waiting says a standing, whose link may
+     * open or settle a chain the rule for no standing reads (see [LiveStandings]).
+     */
+    private fun dependsOnPending(
+        prop: Proposition,
+        outcome: Any,
+        pending: List<PendingClassification>,
+        repository: PropositionRepository,
+    ): Boolean {
+        val words = HashSet<String>()
+        val ids = HashSet<String>()
+        for (item in pending) {
+            words += canonicalize(item.newProposition.text)
+            for (candidate in item.candidates) {
+                words += canonicalize(candidate.text)
+                ids += candidate.id
+            }
+        }
+        if (canonicalize(prop.text) in words) return true
+        val touched = when (outcome) {
+            is RevisionResult.Merged -> listOf(outcome.original)
+            is RevisionResult.Reinforced -> listOf(outcome.original)
+            is RevisionResult.Contradicted -> listOf(outcome.original)
+            is RevisionResult.Generalized -> outcome.generalizes
+            else -> emptyList()
+        }
+        if (touched.any { it.id in ids || canonicalize(it.text) in words }) return true
+        if (prop.standing != null || pending.none { it.newProposition.standing != null }) return false
+        val key = canonicalize(prop.text)
+        return repository.query(PropositionQuery(contextId = prop.contextId, statuses = setOf(PropositionStatus.ACTIVE)))
+            .any { it.standing != null && canonicalize(it.text) == key }
     }
 
     /**
@@ -499,7 +503,6 @@ data class LlmPropositionReviser(
     internal fun retrieveAndFastPath(
         newProposition: Proposition,
         repository: PropositionRepository,
-        alsoLive: List<Proposition> = emptyList(),
     ): Any {
         // Fast path 1: exact canonical text match — runs before vector search
         // because it's cheaper (no embedding call) and catches duplicates that
@@ -511,9 +514,14 @@ data class LlmPropositionReviser(
                 statuses = setOf(PropositionStatus.ACTIVE),
             )
         )
-        val live = LiveStandings.of(contextProps + alsoLive)
+        val live = LiveStandings.of(contextProps)
         val canonicalMatches = contextProps.filter { canonicalize(it.text) == newCanonical }
-        val canonicalMatch = canonicalMatches.filter { mayJoin(newProposition, it, live, identical = true) }.sameStandingFirst(newProposition) { it }
+        // The same words in several live standings: its own standing first, else the one said last, so the
+        // choice does not hang on the store's order (a batch's run view lists its own after the stored ones).
+        val canonicalMatch = canonicalMatches
+            .filter { mayJoin(newProposition, it, live, identical = true) }
+            .sortedWith(compareByDescending<Proposition> { StandingChangeResolver.timeOf(it) }.thenBy { it.id })
+            .sameStandingFirst(newProposition) { it }
         if (canonicalMatch != null) {
             val original = repository.findById(canonicalMatch.id) ?: canonicalMatch
             logger.debug("Canonical text match: {}", newProposition.text.take(60))
@@ -596,7 +604,6 @@ data class LlmPropositionReviser(
     internal fun classifyBatch(
         items: List<PendingClassification>,
         repository: PropositionRepository,
-        alsoLive: List<Proposition> = emptyList(),
     ): List<RevisionResult> {
         if (items.isEmpty()) return emptyList()
 
@@ -604,7 +611,7 @@ data class LlmPropositionReviser(
         if (items.size == 1) {
             val item = items.first()
             val classified = classify(item.newProposition, item.candidates)
-            return listOf(classifiedToResult(item.newProposition, classified, repository, alsoLive).also { recordInRun(repository, it) })
+            return listOf(classifiedToResult(item.newProposition, classified, repository).also { recordInRun(repository, it) })
         }
 
         val allResults = mutableListOf<RevisionResult>()
@@ -673,7 +680,7 @@ data class LlmPropositionReviser(
                     )
                 }
 
-                allResults.add(classifiedToResult(item.newProposition, classified, repository, alsoLive).also { recordInRun(repository, it) })
+                allResults.add(classifiedToResult(item.newProposition, classified, repository).also { recordInRun(repository, it) })
             }
         }
 
@@ -682,10 +689,13 @@ data class LlmPropositionReviser(
 
     /**
      * Records [result] on [repository] when it is a run view, so the next result in the batch
-     * starts from the copy this one produced.
+     * starts from the copy this one produced and finds by text what this one added.
      */
     private fun recordInRun(repository: PropositionRepository, result: RevisionResult) {
-        (repository as? InRunPropositions)?.record(result)
+        (repository as? InRunPropositions)?.let {
+            it.record(result)
+            it.recordBorn(result)
+        }
     }
 
     /**
@@ -713,7 +723,6 @@ data class LlmPropositionReviser(
         newProposition: Proposition,
         candidateClassifications: List<ClassifiedProposition>,
         repository: PropositionRepository,
-        alsoLive: List<Proposition> = emptyList(),
     ): RevisionResult {
         // A candidate was active when it was retrieved. An earlier result in the same run may have
         // contradicted or superseded it since, and then it is no longer a candidate.
@@ -724,7 +733,7 @@ data class LlmPropositionReviser(
         }
         // A proposition that says no standing joins a stated one only as the rule for no standing allows.
         val live = if (newProposition.standing == null && classified.any { it.proposition.standing != null }) {
-            LiveStandings.inContext(repository, newProposition.contextId, alsoLive)
+            LiveStandings.inContext(repository, newProposition.contextId, emptyList())
         } else {
             null
         }

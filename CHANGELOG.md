@@ -425,9 +425,16 @@ and the consumer PRs that deliver it).
   another stage, its words changed with the stage ("Jonas proposes", then "Jonas chose"), is IDENTICAL;
   a related but different claim is SIMILAR or UNRELATED (before, a later stage was SIMILAR); a prompt
   with no standings is unchanged. `DefaultMemoryConsolidator` asks no classifier, so there only the same
-  words make a standing change, by design. In `reviseAll`, a later proposition with the same words and
-  the standing of a live stored one, left holding or open beside the batch's own, reinforces it, as `revise` does, instead of
-  being chained to it. A pinned proposition, stored or new, is
+  words make a standing change, by design. `LlmPropositionReviser.reviseAll` now leaves the store as
+  `revise` on each proposition in turn, each result saved before the next, does: the same propositions
+  `ACTIVE` or `SUPERSEDED`, the same standings, the same links between the same claims and the same
+  grounding in each holder (a seeded property test pins it). It takes `revise`'s own decisions against a
+  run view that finds the batch's earlier propositions by their words, and a proposition whose fast path
+  could depend on one still waiting for the classifier waits for its answer. Two documented exceptions:
+  similarity searches do not see the batch's own propositions (not stored yet), so one in other words is
+  never linked to one the same batch added; and the same words in a standing already said in the batch
+  are dropped as before. Among several live standings of the same words, the new proposition's own is
+  taken first, then the one said last, whatever order the store lists them in. A pinned proposition, stored or new, is
   never superseded. What decided is kept on the new proposition under the new
   `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.
   `withStandingResolver` sets it; `embabel.dice.revision.standing-changes=open|newest` builds the bean
@@ -435,8 +442,11 @@ and the consumer PRs that deliver it).
   in a second standing as a duplicate: it links them as a chain the same way, and among several matches one with the new proposition's own
   standing is reinforced first. `EvidenceConverter.fromContradiction` reads a new claim stored as
   `SUPERSEDED` (an older statement read late) as the previous one.
-  **Compatibility: behavioral, for propositions with standings only.** Propositions without a
-  standing revise exactly as before. `LlmPropositionReviser`'s previous constructor is kept; Kotlin code
+  **Compatibility: behavioral, for propositions with standings, and for a batch's order.** Propositions
+  without a standing revise as before, but for one thing in `reviseAll`: a proposition after one waiting
+  for the classifier that may change what it matches is decided after it, as `revise` in turn decides,
+  so a restatement after a contradiction of the same stored proposition is now its own proposition
+  rather than merged into the contradicted one; such a batch may take more classify calls. `LlmPropositionReviser`'s previous constructor is kept; Kotlin code
   calling `copy` recompiles.
 
 - Agreement loop (experimental). `AgreeingPropositionReviser` wraps one or more revisers and accepts a
