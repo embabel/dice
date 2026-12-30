@@ -465,7 +465,8 @@ and the consumer PRs that deliver it).
   answer schema and reader together, `ExtractionFormat`), the output language (`OutputLanguage`),
   post-extraction checks (`PropositionCheck`: `GroundingInSource`, which needs a grounding to be a
   whole run of the source's words, so a quote found only inside a longer word, such as "turn" in
-  "return", is dropped, while scripts written without spaces are matched anywhere; and
+  "return", is dropped in scripts that space their words (Latin, Cyrillic, Greek, Armenian,
+  Georgian), while other scripts, such as Chinese, Thai, Korean or Arabic, are matched anywhere; and
   `NumbersInSource`, which compares numbers, decimals and times by value) and model-option
   tuning (`ExtractionLlmTuning`). `ExtractionAssembly.DEFAULT` is how Dice has always extracted;
   `ExtractionAssembly.SMALL_MODEL` is for small local models and requires native structured output

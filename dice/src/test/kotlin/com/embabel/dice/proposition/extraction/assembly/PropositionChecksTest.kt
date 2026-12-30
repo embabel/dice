@@ -108,6 +108,51 @@ class PropositionChecksTest {
     }
 
     @Test
+    fun `a combining mark that does not compose keeps the word whole`() {
+        val russian = ExtractionUnit("Это заме\u0301тка о встрече.")
+        assertThat(GroundingInSource().check(proposition("t", "тка"), russian)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "заметка"), russian)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
+    fun `a later whole occurrence is found after one inside a word`() {
+        val english = ExtractionUnit("We return on Monday, then turn left.")
+        assertThat(GroundingInSource().check(proposition("t", "turn"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
+    fun `digits beside letters are one word, punctuation and emoji are edges`() {
+        val english = ExtractionUnit("The box has 4000MB free \uD83D\uDE00 and I\u2019ll e-mail you.")
+        assertThat(GroundingInSource().check(proposition("t", "4000"), english)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "4000MB"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "free and"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "I'll"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "mail you"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "ail you"), english)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+    }
+
+    @Test
+    fun `scripts outside the spaced set are found inside a word, as mention grounding finds them`() {
+        val korean = ExtractionUnit("민수는 서울에서 일한다.")
+        assertThat(GroundingInSource().check(proposition("t", "서울"), korean)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        val arabic = ExtractionUnit("ذهبت إلى المدرسة")
+        assertThat(GroundingInSource().check(proposition("t", "مدرسة"), arabic)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
+    fun `word edges are found after letters outside the basic plane`() {
+        val mixed = ExtractionUnit("\uD840\uDC0B\uD840\uDC0B I return")
+        assertThat(GroundingInSource().check(proposition("t", "turn"), mixed)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "return"), mixed)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
+    fun `a symbol spelled out as letters leaves a word edge`() {
+        val english = ExtractionUnit("Acme\u2122 ships today.")
+        assertThat(GroundingInSource().check(proposition("t", "Acme"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
     fun `numbers are compared as digits, whatever their separators`() {
         assertThat(NumbersInSource.numbersIn("1,240 at 09:30 on 15. Mai")).containsExactlyInAnyOrder("1240", "9.3", "15")
         assertThat(NumbersInSource.numbersIn("3,50 € um 10:00 Uhr")).containsExactlyInAnyOrder("3.5", "10")
