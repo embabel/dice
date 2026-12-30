@@ -127,6 +127,18 @@ class AgreeingPropositionReviserTest {
     }
 
     @Test
+    fun `a failing voter's long message is cut, so the reasoning kept stays short`() {
+        val verbose = object : PropositionReviser {
+            override fun revise(newProposition: Proposition, repository: PropositionRepository) = RevisionResult.New(newProposition)
+            override fun classify(newProposition: Proposition, candidates: List<Proposition>): List<ClassifiedProposition> =
+                throw IllegalStateException("x".repeat(10_000))
+        }
+        val result = AgreeingPropositionReviser(listOf(verbose, Scripted(SIMILAR)), maxVotes = 4).classify(incoming, listOf(stored))
+
+        assertThat(result.single().reasoning!!.length).isLessThan(4 * AgreeingPropositionReviser.MAX_FAILURE_CHARS)
+    }
+
+    @Test
     fun `when every voter fails the candidate stays open and nothing is thrown`() {
         val seen = outcomes()
         val result = AgreeingPropositionReviser(listOf(Scripted(null)), listener = seen::add)

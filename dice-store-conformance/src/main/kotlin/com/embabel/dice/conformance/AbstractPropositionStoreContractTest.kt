@@ -21,7 +21,9 @@ import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionQuery.OrderBy
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.PropositionStore
+import com.embabel.dice.temporal.TemporalMetadata
 import org.jetbrains.annotations.ApiStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -81,6 +83,35 @@ abstract class AbstractPropositionStoreContractTest {
             mapOf(proposed.id to PropositionStanding.AGREED, unsaid.id to null),
             store.query(PropositionQuery.forContextId(ctx)).associate { it.id to it.standing },
         )
+    }
+
+    @Test
+    @DisplayName("a standing change's links and what resolved it round-trip")
+    open fun standingChangeLinksAndResolutionRoundTrip() {
+        val store = store()
+        val proposed = store.save(
+            prop("Jonas proposes Malerbetrieb Nord").copy(standing = PropositionStanding.PROPOSED, status = PropositionStatus.SUPERSEDED),
+        )
+        // Distinct texts: the graph stores keep one proposition per (context, text).
+        val agreed = store.save(
+            prop("Jonas agrees to Malerbetrieb Nord").copy(
+                standing = PropositionStanding.AGREED,
+                temporal = TemporalMetadata(supersedes = listOf(proposed.id)),
+                metadata = mapOf(DiceMetadataKeys.RESOLVED_BY to "newest: incoming is not older than stored"),
+            ),
+        )
+        val declined = store.save(
+            prop("Jonas declines Malerbetrieb Nord").copy(
+                standing = PropositionStanding.DECLINED,
+                temporal = TemporalMetadata(contradicts = listOf(agreed.id)),
+            ),
+        )
+
+        assertEquals(PropositionStatus.SUPERSEDED, store.findById(proposed.id)?.status)
+        val readAgreed = store.findById(agreed.id)!!
+        assertEquals(listOf(proposed.id), readAgreed.temporal?.supersedes)
+        assertEquals("newest: incoming is not older than stored", readAgreed.metadata[DiceMetadataKeys.RESOLVED_BY])
+        assertEquals(listOf(agreed.id), store.findById(declined.id)?.temporal?.contradicts)
     }
 
     // ---- minTrustScore: honoured identically, and fail-open for unscored propositions ----

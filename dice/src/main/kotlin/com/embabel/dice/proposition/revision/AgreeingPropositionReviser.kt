@@ -27,7 +27,8 @@ import org.slf4j.LoggerFactory
  * @property voter the index of the reviser that answered, in [AgreeingPropositionReviser]'s list
  * @property relation what it answered for the candidate, or null when it gave no answer for it or failed
  * @property similarity the similarity it gave, or null with no answer
- * @property failure the failure's type and message when the reviser threw, else null
+ * @property failure the failure's type and message (at most [AgreeingPropositionReviser.MAX_FAILURE_CHARS]
+ *   characters of it, since it is kept in the accepted classification's reasoning) when the reviser threw, else null
  */
 @ApiStatus.Experimental
 data class ClassificationVote(
@@ -130,7 +131,7 @@ class AgreeingPropositionReviser @JvmOverloads constructor(
                 voters[voter].classify(newProposition, candidates).associateBy { it.proposition.id }
             } catch (e: Exception) {
                 logger.warn("Voter {} failed on vote {}: {}", voter, vote, e.message)
-                undecided.forEach { votes.getValue(it) += ClassificationVote(vote, voter, null, failure = "${e.javaClass.simpleName}: ${e.message}") }
+                undecided.forEach { votes.getValue(it) += ClassificationVote(vote, voter, null, failure = "${e.javaClass.simpleName}: ${e.message?.take(MAX_FAILURE_CHARS)}") }
                 null
             }
             val left = maxVotes - vote - 1
@@ -173,5 +174,8 @@ class AgreeingPropositionReviser @JvmOverloads constructor(
 
         /** Answers that must agree unless told otherwise: two of three. */
         const val DEFAULT_QUORUM: Int = 2
+
+        /** The most characters of a failing voter's message a vote keeps. */
+        const val MAX_FAILURE_CHARS: Int = 200
     }
 }

@@ -104,7 +104,7 @@ private val logger = LoggerFactory.getLogger(StandingChangeResolver::class.java)
  * - [StandingResolution.Holds.OPEN]: both stay active and the incoming one lists the stored one in
  *   `temporal.contradicts`, for the contradiction-resolution pass, a later run or a person.
  *
- * A pinned stored proposition is never superseded: a change that would supersede it stays open.
+ * A pinned proposition, stored or incoming, is never superseded: a change that would supersede it stays open.
  *
  * Several strategies are well known. [DEFAULT] leaves every change open; it suits a debate, where both
  * positions are kept. [NEWEST] lets the newer statement hold, as in a conversation that moves on.

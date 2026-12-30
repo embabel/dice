@@ -28,6 +28,7 @@ import com.embabel.dice.spi.TrustScorer
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.temporal.TemporalMetadata
 import org.jetbrains.annotations.ApiStatus
@@ -96,8 +97,11 @@ internal data class PendingClassification(
  * own, linked to the stored one, and the result is a [RevisionResult.Contradicted] whose conflict type
  * and links [standingResolver] decides: supersession (`temporal.supersedes`, the superseded side
  * [PropositionStatus.SUPERSEDED]) or an open conflict (`temporal.contradicts`, both active). The
- * incoming proposition records what decided under [DiceMetadataKeys.RESOLVED_BY]. A pinned stored
- * proposition is never superseded. Where several stored propositions match, one with the new
+ * incoming proposition records what decided under [DiceMetadataKeys.RESOLVED_BY]. A pinned
+ * proposition, stored or incoming, is never superseded. In [reviseAll], a proposition with the same
+ * words as an earlier one of the batch and another standing is linked to the one the batch left
+ * holding for those words; the same words with no standing, or a standing already said, are dropped
+ * as duplicates. Where several stored propositions match, one with the new
  * proposition's own standing is taken first, so repeating a standing reinforces its own link.
  */
 data class LlmPropositionReviser(
@@ -302,10 +306,12 @@ data class LlmPropositionReviser(
      */
     private fun standingChange(original: Proposition, incoming: Proposition): RevisionResult.Contradicted {
         val decided = standingResolver.resolve(original, incoming).let {
-            if (original.pinned && it.holds == StandingResolution.Holds.INCOMING) {
-                StandingResolution.open("${it.resolvedBy}; stored is pinned")
-            } else {
-                it
+            when {
+                original.pinned && it.holds == StandingResolution.Holds.INCOMING ->
+                    StandingResolution.open("${it.resolvedBy}; stored is pinned")
+                incoming.pinned && it.holds == StandingResolution.Holds.STORED ->
+                    StandingResolution.open("${it.resolvedBy}; incoming is pinned")
+                else -> it
             }
         }
         val recorded = incoming.withMetadataValue(DiceMetadataKeys.RESOLVED_BY, decided.resolvedBy)
@@ -394,10 +400,14 @@ data class LlmPropositionReviser(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
-        // 1. Canonical text dedup within the batch
-        val seen = mutableSetOf<String>()
-        // A standing is part of the key: the same words said as proposed and then as agreed are a chain, not a duplicate.
-        val deduped = propositions.filter { seen.add(canonicalize(it.text) + "|" + it.standing?.name) }
+        // 1. Canonical text dedup within the batch. The same words said as proposed and then as agreed
+        // are a chain, not a duplicate; the same words said again in a standing already said, or with
+        // none said, are.
+        val seen = mutableMapOf<String, MutableSet<PropositionStanding?>>()
+        val deduped = propositions.filter {
+            val said = seen.getOrPut(canonicalize(it.text)) { mutableSetOf() }
+            (said.isEmpty() || it.standing != null) && said.add(it.standing)
+        }
         val dropped = propositions.size - deduped.size
         if (dropped > 0) {
             logger.info("Batch dedup: dropped {} of {} propositions with identical canonical text and standing", dropped, propositions.size)
@@ -410,9 +420,22 @@ data class LlmPropositionReviser(
         val results = mutableListOf<Pair<Int, RevisionResult>>()
         val pending = mutableListOf<Pair<Int, PendingClassification>>()
 
+        // A proposition this batch adds is not stored yet, so a later one with the same words and another
+        // standing cannot find it: it is linked here to the one that holds for those words.
+        val heldInBatch = mutableMapOf<String, Proposition>()
         for ((index, prop) in deduped.withIndex()) {
-            when (val outcome = retrieveAndFastPath(prop, inRun)) {
-                is RevisionResult -> results.add(index to outcome.also(inRun::record))
+            val key = canonicalize(prop.text)
+            val outcome = heldInBatch[key]?.let { standingChange(it, prop) } ?: retrieveAndFastPath(prop, inRun)
+            when (outcome) {
+                is RevisionResult -> {
+                    results.add(index to outcome.also(inRun::record))
+                    when (outcome) {
+                        is RevisionResult.New -> heldInBatch[key] = outcome.proposition
+                        is RevisionResult.Contradicted ->
+                            heldInBatch[key] = if (outcome.new.status == PropositionStatus.SUPERSEDED) outcome.original else outcome.new
+                        else -> Unit
+                    }
+                }
                 is PendingClassification -> pending.add(index to outcome)
             }
         }

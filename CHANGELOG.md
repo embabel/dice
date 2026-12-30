@@ -291,12 +291,12 @@ and the consumer PRs that deliver it).
   kept and is listed in `temporal.supersedes`, `ConflictType.WorldProgression`), `of(name, detector)`
   over a `ConflictDetector`, `byClassifier(reviser)` over `PropositionReviser.classify`, and
   `byRules(prologEngine)` over a `supersedes_standing/2` rule base; `unlessOutranked(authorityResolver)`
-  keeps a lower authority tier from holding over a higher one. A pinned stored proposition is never
-  superseded. What decided is kept on the new proposition under the new
+  keeps a lower authority tier from holding over a higher one. A pinned proposition, stored or new, is
+  never superseded. What decided is kept on the new proposition under the new
   `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.
   `withStandingResolver` sets it; `embabel.dice.revision.standing-changes=open|newest` builds the bean
   with Spring Boot (`StandingResolutionAutoConfiguration`). A batch no longer drops the same words said
-  in a second standing as a duplicate, and among several matches one with the new proposition's own
+  in a second standing as a duplicate: it links them as a chain the same way, and among several matches one with the new proposition's own
   standing is reinforced first. `EvidenceConverter.fromContradiction` reads a new claim stored as
   `SUPERSEDED` (an older statement read late) as the previous one.
   **Compatibility: behavioral, for propositions with standings only.** Propositions without a

@@ -2540,6 +2540,7 @@ public final class com/embabel/dice/proposition/revision/AgreeingPropositionRevi
 	public static final field Companion Lcom/embabel/dice/proposition/revision/AgreeingPropositionReviser$Companion;
 	public static final field DEFAULT_MAX_VOTES I
 	public static final field DEFAULT_QUORUM I
+	public static final field MAX_FAILURE_CHARS I
 	public fun <init> (Ljava/util/List;)V
 	public fun <init> (Ljava/util/List;I)V
 	public fun <init> (Ljava/util/List;II)V

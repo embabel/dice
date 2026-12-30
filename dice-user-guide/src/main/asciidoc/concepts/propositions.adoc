@@ -179,7 +179,8 @@ none), then the other way round; neither stays open.
 
 `resolver.unlessOutranked(authorityResolver)` keeps a lower `AuthorityTier` from holding over a
 higher one: a subordinate cannot override a manager, and the change stays open instead. A pinned
-stored proposition is never superseded. Every resolution records what decided it, on the new
+proposition, stored or new, is never superseded. Within one batch, the same words in several
+standings are linked the same way, each to the one the batch left holding. Every resolution records what decided it, on the new
 proposition under `DiceMetadataKeys.RESOLVED_BY` (for example `newest: incoming is not older than
 stored`). With Spring Boot, `embabel.dice.revision.standing-changes=open|newest` builds the
 `StandingChangeResolver` bean; declare your own to use another.

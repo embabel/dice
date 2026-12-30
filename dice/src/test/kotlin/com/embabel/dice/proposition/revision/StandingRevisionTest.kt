@@ -209,6 +209,67 @@ class StandingRevisionTest {
     }
 
     @Test
+    fun `a pinned statement read late is never superseded by the stored one`() {
+        val (repository, agreed) = stored(PropositionStanding.AGREED)
+        val late = incoming(PropositionStanding.PROPOSED, observedAt = old.minusSeconds(3600)).copy(pinned = true)
+        val result = reviser.withStandingResolver(StandingChangeResolver.NEWEST).revise(late, repository) as RevisionResult.Contradicted
+
+        assertThat(result.new.status).isEqualTo(PropositionStatus.ACTIVE)
+        assertThat(result.original).isEqualTo(agreed)
+        assertThat(result.new.temporal?.contradicts).containsExactly(agreed.id)
+        assertThat(result.new.metadata[DiceMetadataKeys.RESOLVED_BY] as String).endsWith("; incoming is pinned")
+    }
+
+    @Test
+    fun `asked, agreed, done revised in turn leave done active, each superseding the one before`() {
+        val repository = InMemoryPropositionRepository()
+        val newest = reviser.withStandingResolver(StandingChangeResolver.NEWEST)
+        val asked = repository.save(proposition(TEXT, PropositionStanding.ASKED, "c1"))
+        val ids = mutableListOf(asked.id)
+        for ((i, standing) in listOf(PropositionStanding.AGREED, PropositionStanding.DONE).withIndex()) {
+            val next = proposition(TEXT, standing, "c${i + 2}").copy(contentRevised = old.plusSeconds(60L * (i + 1)))
+            val result = newest.revise(next, repository) as RevisionResult.Contradicted
+            assertThat(result.original.id).isEqualTo(ids.last())
+            repository.save(result.original)
+            repository.save(result.new)
+            ids += result.new.id
+        }
+        val all = ids.map { repository.findById(it)!! }
+        assertThat(all.map { it.status }).containsExactly(PropositionStatus.SUPERSEDED, PropositionStatus.SUPERSEDED, PropositionStatus.ACTIVE)
+        assertThat(all[1].temporal?.supersedes).containsExactly(ids[0])
+        assertThat(all[2].temporal?.supersedes).containsExactly(ids[1])
+        assertThat(all.map { it.standing }).containsExactly(PropositionStanding.ASKED, PropositionStanding.AGREED, PropositionStanding.DONE)
+    }
+
+    @Test
+    fun `asked, agreed, done in one batch are linked as a chain, not stored as three unlinked claims`() {
+        val batch = listOf(PropositionStanding.ASKED, PropositionStanding.AGREED, PropositionStanding.DONE)
+            .mapIndexed { i, s -> proposition(TEXT, s, "c$i").copy(contentRevised = old.plusSeconds(60L * i)) }
+        val results = reviser.withStandingResolver(StandingChangeResolver.NEWEST)
+            .reviseAll(batch, InMemoryPropositionRepository())
+
+        assertThat(results[0]).isInstanceOf(RevisionResult.New::class.java)
+        val agreed = results[1] as RevisionResult.Contradicted
+        val done = results[2] as RevisionResult.Contradicted
+        assertThat(agreed.original.id).isEqualTo(batch[0].id)
+        assertThat(agreed.original.status).isEqualTo(PropositionStatus.SUPERSEDED)
+        assertThat(agreed.new.temporal?.supersedes).containsExactly(batch[0].id)
+        assertThat(done.original.id).isEqualTo(batch[1].id)
+        assertThat(done.original.status).isEqualTo(PropositionStatus.SUPERSEDED)
+        assertThat(done.new.temporal?.supersedes).containsExactly(batch[1].id)
+        assertThat(done.new.status).isEqualTo(PropositionStatus.ACTIVE)
+    }
+
+    @Test
+    fun `in a batch, the same words with no standing repeat the one said and are dropped`() {
+        val results = reviser.reviseAll(
+            listOf(incoming(PropositionStanding.PROPOSED), incoming(null)),
+            InMemoryPropositionRepository(),
+        )
+        assertThat(results).hasSize(1)
+    }
+
+    @Test
     fun `the classify prompts show standings only when one is said`() {
         val renderer = JinjavaTemplateRenderer(
             jinja = JinjaProperties(prefix = "classpath:/prompts/", suffix = ".jinja"),
