@@ -958,11 +958,18 @@ private const val MAIL_STANDINGS_GUIDE: String =
  * match, [com.embabel.dice.proposition.LiveStandings] and the memory consolidator's standing changes.
  */
 internal fun canonicalPropositionText(text: String): String =
-    Normalizer.normalize(text, Normalizer.Form.NFKC)
+    Normalizer.normalize(text.replace(DROPPED_BEFORE_NFKC, ""), Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT)
         .replace(NOT_A_WORD_CHARACTER, "")
         .replace(SPACES, " ")
         .trim()
+
+/**
+ * Marks to drop while they are still one character: NFKC would spell the trade and service marks as
+ * letters ("Acme™" as "acmetm") and split the acute accent, typed for an apostrophe, into a space and
+ * a combining mark. The modifier letter apostrophe counts as a letter, but is an apostrophe here.
+ */
+private val DROPPED_BEFORE_NFKC = Regex("[\\u2122\\u2120\\u00B4\\u02BC]")
 
 /** Anything but a letter, a combining mark, a digit or a space, of any script. */
 private val NOT_A_WORD_CHARACTER = Regex("[^\\p{L}\\p{M}\\p{N}\\s\\p{Z}]")

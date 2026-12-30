@@ -30,6 +30,12 @@ class CanonicalPropositionTextTest {
     }
 
     @Test
+    fun `trade marks and apostrophe look-alikes are dropped, not spelled as letters`() {
+        assertThat(canonicalPropositionText("Acme\u2122 Care\u2120 don\u00B4t don\u02BCt don\u2019t"))
+            .isEqualTo("acme care dont dont dont")
+    }
+
+    @Test
     fun `German keeps its umlauts and sharp s`() {
         assertThat(canonicalPropositionText("Müller zahlt die Straßenreinigung.")).isEqualTo("müller zahlt die straßenreinigung")
     }
