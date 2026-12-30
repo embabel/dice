@@ -76,13 +76,21 @@ fun interface PropositionCheck {
 
 /**
  * Keeps a proposition only when its grounding is the unit's own words: at least one of its grounding
- * strings must be found in the unit's text (not in the earlier turns, which are there only for sense).
- * Strings that are not found are taken off its grounding.
+ * strings must be found in the unit's text (not in the earlier turns, which are there only for sense)
+ * as a whole run of words. Strings that are not found are taken off its grounding.
  *
  * Words are compared by their letters and digits only, after the same folding the mention grounding
  * check uses (Unicode compatibility forms, full case folding, dashes and quotes made plain), so a
  * grounding copied with different spacing, punctuation or case still counts, while one in other words
  * does not. Accents count: "Lösung" is not "Losung".
+ *
+ * A grounding string counts only where it starts and ends at a word edge of the source, by the
+ * mention grounding check's rule: an edge falls inside a word when the characters on both sides of it
+ * in the source are digits, or letters or marks in a script that puts spaces between words (Latin,
+ * Cyrillic, Greek, Armenian, Georgian). So "turn" is not found in "I'll return the keys", nor
+ * "sprechen" in "besprechen", nor "380" in "3.800". In every other script, such as Chinese, Japanese
+ * or Thai, which write no spaces between words, a string is found anywhere inside the text, as
+ * before. A Latin word beside such a script ("用Kotlin写") has edges on both sides.
  *
  * @property minLength the fewest letters and digits a grounding string must have to count: a single
  *   letter is found in any text
@@ -98,10 +106,10 @@ data class GroundingInSource(
 
     override fun check(proposition: SuggestedProposition, unit: ExtractionUnit): PropositionVerdict {
         if (proposition.grounding.isEmpty()) return PropositionVerdict.Dropped(NO_GROUNDING)
-        val source = lettersAndDigits(unit.text)
+        val source = Source(unit.text)
         val found = proposition.grounding.filter {
             val words = lettersAndDigits(it)
-            words.length >= minLength && source.contains(words)
+            words.length >= minLength && source.containsWhole(words)
         }
         return if (found.isEmpty()) {
             PropositionVerdict.Dropped(GROUNDING_NOT_IN_SOURCE)
@@ -129,6 +137,54 @@ data class GroundingInSource(
         internal fun lettersAndDigits(text: String): String = buildString {
             MentionGrounding.prepare(text).folded.codePoints().forEach { if (Character.isLetterOrDigit(it)) appendCodePoint(it) }
         }
+    }
+
+    /**
+     * A source text as its letters and digits, remembering where each came from in the folded text,
+     * so a match can be checked for word edges there.
+     *
+     * @param text the raw source text
+     */
+    private class Source(text: String) {
+        private val prepared = MentionGrounding.prepare(text)
+        private val origins = IntArray(prepared.folded.length)
+        private val compact: String = buildString {
+            val folded = prepared.folded
+            var i = 0
+            while (i < folded.length) {
+                val cp = folded.codePointAt(i)
+                if (Character.isLetterOrDigit(cp)) {
+                    for (unit in 0 until Character.charCount(cp)) origins[length + unit] = i + unit
+                    appendCodePoint(cp)
+                }
+                i += Character.charCount(cp)
+            }
+        }
+
+        /**
+         * Tells whether an offset in the letters and digits is a word edge of the source.
+         *
+         * @param offset the offset between two letters or digits
+         * @return true at either end, where anything stood between the two in the folded text, or
+         *   where the mention grounding check sees no split word
+         */
+        private fun isEdge(offset: Int): Boolean {
+            if (offset == 0 || offset == compact.length) return true
+            if (Character.isLowSurrogate(compact[offset])) return false
+            val at = origins[offset]
+            return origins[offset - 1] + 1 != at || !MentionGrounding.splitsWord(prepared, at)
+        }
+
+        /**
+         * Tells whether letters and digits occur in the source starting and ending at word edges.
+         *
+         * @param words the grounding's letters and digits
+         * @return true when at least one occurrence sits at word edges
+         */
+        fun containsWhole(words: String): Boolean =
+            generateSequence(compact.indexOf(words)) { compact.indexOf(words, it + 1) }
+                .takeWhile { it >= 0 }
+                .any { isEdge(it) && isEdge(it + words.length) }
     }
 }
 

@@ -270,7 +270,7 @@ internal object MentionGrounding {
      * @param offset the offset between two code points
      * @return true when the offset is no soft edge and the code points on both sides need a boundary
      */
-    private fun splitsWord(text: PreparedText, offset: Int): Boolean =
+    internal fun splitsWord(text: PreparedText, offset: Int): Boolean =
         offset > 0 && offset < text.folded.length && !text.softEdges.get(offset) &&
             needsBoundary(text.folded, text.folded.offsetByCodePoints(offset, -1)) && needsBoundary(text.folded, offset)
 

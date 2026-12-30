@@ -308,8 +308,10 @@ accepts only what `quorum` of them agree on (default 2), leaving the rest open; 
 for the Spring bean. See the user guide's "Standings, chains and resolvers".
 
 **The checks suit any model.** `GroundingInSource` keeps a proposition only when its grounding is
-found in the text asked about, not in the earlier turns shown with it (compared by letters and
-digits, after Unicode folding), and `NumbersInSource` only when every number in its text is in that
+found in the text asked about, not in the earlier turns shown with it, as a whole run of words
+(compared by letters and digits, after Unicode folding; it must start and end at a word edge, so
+"turn" is not found in "return", while Chinese, Japanese, Thai and other scripts written without
+spaces are matched anywhere in the text), and `NumbersInSource` only when every number in its text is in that
 text or the earlier turns (compared by value, so "10:00" matches a source's
 "10 Uhr" and "3.50" its "3.5", while "10:30" and "350" do not). Both are off in `DEFAULT`, so it behaves as
 before; turn them on with `DEFAULT.withCheck(PropositionCheck.NUMBERS_IN_SOURCE)` or the properties
