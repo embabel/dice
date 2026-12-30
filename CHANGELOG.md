@@ -14,7 +14,10 @@ and the consumer PRs that deliver it).
   standing chain (`ACTIVE` and saying a standing, with the same words in another `ACTIVE` standing,
   or linked by `temporal.contradicts` to an `ACTIVE` proposition where a standing is said) until the
   chain is settled; the proposition left holding is abstracted as before, and one that says no
-  standing is never held back. `LlmPropositionAbstractor` shows a `Standing:` line (word and stage)
+  standing is never held back. The pass judges a chain over the propositions it is given (the dream
+  loop gives the whole context); `DefaultMemoryMaintenanceOrchestrator.maintain`, which runs it one
+  entity's group at a time, judges over the whole context, so a side whose other side mentions
+  another entity waits too. `LlmPropositionAbstractor` shows a `Standing:` line (word and stage)
   for each source that says one, with one guideline line, and the prompt with no standings is
   unchanged; an abstraction says a standing only when all the sources it cites say the same one, else
   none. Before, both sides of an open chain were abstracted together and every abstraction said no

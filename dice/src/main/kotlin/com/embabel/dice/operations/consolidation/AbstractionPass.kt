@@ -39,7 +39,10 @@ import org.slf4j.LoggerFactory
  * of abstraction until the chain is settled: abstracting it would build on one side of a question
  * still open, or on both. Once one side is superseded or contradicted, the one left holding is
  * abstracted as any other. A proposition that says no standing beside an open chain is on no side
- * and is abstracted as usual.
+ * and is abstracted as usual. The chain is judged over the propositions given to [run], so give the
+ * whole context's (the dream loop does), or leave out the sides of open chains first, as
+ * [com.embabel.dice.projection.memory.DefaultMemoryMaintenanceOrchestrator] does for its per-entity
+ * groups.
  *
  * ## Why the idempotency guard exists
  *

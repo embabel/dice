@@ -21,6 +21,7 @@ import com.embabel.dice.operations.consolidation.AbstractionPass
 import com.embabel.dice.operations.consolidation.ConsolidationPassResult
 import com.embabel.dice.operations.consolidation.SessionConsolidationPass
 import com.embabel.dice.proposition.DecayManager
+import com.embabel.dice.proposition.LiveStandings
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
@@ -168,7 +169,11 @@ data class DefaultMemoryMaintenanceOrchestrator(
         // superseded sources). A source that mentions two qualifying entities lands in both groups, so
         // it would be superseded once per group — we dedup the superseded sources by id below so such
         // a source is never saved or counted twice.
+        // A side of an open standing chain waits, judged over the whole context: AbstractionPass sees
+        // one entity's group at a time, which may not hold the chain's other side.
+        val live = LiveStandings.inContext(repository, contextId, active)
         val entityGroups = active
+            .filter { !live.inOpenChain(it) }
             .flatMap { prop -> prop.mentions.mapNotNull { it.resolvedId }.map { entityId -> entityId to prop } }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, props) -> props.distinct() }

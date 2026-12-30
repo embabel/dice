@@ -28,6 +28,8 @@ import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
+import com.embabel.dice.proposition.store.InMemoryPropositionRepository
+import com.embabel.dice.projection.memory.DefaultMemoryMaintenanceOrchestrator
 import com.embabel.dice.temporal.TemporalMetadata
 import io.mockk.every
 import io.mockk.mockk
@@ -122,6 +124,31 @@ class AbstractionStandingTest {
         AbstractionPass(abstractor, abstractionThreshold = 3).run(contextId, listOf(proposed, agreed) + others)
 
         assertThat(abstractor.groups.single().propositions.map { it.id }).containsExactlyInAnyOrder("agreed", "p1", "p2")
+    }
+
+    @Test
+    fun `maintenance leaves out a side of an open chain whose other side mentions another entity`() {
+        // Each entity's group is abstracted on its own, so the chain is judged over the whole context.
+        val asked = proposition("asked", PropositionStanding.ASKED, text = "Lea fragt nach Dienstag")
+            .copy(mentions = listOf(EntityMention(span = "Lea", type = "Person", resolvedId = "lea")))
+        val declined = proposition(
+            "declined", PropositionStanding.DECLINED, text = "Jonas lehnt Dienstag ab",
+            temporal = TemporalMetadata(contradicts = listOf("asked")),
+        )
+        val others = (1..2).map { proposition("p$it") }
+        val repository = InMemoryPropositionRepository()
+        repository.saveAll(listOf(asked, declined) + others)
+        val abstractor = Recording()
+
+        DefaultMemoryMaintenanceOrchestrator(
+            repository = repository,
+            consolidator = mockk(relaxed = true),
+            abstractor = abstractor,
+            abstractionThreshold = 2,
+        ).maintain(contextId, emptyList())
+
+        assertThat(abstractor.groups.map { g -> g.propositions.map { it.id } }).containsExactly(listOf("p1", "p2"))
+        assertThat(repository.findById("declined")?.status).isEqualTo(PropositionStatus.ACTIVE)
     }
 
     // ---- The abstractor ----

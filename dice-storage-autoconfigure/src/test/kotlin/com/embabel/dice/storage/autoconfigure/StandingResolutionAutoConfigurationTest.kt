@@ -84,6 +84,19 @@ class StandingResolutionAutoConfigurationTest {
     }
 
     @Test
+    fun `an unknown stage, or one word declared twice, stops startup`() {
+        runner.withPropertyValues("embabel.dice.standings.words.suspected=maybe")
+            .run { ctx -> assertThat(ctx).hasFailed() }
+        runner.withPropertyValues(
+            "embabel.dice.standings.words[ruled out]=rejected",
+            "embabel.dice.standings.words[ruled-out]=withdrawn",
+        ).run { ctx ->
+            assertThat(ctx).hasFailed()
+            assertThat(ctx.startupFailure).rootCause().hasMessageContaining("names each word once")
+        }
+    }
+
+    @Test
     fun `an application's own vocabulary wins`() {
         val own = StandingVocabulary.of(PropositionStanding("draft", StandingStage.OPEN))
         runner.withPropertyValues("embabel.dice.standings.words.suspected=open")
