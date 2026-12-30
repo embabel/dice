@@ -64,6 +64,50 @@ class PropositionChecksTest {
     }
 
     @Test
+    fun `a grounding found only inside a longer word is dropped`() {
+        val english = ExtractionUnit("I'll return the keys on Friday")
+        assertThat(GroundingInSource().check(proposition("t", "turn"), english))
+            .isEqualTo(PropositionVerdict.Dropped(GroundingInSource.GROUNDING_NOT_IN_SOURCE))
+        assertThat(GroundingInSource().check(proposition("t", "keys on Fri"), english)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "380"), unit)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+    }
+
+    @Test
+    fun `a German grounding matching mid-word is dropped`() {
+        val german = ExtractionUnit("Wir besprechen morgen das Gegenangebot.")
+        assertThat(GroundingInSource().check(proposition("t", "sprechen"), german)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "angebot"), german)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "Gegenangebot"), german)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
+    fun `a whole-word grounding is kept, at the ends of the text too`() {
+        val english = ExtractionUnit("I'll return the keys on Friday")
+        assertThat(GroundingInSource().check(proposition("t", "return the keys"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "I'll return"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "on Friday."), english)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "Malerbetrieb Nord"), unit)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
+    fun `scripts written without spaces are still found inside the text`() {
+        val chinese = ExtractionUnit("我们明天下午三点在会议室开会。")
+        assertThat(GroundingInSource().check(proposition("t", "会议室开会"), chinese)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        val japanese = ExtractionUnit("田中さんは金曜日に鍵を返します。")
+        assertThat(GroundingInSource().check(proposition("t", "金曜日に鍵を返"), japanese)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        val thai = ExtractionUnit("ฉันจะคืนกุญแจวันศุกร์")
+        assertThat(GroundingInSource().check(proposition("t", "คืนกุญแจ"), thai)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "会议"), thai)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+    }
+
+    @Test
+    fun `a Latin word beside a script without spaces is a whole word`() {
+        val mixed = ExtractionUnit("我们用Kotlin写代码")
+        assertThat(GroundingInSource().check(proposition("t", "Kotlin"), mixed)).isInstanceOf(PropositionVerdict.Kept::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "Kotl"), mixed)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+    }
+
+    @Test
     fun `numbers are compared as digits, whatever their separators`() {
         assertThat(NumbersInSource.numbersIn("1,240 at 09:30 on 15. Mai")).containsExactlyInAnyOrder("1240", "9.3", "15")
         assertThat(NumbersInSource.numbersIn("3,50 € um 10:00 Uhr")).containsExactlyInAnyOrder("3.5", "10")

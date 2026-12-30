@@ -269,8 +269,10 @@ and the consumer PRs that deliver it).
   `com.embabel.dice.proposition.extraction.assembly`: how a chunk is split into calls
   (`ExtractionUnitStrategy`: whole chunk, or per turn with the turns before it), the format (prompt,
   answer schema and reader together, `ExtractionFormat`), the output language (`OutputLanguage`),
-  post-extraction checks (`PropositionCheck`: `GroundingInSource`, and `NumbersInSource`, which
-  compares numbers, decimals and times by value) and model-option
+  post-extraction checks (`PropositionCheck`: `GroundingInSource`, which needs a grounding to be a
+  whole run of the source's words, so a quote found only inside a longer word, such as "turn" in
+  "return", is dropped, while scripts written without spaces are matched anywhere; and
+  `NumbersInSource`, which compares numbers, decimals and times by value) and model-option
   tuning (`ExtractionLlmTuning`). `ExtractionAssembly.DEFAULT` is how Dice has always extracted;
   `ExtractionAssembly.SMALL_MODEL` is for small local models and requires native structured output
   (`requireSupportedBy` fails clearly when the model's service lacks it). `withAssembly` and
