@@ -17,6 +17,7 @@ package com.embabel.dice.projection.memory
 
 import com.embabel.dice.proposition.ContentRevisions
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.LiveStandings
 import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.revision.ReinforcementRule
@@ -106,9 +107,10 @@ data class PropositionMerge(
  * unchanged.
  *
  * Propositions with different standings are different claims ([PropositionStanding.keyOf]: the same
- * words proposed and agreed, or said with a standing and without one). Only stored propositions of
- * the session proposition's own standing, or with none when it says none, are matched for
- * reinforcement or merging; same standing, or none on both sides, works as before. A session
+ * words proposed and agreed). Only stored propositions of the session proposition's own standing are
+ * matched for reinforcement or merging, and, for a session proposition that says none, a stated one
+ * that is the only live standing for its words (or the one a collapsed chain left holding); same
+ * standing, or none on both sides, works as before. A session
  * proposition that says a standing and the same words (by canonical text) as an `ACTIVE` stored
  * proposition of another standing, with no match of its own standing, is a standing change, as in
  * [com.embabel.dice.proposition.revision.LlmPropositionReviser]: it is stored as its own proposition,
@@ -116,8 +118,10 @@ data class PropositionMerge(
  * [ConsolidationResult.standingChanges], whatever its confidence. Several session propositions with
  * those words in further standings are each linked to the one left holding. Any other session
  * proposition of another standing is kept as its own: promoted or discarded as above. A session
- * proposition that says no standing never changes a stored one's standing, so with the same words as
- * a stored one that says a standing it, too, is kept as its own. Session propositions are taken in the
+ * proposition that says no standing never changes a stored one's standing: beside an open chain (two
+ * or more `ACTIVE` standings for its words) it joins no side and is kept as its own, and a merge into
+ * a stated one keeps the stated standing. The reviser and both duplicate sweeps hold the same rule.
+ * Session propositions are taken in the
  * order they were said (`temporal.observedAt`, else `temporal.validFrom`, else their content revision;
  * ties in list order), so a chain of standing changes comes out the same whatever order they are listed in.
  *
@@ -172,10 +176,15 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
         // Taken in the order they were said, so a chain of standing changes in one batch comes out
         // the same whatever order the caller lists them in. The sort is stable: ties keep list order.
         for (sessionProp in sessionPropositions.sortedBy { StandingChangeResolver.timeOf(it) }) {
-            // Only a stored proposition of the same standing is the same claim.
-            val claim = PropositionStanding.keyOf(sessionProp.standing)
+            // Only a stored proposition of the same standing is the same claim, or, for a session
+            // proposition that says none, a stated one the rule for no standing lets it support: the
+            // only live standing for its words, here or in what this call has stored so far.
+            val live = LiveStandings.of(
+                existingPropositions.filter { it.id !in retired }.map { latestById[it.id] ?: it } +
+                    chainedSession.values + promoted,
+            )
             val sameClaim = existingPropositions.filter {
-                PropositionStanding.keyOf(it.standing) == claim && it.id !in retired
+                it.id !in retired && live.mayFoldInto(sessionProp, latestById[it.id] ?: it)
             }
             val similar = findSimilarPropositions(sessionProp, sameClaim)
             val changeOf = if (similar.isEmpty()) standingChangeTarget(sessionProp, existingPropositions, latestById, chainedSession, retired, holding) else null
@@ -331,6 +340,8 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
     /**
      * Merges similar propositions into one new proposition. The text and fields come from the most
      * confident source, and its grounding, provenance entries and source ids are combined from all sources.
+     * Its standing is the one its sources say: a session proposition that says none merging into a
+     * stated one keeps the stated standing, whichever is more confident.
      *
      * @param propositions The stored and session propositions to merge
      * @return A new proposition with the average confidence and one timestamp for all four times
@@ -340,6 +351,7 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
         val now = Instant.now()
         return bestProp.copy(
             id = UUID.randomUUID().toString(),
+            standing = propositions.mapNotNull { it.standing }.distinct().singleOrNull(),
             confidence = propositions.map { it.confidence }.average(),
             grounding = propositions.flatMap { it.grounding }.distinct(),
             provenanceEntries = propositions.flatMap { it.provenanceEntries }.distinct(),

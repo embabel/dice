@@ -22,6 +22,7 @@ import com.embabel.dice.projection.memory.collector.standingVeto
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
+import com.embabel.dice.proposition.LiveStandings
 import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.spi.CollectorCandidateEdge
@@ -43,10 +44,14 @@ import org.slf4j.LoggerFactory
  * with reinforcement count and id as tie-breakers. Every non-survivor gets a
  * [MarkReason.Duplicate] mark pointing at its component's survivor; survivors are never marked.
  *
+ * One that says no standing folds into a stated one only while that is the only live standing for
+ * their words, and beside an open chain (two or more `ACTIVE` standings for the same words) stays
+ * apart from both sides, the rule the reviser and session consolidation hold too; it joins one
+ * standing at most, and a stated member survives the fold, so the standing stays.
+ *
  * Propositions with different standings ([PropositionStanding.keyOf]) are different claims and
- * never share a component, however similar: the same words proposed and agreed, or said with a
- * standing and without one, both stay while both are ACTIVE. Same standing, or none on either
- * side, folds as before. A proposition a standing chain has superseded is not ACTIVE, so it is no
+ * never share a component, however similar: the same words proposed and agreed both stay while
+ * both are ACTIVE. Same standing, or none on both sides, folds as before. A proposition a standing chain has superseded is not ACTIVE, so it is no
  * candidate: it keeps its standing and its link, and its holder may still fold with propositions
  * of the holder's own standing. The trace records such a pair's edge as vetoed by a `standing` signal.
  *
@@ -90,24 +95,43 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
         val runId = ctx.runId
         if (trace != null) record("recordRunContext") { trace.recordRunContext(runId, contextId) }
 
+        val live = LiveStandings.of(candidates)
         val clusters = repository.findClusters(
             similarityThreshold = similarityThreshold,
             topK = topK,
             query = PropositionQuery.forContextId(contextId).withStatus(PropositionStatus.ACTIVE),
         )
-        if (trace != null) record("recordCandidateEdges") { trace.recordCandidateEdges(runId, edgesFrom(clusters, byId)) }
+        if (trace != null) record("recordCandidateEdges") { trace.recordCandidateEdges(runId, edgesFrom(clusters, byId, live)) }
+
+        // The claim each candidate belongs to: its own standing, or, for one that says none, the one
+        // standing it may support among the stated members clustered with it. One that may support
+        // two standings, or none, stays with the propositions that say none, so it bridges no two.
+        val clustersOf = clusters.map { cluster ->
+            (listOf(cluster.anchor.id) + cluster.similar.map { it.match.id }).filter { byId.containsKey(it) }.distinct()
+        }
+        val supportable = mutableMapOf<String, MutableSet<String>>()
+        for (memberIds in clustersOf) {
+            for (id in memberIds) {
+                val p = byId.getValue(id)
+                if (p.standing != null) continue
+                memberIds.map(byId::getValue)
+                    .filter { live.maySupport(p, it) }
+                    .forEach { supportable.getOrPut(id) { mutableSetOf() }.add(PropositionStanding.keyOf(it.standing)) }
+            }
+        }
+        fun claimOf(p: Proposition): String =
+            supportable[p.id]?.singleOrNull() ?: PropositionStanding.keyOf(p.standing)
+
 
         // Build connected components over clustered members, restricted to the runner-supplied
         // candidate snapshot so every mark maps to a swept candidate.
         val unionFind = UnionFind()
-        for (cluster in clusters) {
-            val memberIds = (listOf(cluster.anchor.id) + cluster.similar.map { it.match.id })
-                .filter { byId.containsKey(it) }
-                .distinct()
-            // Union the members of this cluster that share a standing: different standings are
-            // different claims, so a cluster splits into one group per standing and no union
-            // crosses between them. Every component is then of one standing.
-            for (sameClaim in memberIds.groupBy { PropositionStanding.keyOf(byId.getValue(it).standing) }.values) {
+        for (memberIds in clustersOf) {
+            // Union the members of this cluster that are one claim: different standings are
+            // different claims, so a cluster splits into one group per claim and no union crosses
+            // between them. Every component is then of one standing, with or without members
+            // that say none.
+            for (sameClaim in memberIds.groupBy { claimOf(byId.getValue(it)) }.values) {
                 for (i in 1 until sameClaim.size) {
                     unionFind.union(sameClaim[0], sameClaim[i])
                 }
@@ -130,10 +154,11 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
         val marks = componentMembers.entries
             .filter { it.value.size >= 2 }
             .flatMap { (componentId, members) ->
-                // Global survivor per component: max effectiveConfidence, then reinforceCount,
-                // then a stable id tie-break for full determinism on ties.
+                // Global survivor per component: one that says a standing over one that says none,
+                // so the fold keeps it; then max effectiveConfidence, then reinforceCount, then a
+                // stable id tie-break for full determinism on ties.
                 val survivor = members.maxWith(
-                    compareBy<Proposition>({ it.effectiveConfidence() }, { it.reinforceCount }, { it.id }),
+                    compareBy<Proposition>({ it.standing != null }, { it.effectiveConfidence() }, { it.reinforceCount }, { it.id }),
                 )
                 val losers = members.filter { it.id != survivor.id }
                 if (trace != null) {
@@ -184,12 +209,14 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
      * as its single signal. The anchor is kept even when it is outside the candidate snapshot: the
      * union-find above still groups that cluster's candidate members through it, so the edge is
      * what explains the component. Pairs are canonicalized (smaller id as anchor) and deduped, so a
-     * pair found from both ends is recorded once. A pair whose standings differ is recorded as
-     * vetoed, with the `standing` signal saying why.
+     * pair found from both ends is recorded once. A pair that is not one claim (different
+     * standings, or none said beside an open chain) is recorded as vetoed, with the `standing`
+     * signal saying why.
      */
     private fun edgesFrom(
         clusters: List<Cluster<Proposition>>,
         byId: Map<String, Proposition>,
+        live: LiveStandings,
     ): List<CollectorCandidateEdge> = clusters
         .flatMap { cluster ->
             cluster.similar
@@ -198,7 +225,7 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
                     val (anchorId, memberId) =
                         if (cluster.anchor.id <= similar.match.id) cluster.anchor.id to similar.match.id
                         else similar.match.id to cluster.anchor.id
-                    val standing = standingVeto(cluster.anchor, similar.match)
+                    val standing = standingVeto(cluster.anchor, similar.match, live)
                     CollectorCandidateEdge(
                         anchorId = anchorId,
                         memberId = memberId,

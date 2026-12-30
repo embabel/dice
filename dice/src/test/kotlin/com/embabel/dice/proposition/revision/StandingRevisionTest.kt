@@ -284,12 +284,15 @@ class StandingRevisionTest {
     }
 
     @Test
-    fun `in a batch, the same words with no standing repeat the one said and are dropped`() {
+    fun `in a batch, the same words with no standing fold into the one said`() {
         val results = reviser.reviseAll(
             listOf(incoming(PropositionStanding.PROPOSED), incoming(null)),
             InMemoryPropositionRepository(),
         )
-        assertThat(results).hasSize(1)
+        assertThat(results).hasSize(2)
+        val folded = results[1] as RevisionResult.Merged
+        assertThat(folded.original.id).isEqualTo((results[0] as RevisionResult.New).proposition.id)
+        assertThat(folded.revised.standing).isEqualTo(PropositionStanding.PROPOSED)
     }
 
     @Test

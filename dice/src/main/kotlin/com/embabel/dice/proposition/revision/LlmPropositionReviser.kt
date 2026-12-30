@@ -28,6 +28,7 @@ import com.embabel.dice.spi.TrustScorer
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
+import com.embabel.dice.proposition.LiveStandings
 import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.StandingStage
 import com.embabel.dice.proposition.StandingVocabulary
@@ -101,9 +102,18 @@ internal data class PendingClassification(
  * incoming proposition records what decided under [DiceMetadataKeys.RESOLVED_BY]. A pinned
  * proposition, stored or incoming, is never superseded. In [reviseAll], a proposition with the same
  * words as an earlier one of the batch and another standing is linked to the one the batch left
- * holding for those words; the same words with no standing, or a standing already said, are dropped
- * as duplicates. Where several stored propositions match, one with the new
+ * holding for those words; the same words in a standing already said, or with none after none, are
+ * dropped as duplicates. Where several stored propositions match, one with the new
  * proposition's own standing is taken first, so repeating a standing reinforces its own link.
+ *
+ * ## No standing said
+ *
+ * A new proposition that says no standing never changes a stored standing. It supports (merges into
+ * or reinforces) a stated proposition only when that is the only live standing for its words: the
+ * one claim said about them, or the one a chain left holding once it collapsed. While a chain is open
+ * (two or more `ACTIVE` standings for the same words, the batch's own included), it joins no side:
+ * it may still merge into a proposition that says none, and is otherwise stored as its own. The same
+ * rule decides in [reviseAll], the duplicate sweep and session consolidation.
  */
 data class LlmPropositionReviser(
     private val llmOptions: LlmOptions,
@@ -294,6 +304,30 @@ data class LlmPropositionReviser(
         copy(standingResolver = resolver)
 
     /**
+     * Whether [new] may merge into or reinforce [candidate]: always when [new] says a standing (another
+     * standing is a standing change, not a merge), and, when it says none, as [LiveStandings.mayFoldInto]
+     * allows.
+     */
+    private fun mayJoin(new: Proposition, candidate: Proposition, live: LiveStandings): Boolean =
+        new.standing != null || live.mayFoldInto(new, candidate)
+
+    /**
+     * A proposition that says no standing, after [held], the one this batch left holding for its words:
+     * it supports [held] when the rule for no standing allows, judged on the store and the batch together;
+     * otherwise it goes the way any proposition does, and beside an open chain is kept as its own.
+     */
+    private fun unsaidBesideHeld(held: Proposition, unsaid: Proposition, repository: PropositionRepository, alsoLive: List<Proposition>): Any {
+        val live = LiveStandings.of(
+            repository.query(PropositionQuery(contextId = unsaid.contextId, statuses = setOf(PropositionStatus.ACTIVE))) + alsoLive,
+        )
+        return if (live.mayFoldInto(unsaid, held)) {
+            mergeOrChain(held, unsaid, identical = true)
+        } else {
+            retrieveAndFastPath(unsaid, repository, alsoLive)
+        }
+    }
+
+    /**
      * Stores a standing change as its own proposition linked to the stored one, as [standingResolver]
      * decides (see [chainStandingChange]). The stored standing is never changed.
      *
@@ -355,13 +389,13 @@ data class LlmPropositionReviser(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
-        // 1. Canonical text dedup within the batch. The same words said as proposed and then as agreed
-        // are a chain, not a duplicate; the same words said again in a standing already said, or with
-        // none said, are.
-        val seen = mutableMapOf<String, MutableSet<PropositionStanding?>>()
+        // 1. Canonical text dedup within the batch. The same words said again in a standing already
+        // said, or with none after none, are a duplicate. The same words in another standing are a
+        // chain, and the same words with none after a stated one go to the rule for no standing below,
+        // which sees the store as well as the batch.
+        val seen = mutableMapOf<String, MutableSet<String>>()
         val deduped = propositions.filter {
-            val said = seen.getOrPut(canonicalize(it.text)) { mutableSetOf() }
-            (said.isEmpty() || it.standing != null) && said.add(it.standing)
+            seen.getOrPut(canonicalize(it.text)) { mutableSetOf() }.add(PropositionStanding.keyOf(it.standing))
         }
         val dropped = propositions.size - deduped.size
         if (dropped > 0) {
@@ -376,18 +410,39 @@ data class LlmPropositionReviser(
         val pending = mutableListOf<Pair<Int, PendingClassification>>()
 
         // A proposition this batch adds is not stored yet, so a later one with the same words and another
-        // standing cannot find it: it is linked here to the one that holds for those words.
+        // standing cannot find it: it is linked here to the one that holds for those words. The batch's
+        // own live propositions also count when the rule for no standing asks whether a chain is open.
         val heldInBatch = mutableMapOf<String, Proposition>()
+        val batchLive = LinkedHashMap<String, Proposition>()
+        fun foldedInBatch(original: Proposition, revised: Proposition, key: String) {
+            if (original.id !in batchLive) return
+            batchLive[original.id] = revised
+            if (heldInBatch[key]?.id == original.id) heldInBatch[key] = revised
+        }
         for ((index, prop) in deduped.withIndex()) {
             val key = canonicalize(prop.text)
-            val outcome = heldInBatch[key]?.let { standingChange(it, prop) } ?: retrieveAndFastPath(prop, inRun)
+            val held = heldInBatch[key]
+            val outcome = when {
+                held == null -> retrieveAndFastPath(prop, inRun, batchLive.values.toList())
+                prop.standing != null -> standingChange(held, prop)
+                else -> unsaidBesideHeld(held, prop, inRun, batchLive.values.toList())
+            }
             when (outcome) {
                 is RevisionResult -> {
                     results.add(index to outcome.also(inRun::record))
                     when (outcome) {
-                        is RevisionResult.New -> heldInBatch[key] = outcome.proposition
-                        is RevisionResult.Contradicted ->
+                        is RevisionResult.New -> {
+                            heldInBatch[key] = outcome.proposition
+                            batchLive[outcome.proposition.id] = outcome.proposition
+                        }
+                        is RevisionResult.Contradicted -> {
                             heldInBatch[key] = if (outcome.new.status == PropositionStatus.SUPERSEDED) outcome.original else outcome.new
+                            batchLive[outcome.new.id] = outcome.new
+                            if (outcome.original.id in batchLive) batchLive[outcome.original.id] = outcome.original
+                        }
+                        // Folded into a proposition this batch added: later ones build on the copy.
+                        is RevisionResult.Merged -> foldedInBatch(outcome.original, outcome.revised, key)
+                        is RevisionResult.Reinforced -> foldedInBatch(outcome.original, outcome.revised, key)
                         else -> Unit
                     }
                 }
@@ -402,7 +457,7 @@ data class LlmPropositionReviser(
                 pending.size, deduped.size, classifyBatchSize
             )
             val pendingItems = pending.map { it.second }
-            val batchResults = classifyBatch(pendingItems, inRun)
+            val batchResults = classifyBatch(pendingItems, inRun, batchLive.values.toList())
             for ((i, result) in batchResults.withIndex()) {
                 results.add(pending[i].first to result)
             }
@@ -419,6 +474,7 @@ data class LlmPropositionReviser(
     internal fun retrieveAndFastPath(
         newProposition: Proposition,
         repository: PropositionRepository,
+        alsoLive: List<Proposition> = emptyList(),
     ): Any {
         // Fast path 1: exact canonical text match — runs before vector search
         // because it's cheaper (no embedding call) and catches duplicates that
@@ -430,11 +486,18 @@ data class LlmPropositionReviser(
                 statuses = setOf(PropositionStatus.ACTIVE),
             )
         )
-        val canonicalMatch = contextProps.filter { canonicalize(it.text) == newCanonical }.sameStandingFirst(newProposition) { it }
+        val live = LiveStandings.of(contextProps + alsoLive)
+        val canonicalMatches = contextProps.filter { canonicalize(it.text) == newCanonical }
+        val canonicalMatch = canonicalMatches.filter { mayJoin(newProposition, it, live) }.sameStandingFirst(newProposition) { it }
         if (canonicalMatch != null) {
             val original = repository.findById(canonicalMatch.id) ?: canonicalMatch
             logger.debug("Canonical text match: {}", newProposition.text.take(60))
             return mergeOrChain(original, newProposition, identical = true)
+        }
+        if (canonicalMatches.isNotEmpty()) {
+            // The same words, said with no standing, beside an open chain of standings: it joins no side.
+            logger.debug("No standing said beside an open chain; kept as its own: {}", newProposition.text.take(60))
+            return RevisionResult.New(scoreAndCache(newProposition))
         }
 
         // Fast path 2: vector similarity search
@@ -461,7 +524,9 @@ data class LlmPropositionReviser(
         )
 
         // Fast path 3: auto-merge at high embedding similarity
-        val topCandidate = similarWithScores.filter { it.score >= autoMergeThreshold }.sameStandingFirst(newProposition) { it.match }
+        val topCandidate = similarWithScores
+            .filter { it.score >= autoMergeThreshold && mayJoin(newProposition, it.match, live) }
+            .sameStandingFirst(newProposition) { it.match }
         if (topCandidate != null) {
             val original = repository.findById(topCandidate.match.id) ?: topCandidate.match
             logger.debug(
@@ -505,6 +570,7 @@ data class LlmPropositionReviser(
     internal fun classifyBatch(
         items: List<PendingClassification>,
         repository: PropositionRepository,
+        alsoLive: List<Proposition> = emptyList(),
     ): List<RevisionResult> {
         if (items.isEmpty()) return emptyList()
 
@@ -512,7 +578,7 @@ data class LlmPropositionReviser(
         if (items.size == 1) {
             val item = items.first()
             val classified = classify(item.newProposition, item.candidates)
-            return listOf(classifiedToResult(item.newProposition, classified, repository).also { recordInRun(repository, it) })
+            return listOf(classifiedToResult(item.newProposition, classified, repository, alsoLive).also { recordInRun(repository, it) })
         }
 
         val allResults = mutableListOf<RevisionResult>()
@@ -581,7 +647,7 @@ data class LlmPropositionReviser(
                     )
                 }
 
-                allResults.add(classifiedToResult(item.newProposition, classified, repository).also { recordInRun(repository, it) })
+                allResults.add(classifiedToResult(item.newProposition, classified, repository, alsoLive).also { recordInRun(repository, it) })
             }
         }
 
@@ -621,6 +687,7 @@ data class LlmPropositionReviser(
         newProposition: Proposition,
         candidateClassifications: List<ClassifiedProposition>,
         repository: PropositionRepository,
+        alsoLive: List<Proposition> = emptyList(),
     ): RevisionResult {
         // A candidate was active when it was retrieved. An earlier result in the same run may have
         // contradicted or superseded it since, and then it is no longer a candidate.
@@ -629,10 +696,19 @@ data class LlmPropositionReviser(
         } else {
             candidateClassifications
         }
-        val identical = classified.filter { it.relation == PropositionRelation.IDENTICAL }.sameStandingFirst(newProposition) { it.proposition }
+        // A proposition that says no standing joins a stated one only as the rule for no standing allows.
+        val live = if (newProposition.standing == null && classified.any { it.proposition.standing != null }) {
+            LiveStandings.of(
+                repository.query(PropositionQuery(contextId = newProposition.contextId, statuses = setOf(PropositionStatus.ACTIVE))) + alsoLive,
+            )
+        } else {
+            null
+        }
+        val joinable = if (live == null) classified else classified.filter { mayJoin(newProposition, it.proposition, live) }
+        val identical = joinable.filter { it.relation == PropositionRelation.IDENTICAL }.sameStandingFirst(newProposition) { it.proposition }
         val contradictory = classified.find { it.relation == PropositionRelation.CONTRADICTORY }
         val generalizes = classified.filter { it.relation == PropositionRelation.GENERALIZES }
-        val mostSimilar = classified
+        val mostSimilar = joinable
             .filter { it.relation == PropositionRelation.SIMILAR && it.similarity >= minSimilarityForReinforce }
             .sortedByDescending { it.similarity }
             .sameStandingFirst(newProposition) { it.proposition }

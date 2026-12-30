@@ -16,7 +16,7 @@
 package com.embabel.dice.projection.memory.collector
 
 import com.embabel.dice.proposition.Proposition
-import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.LiveStandings
 import com.embabel.dice.spi.CollectorSignalScore
 
 /**
@@ -53,23 +53,27 @@ internal fun jaccard(a: Set<*>, b: Set<*>): Double {
 }
 
 /**
- * Whether two propositions may be folded as one claim by the duplicate sweep: only when their
- * standings agree, by [com.embabel.dice.proposition.PropositionStanding.keyOf], the key the graph
- * store's dedup uses too. The same words proposed and agreed are two claims while both are live;
- * once a standing chain supersedes one of them, it is no longer a sweep candidate (the sweep reads
- * ACTIVE propositions only), so it keeps its standing and its link.
+ * Whether two propositions may be folded as one claim by the duplicate sweep: when their standings
+ * agree, by [com.embabel.dice.proposition.PropositionStanding.keyOf], the key the graph store's dedup
+ * uses too, or when one says none and [live] lets it support the other ([LiveStandings.sameClaim]).
+ * The same words proposed and agreed are two claims while both are live; once a standing chain
+ * supersedes one of them, it is no longer a sweep candidate (the sweep reads ACTIVE propositions
+ * only), so it keeps its standing and its link.
+ *
+ * @param live the live standings of the sweep's candidates
  */
-internal fun sameStanding(a: Proposition, b: Proposition): Boolean =
-    PropositionStanding.keyOf(a.standing) == PropositionStanding.keyOf(b.standing)
+internal fun sameStanding(a: Proposition, b: Proposition, live: LiveStandings): Boolean = live.sameClaim(a, b)
 
 /**
- * A zero-weight veto for a pair whose standings differ, or null when they agree. Built in to both
- * duplicate strategies rather than offered as a scorer, so no configuration can fold two claims.
- * Zero weight, like [PolarityVetoSignalScorer]'s, so the recorded score still shows what the other
- * signals thought of the pair.
+ * A zero-weight veto for a pair that are not one claim ([sameStanding]), or null when they are. Built
+ * in to both duplicate strategies rather than offered as a scorer, so no configuration can fold two
+ * claims. Zero weight, like [PolarityVetoSignalScorer]'s, so the recorded score still shows what the
+ * other signals thought of the pair.
+ *
+ * @param live the live standings of the sweep's candidates
  */
-internal fun standingVeto(a: Proposition, b: Proposition): CollectorSignalScore? =
-    if (sameStanding(a, b)) {
+internal fun standingVeto(a: Proposition, b: Proposition, live: LiveStandings): CollectorSignalScore? =
+    if (sameStanding(a, b, live)) {
         null
     } else {
         CollectorSignalScore(
@@ -77,7 +81,11 @@ internal fun standingVeto(a: Proposition, b: Proposition): CollectorSignalScore?
             score = 0.0,
             weight = 0.0,
             veto = true,
-            explanation = "different standings: ${standingWord(a)} and ${standingWord(b)}",
+            explanation = if (a.standing == null || b.standing == null) {
+                "no standing said beside an open chain: ${standingWord(a)} and ${standingWord(b)}"
+            } else {
+                "different standings: ${standingWord(a)} and ${standingWord(b)}"
+            },
         )
     }
 

@@ -132,13 +132,15 @@ class StandingDuplicateSweepTest {
 
     @ParameterizedTest
     @EnumSource(Strategy::class)
-    fun `the same words said with a standing and without one are two claims`(kind: Strategy) {
+    fun `the same words said without a standing fold into the one standing said, which survives`(kind: Strategy) {
         val change = told(null, PropositionStanding.PROPOSED)
 
         sweep(kind)
 
-        assertThat(stored(change.original).status).isEqualTo(PropositionStatus.ACTIVE)
+        assertThat(stored(change.original).status).isEqualTo(PropositionStatus.STALE)
         assertThat(stored(change.new).status).isEqualTo(PropositionStatus.ACTIVE)
+        assertThat(stored(change.new).standing).isEqualTo(PropositionStanding.PROPOSED)
+        assertThat(stored(change.new).grounding).containsExactlyInAnyOrder("c1", "c2")
     }
 
     @ParameterizedTest

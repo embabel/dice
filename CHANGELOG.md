@@ -10,6 +10,19 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- A proposition that says no standing now supports the stated claim with its words when that is the
+  only live standing for them. One rule, in the reviser (`revise` and `reviseAll`), both duplicate
+  sweeps (`DuplicateCollectorStrategy`, `MultiSignalCollectorStrategy`) and `DefaultMemoryConsolidator`:
+  an unsaid proposition reinforces or merges into the one `ACTIVE` standing for its words, or into the
+  proposition left holding once a chain collapsed; while a chain is open (two or more `ACTIVE`
+  standings for the same words, a batch's own included) it joins no side and is kept as its own, or
+  folds only with others that say none. Before, the reviser folded it into whichever stated match came
+  first, even one side of an open chain, `reviseAll` dropped it as a duplicate of the batch's stated
+  one, and the sweep and consolidation kept it apart from every stated one. In the sweep it joins one
+  standing at most and a stated member survives the fold; a consolidation merge keeps the stated
+  standing. Stated against stated is unchanged. **Compatibility: behavioral.** Nothing to change; a
+  sweep or consolidation now folds unsaid propositions it used to keep beside a lone standing.
+
 - Session consolidation treats propositions with different standings as different claims.
   `DefaultMemoryConsolidator` (behind `SessionConsolidationPass` and
   `DefaultMemoryMaintenanceOrchestrator`) matched a session proposition against stored ones by text
@@ -24,9 +37,8 @@ and the consumer PRs that deliver it).
   propositions are now taken in the order they were said (`observedAt`, else `validFrom`, else the
   content revision; ties in list order), so `promoted`, `discarded` and `merged` follow that
   order. The propositions to save are in the new `ConsolidationResult.standingChanges`, counted in
-  `storedCount` and saved by both callers. Similar words in another standing, or the same words
-  with no standing beside a stated one, are kept as their own proposition, promoted or discarded as
-  before. Same standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive; binary for Kotlin `copy`.** Java
+  `storedCount` and saved by both callers. Similar words in another standing are kept as their own
+  proposition, promoted or discarded as before (for no standing said, see the entry above). Same standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive; binary for Kotlin `copy`.** Java
   constructors of `DefaultMemoryConsolidator` and `ConsolidationResult` are kept; a custom caller of
   `consolidate` that saves the result itself should also save `standingChanges`. Kotlin code compiled
   against `ConsolidationResult.copy` must be recompiled (the source is unchanged).
@@ -35,8 +47,8 @@ and the consumer PRs that deliver it).
   `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` used to fold the same words
   proposed and agreed into one when a `StandingChangeResolver` (`DEFAULT` among them) left the change
   open with both `ACTIVE`, retiring one side and moving its evidence onto the other. Now two
-  propositions whose standings differ are never folded while both are `ACTIVE`, and neither are the
-  same words with a standing and without one. Same standing, or none on either side, folds as before.
+  propositions whose standings differ are never folded while both are `ACTIVE` (for no standing
+  said, see the first entry). Same standing, or none on both sides, folds as before.
   Once a chain has collapsed them, one `SUPERSEDED`, the superseded one is no sweep candidate, so it
   keeps its standing and link, and the holder may still fold with others of its own standing. Each
   strategy records an edge between standings as vetoed, by a zero-weight `standing` signal built in

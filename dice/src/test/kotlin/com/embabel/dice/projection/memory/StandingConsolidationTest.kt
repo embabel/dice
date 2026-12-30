@@ -178,14 +178,15 @@ class StandingConsolidationTest {
     }
 
     @Test
-    fun `the same words with no standing are kept apart from a stated one in either direction`() {
+    fun `the same words with no standing support the one stated, and a standing said after none is a change`() {
         val stated = proposition("stated", PropositionStanding.AGREED)
         val unsaid = proposition("unsaid", null)
 
         val sessionUnsaid = DefaultMemoryConsolidator().consolidate(listOf(unsaid), listOf(stated))
-        assertEquals(emptyList<Proposition>(), sessionUnsaid.reinforced)
+        assertEquals(listOf("stated"), sessionUnsaid.reinforced.map { it.id }, "the only live standing for the words")
+        assertEquals(PropositionStanding.AGREED, sessionUnsaid.reinforced.single().standing)
         assertEquals(emptyList<Proposition>(), sessionUnsaid.standingChanges, "no standing said, so no standing changed")
-        assertEquals(listOf("unsaid"), sessionUnsaid.promoted.map { it.id })
+        assertEquals(emptyList<Proposition>(), sessionUnsaid.promoted)
 
         val sessionStated = DefaultMemoryConsolidator().consolidate(listOf(stated), listOf(unsaid))
         assertEquals(emptyList<Proposition>(), sessionStated.reinforced)

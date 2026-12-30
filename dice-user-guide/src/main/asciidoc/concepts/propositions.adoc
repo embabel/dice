@@ -145,8 +145,9 @@ the application's own (see <<concepts-standing-words>>); mail's seven are the de
 never changed in place. When a new proposition says the same thing as a stored one (a canonical match, an auto-merge, or
 an IDENTICAL or SIMILAR classification) but says a different standing, it is not a reinforcement: the
 reviser stores it as its own proposition, linked to the stored one, so the chain keeps every standing
-with its source and time. A new proposition that says no standing, or the same one, reinforces as
-before; where several stored propositions match, one with its own standing is taken first.
+with its source and time. A new proposition that says the same standing reinforces as before; one
+that says none follows the rule in <<concepts-no-standing-said>>. Where several stored propositions
+match, one with its own standing is taken first.
 
 The link is a `RevisionResult.Contradicted`, and which side holds is a strategy,
 `StandingChangeResolver`, given to `LlmPropositionReviser.withStandingResolver(...)`:
@@ -194,10 +195,10 @@ retires the weaker side and records why under the same key, or by a person.
 Propositions with different standings are different claims, and the duplicate sweep keeps them
 apart. `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` never fold two propositions
 whose standings differ, however alike their words: "Jonas proposes Malerbetrieb Nord" and the same
-words agreed both stay `ACTIVE` while a change is open, and so do the same words said with a standing
-and without one. Each strategy records such a pair's edge in its trace as vetoed by a `standing`
-signal, whatever other signals are configured. The same standing, or none on either side, folds as
-before. Only once a chain has collapsed them, one `SUPERSEDED` by the other, is there one claim left:
+words agreed both stay `ACTIVE` while a change is open. Each strategy records such a pair's edge in
+its trace as vetoed by a `standing` signal, whatever other signals are configured. The same standing,
+or none on both sides, folds as before; one that says none beside a stated one follows the rule in
+<<concepts-no-standing-said>>. Only once a chain has collapsed them, one `SUPERSEDED` by the other, is there one claim left:
 the sweep reads `ACTIVE` propositions only, so the superseded one keeps its standing and its link and
 is never merged into the one that holds, which may still fold with others of its own standing.
 `PropositionStanding.keyOf(standing)` (the name, or `-` for none) is the one key that says which
@@ -212,9 +213,29 @@ the `StandingChangeResolver` given to `DefaultMemoryConsolidator(..., standingRe
 left open, when none is given), and returned in `ConsolidationResult.standingChanges` with any stored
 proposition the change superseded or linked. Similar words in another standing are kept as their own
 proposition, promoted or discarded as any other. A session proposition with no standing changes no
-stored standing, so it too is kept as its own beside the same words stated. A session's propositions
+stored standing; whether it reinforces a stated one is the rule in <<concepts-no-standing-said>>, and a
+merge of the two keeps the stated standing. A session's propositions
 are taken in the order they were said (`observedAt`, else `validFrom`, else the content revision), so
 a chain of standing changes in one session comes out the same whatever order they are listed in.
+
+[[concepts-no-standing-said]]
+===== No standing said
+
+Most statements say no standing: "Jonas Weber prefers Malerbetrieb Nord" is neither asked nor agreed.
+Such a proposition never changes a standing, and one rule decides whether it joins a stated one with
+the same words, the same in the reviser (single and batch), the duplicate sweep (both strategies) and
+session consolidation:
+
+* When that stated proposition is the only live (`ACTIVE`) standing for its words, the unsaid one
+supports it: it reinforces or merges into it, and the standing stays. This is also the case once a
+chain has collapsed, one standing `SUPERSEDED`: the unsaid one joins the proposition left holding.
+* While a chain is open, two or more `ACTIVE` standings for the same words, it joins no side: it may
+still fold with another proposition that says none, and is otherwise kept as its own. Which side it
+supports is a question the chain has not answered yet.
+
+A stated proposition with the same words as a stored unsaid one is a standing change, as before, and
+two stated ones are compared by their standings alone. In the sweep, an unsaid proposition joins one
+standing at most, so it never bridges two, and a stated member survives the fold.
 
 [[concepts-standing-words]]
 ===== Standing words of your own
