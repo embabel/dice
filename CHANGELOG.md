@@ -22,11 +22,11 @@ and the consumer PRs that deliver it).
   parameter `standingResolver` (default `StandingChangeResolver.DEFAULT`, left open), pins respected,
   and further standings of those words in the same session linked to the one left holding. Session
   propositions are now taken in the order they were said (`observedAt`, else `validFrom`, else the
-  content revision; ties in list order), so `promoted` and `merged` follow that order. The
-  propositions to save are in the new `ConsolidationResult.standingChanges`, counted in `storedCount`
-  and saved by both callers. Similar words in another standing, or the same words with no standing
-  beside a stated one, are kept as their own proposition, promoted or discarded as before. Same
-  standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive; binary for Kotlin `copy`.** Java
+  content revision; ties in list order), so `promoted`, `discarded` and `merged` follow that
+  order. The propositions to save are in the new `ConsolidationResult.standingChanges`, counted in
+  `storedCount` and saved by both callers. Similar words in another standing, or the same words
+  with no standing beside a stated one, are kept as their own proposition, promoted or discarded as
+  before. Same standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive; binary for Kotlin `copy`.** Java
   constructors of `DefaultMemoryConsolidator` and `ConsolidationResult` are kept; a custom caller of
   `consolidate` that saves the result itself should also save `standingChanges`. Kotlin code compiled
   against `ConsolidationResult.copy` must be recompiled (the source is unchanged).

@@ -277,6 +277,19 @@ class StandingConsolidationTest {
     }
 
     @Test
+    fun `promoted and discarded come back in the order the propositions were said, not the list order`() {
+        val first = proposition("first", PropositionStanding.PROPOSED, text = "Jonas paints the hall", observedAt = Instant.parse("2026-12-01T00:00:00Z"))
+        val second = proposition("second", null, text = "Jonas paints the stairs", observedAt = Instant.parse("2026-12-02T00:00:00Z"))
+        val lowFirst = proposition("lowFirst", null, text = "Jonas likes blue", confidence = 0.1, observedAt = Instant.parse("2026-12-01T00:00:00Z"))
+        val lowSecond = proposition("lowSecond", null, text = "Jonas likes green", confidence = 0.1, observedAt = Instant.parse("2026-12-02T00:00:00Z"))
+
+        val result = DefaultMemoryConsolidator().consolidate(listOf(lowSecond, second, lowFirst, first), emptyList())
+
+        assertEquals(listOf("first", "second"), result.promoted.map { it.id })
+        assertEquals(listOf("lowFirst", "lowSecond"), result.discarded.map { it.id })
+    }
+
+    @Test
     fun `the session consolidation pass saves both sides of a standing change`() {
         val stored = proposition("stored", PropositionStanding.PROPOSED, observedAt = Instant.parse("2026-12-01T00:00:00Z"))
         val session = proposition("session", PropositionStanding.AGREED, observedAt = Instant.parse("2026-12-02T00:00:00Z"))
