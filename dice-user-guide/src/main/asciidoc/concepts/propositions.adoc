@@ -209,7 +209,9 @@ the `StandingChangeResolver` given to `DefaultMemoryConsolidator(..., standingRe
 left open, when none is given), and returned in `ConsolidationResult.standingChanges` with any stored
 proposition the change superseded or linked. Similar words in another standing are kept as their own
 proposition, promoted or discarded as any other. A session proposition with no standing changes no
-stored standing, so it too is kept as its own beside the same words stated.
+stored standing, so it too is kept as its own beside the same words stated. A session's propositions
+are taken in the order they were said (`observedAt`, else `validFrom`, else the content revision), so
+a chain of standing changes in one session comes out the same whatever order they are listed in.
 
 ===== The agreement loop
 

@@ -117,7 +117,9 @@ data class PropositionMerge(
  * those words in further standings are each linked to the one left holding. Any other session
  * proposition of another standing is kept as its own: promoted or discarded as above. A session
  * proposition that says no standing never changes a stored one's standing, so with the same words as
- * a stored one that says a standing it, too, is kept as its own.
+ * a stored one that says a standing it, too, is kept as its own. Session propositions are taken in the
+ * order they were said (`temporal.observedAt`, else `temporal.validFrom`, else their content revision;
+ * ties in list order), so a chain of standing changes comes out the same whatever order they are listed in.
  *
  * @param promotionThreshold 0.0 or greater. A value above 1.0 never promotes.
  * @param similarityThreshold 0.0 or greater. A value above 1.0 never matches.
@@ -167,7 +169,9 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
         // For words a standing change linked in this call, the id of the proposition left holding.
         val holding = HashMap<String, String>()
 
-        for (sessionProp in sessionPropositions) {
+        // Taken in the order they were said, so a chain of standing changes in one batch comes out
+        // the same whatever order the caller lists them in. The sort is stable: ties keep list order.
+        for (sessionProp in sessionPropositions.sortedBy { StandingChangeResolver.timeOf(it) }) {
             // Only a stored proposition of the same standing is the same claim.
             val claim = PropositionStanding.keyOf(sessionProp.standing)
             val sameClaim = existingPropositions.filter {

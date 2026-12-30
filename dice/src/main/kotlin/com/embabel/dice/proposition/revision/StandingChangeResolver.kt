@@ -257,7 +257,8 @@ fun interface StandingChangeResolver {
 
         private fun wordOf(p: Proposition): String = p.standing?.word ?: "unsaid"
 
-        private fun timeOf(p: Proposition): Instant =
+        /** When [p] was said: its `temporal.observedAt`, else its `temporal.validFrom`, else its content revision. */
+        internal fun timeOf(p: Proposition): Instant =
             p.temporal?.observedAt ?: p.temporal?.validFrom ?: p.contentRevised
     }
 }

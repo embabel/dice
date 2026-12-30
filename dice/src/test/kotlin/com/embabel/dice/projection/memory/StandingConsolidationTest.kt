@@ -240,8 +240,12 @@ class StandingConsolidationTest {
     @Test
     fun `a merge with a stored proposition a standing change superseded is born active, without its links`() {
         val stored = proposition("stored", PropositionStanding.PROPOSED, confidence = 0.9, observedAt = Instant.parse("2026-12-01T00:00:00Z"))
-        // Similar enough to merge with the stored one in its own standing (0.86), not the same words.
-        val similar = proposition("similar", PropositionStanding.PROPOSED, text = "Jonas goes with Malerbetrieb Nord GmbH")
+        // Similar enough to merge with the stored one in its own standing (0.86), not the same words;
+        // said before the agreement, so it meets the stored one while that is still live.
+        val similar = proposition(
+            "similar", PropositionStanding.PROPOSED, text = "Jonas goes with Malerbetrieb Nord GmbH",
+            observedAt = Instant.parse("2026-12-01T12:00:00Z"),
+        )
         val agreed = proposition("agreed", PropositionStanding.AGREED, observedAt = Instant.parse("2026-12-02T00:00:00Z"))
 
         val result = DefaultMemoryConsolidator(standingResolver = StandingChangeResolver.NEWEST)
@@ -252,6 +256,24 @@ class StandingConsolidationTest {
         assertEquals(PropositionStatus.ACTIVE, merge.status, "the merge is a live claim of its own")
         assertEquals(emptyList<String>(), merge.supersedes())
         assertEquals(emptyList<String>(), merge.contradicts())
+    }
+
+    @Test
+    fun `a session's propositions are taken in the order they were said, whatever the list order`() {
+        val stored = proposition("stored", PropositionStanding.PROPOSED, observedAt = Instant.parse("2026-12-01T00:00:00Z"))
+        val agreed = proposition("agreed", PropositionStanding.AGREED, observedAt = Instant.parse("2026-12-02T00:00:00Z"))
+        val proposedAgain = proposition("again", PropositionStanding.PROPOSED, observedAt = Instant.parse("2026-12-03T00:00:00Z"))
+        val consolidator = DefaultMemoryConsolidator(standingResolver = StandingChangeResolver.NEWEST)
+
+        for (batch in listOf(listOf(agreed, proposedAgain), listOf(proposedAgain, agreed))) {
+            val result = consolidator.consolidate(batch, listOf(stored))
+
+            val byId = result.standingChanges.associateBy { it.id }
+            assertEquals(setOf("stored", "agreed", "again"), byId.keys, "batch ${batch.map { it.id }}")
+            assertEquals(emptyList<Proposition>(), result.reinforced, "batch ${batch.map { it.id }}")
+            assertEquals(PropositionStatus.ACTIVE, byId.getValue("again").status, "batch ${batch.map { it.id }}")
+            assertEquals(listOf("agreed"), byId.getValue("again").supersedes(), "batch ${batch.map { it.id }}")
+        }
     }
 
     @Test
