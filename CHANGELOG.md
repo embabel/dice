@@ -273,8 +273,8 @@ and the consumer PRs that deliver it).
   format fills it (it no longer puts the standing word in `reasoning`). The graph store keeps it as a
   `standing` node property by name; a node without one, or with a name this version does not know,
   reads as null. The JSON file store writes it only when set, so a file without standings is
-  written byte for byte as before, and reads a name it does not know as null too. A merge or
-  reinforcement keeps the stored standing, or takes the new proposition's when none was said; the
+  written byte for byte as before, and reads a name it does not know as null too. A reinforcement
+  never changes a stored standing; the
   reviser's classifier is shown the standing when a proposition has no reasoning, as it was shown
   the small-model format's standing word before. `AbstractPropositionStoreContractTest` checks that it round-trips.
   **Compatibility: additive.** No migration. `SuggestedProposition.standing` is left out of the

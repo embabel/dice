@@ -48,17 +48,15 @@ class StandingRevisionTest {
     )
 
     @Test
-    fun `a reinforcement keeps a stored standing and takes the evidence's when none was said`() {
+    fun `a reinforcement never changes a stored standing`() {
         val text = "Jonas Weber schlägt Malerbetrieb Nord vor."
         val proposed = proposition(text, PropositionStanding.PROPOSED, "c1")
         assertThat(reinforce(proposed, proposition(text, PropositionStanding.AGREED, "c2"), rule).standing)
             .isEqualTo(PropositionStanding.PROPOSED)
         assertThat(reinforce(proposed, proposition(text, null, "c2"), rule).standing)
             .isEqualTo(PropositionStanding.PROPOSED)
-
-        val filled = reinforce(proposition(text, null, "c1"), proposition(text, PropositionStanding.PROPOSED, "c2"), rule)
-        assertThat(filled.standing).isEqualTo(PropositionStanding.PROPOSED)
-        assertThat(filled.lastContentRevision).isEqualTo(filled.contentRevised)
+        assertThat(reinforce(proposition(text, null, "c1"), proposition(text, PropositionStanding.PROPOSED, "c2"), rule).standing)
+            .isNull()
     }
 
     @Test
