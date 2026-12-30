@@ -17,6 +17,9 @@ package com.embabel.dice.proposition
 
 import com.fasterxml.jackson.annotation.JsonCreator
 import org.jetbrains.annotations.ApiStatus
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
 import java.util.Locale
 
 /**
@@ -80,4 +83,15 @@ enum class PropositionStanding {
         fun fromJson(word: String): PropositionStanding =
             requireNotNull(of(word)) { "Not a standing: $word" }
     }
+}
+
+/**
+ * Reads a stored [Proposition.standing] as leniently as [PropositionStanding.of]. A word this version
+ * does not know (written by a later one) reads as null, unsaid, so one proposition cannot stop a
+ * store from opening; the graph store reads its node property the same way. A model's answer is
+ * still read strictly, by [PropositionStanding.fromJson].
+ */
+internal class StoredStandingDeserializer : ValueDeserializer<PropositionStanding?>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PropositionStanding? =
+        PropositionStanding.of(p.valueAsString)
 }

@@ -40,8 +40,9 @@ internal class ReinforcementRule(
  * The evidence's grounding, provenance entries and source ids are folded in with
  * [Proposition.absorbEvidence]. The stored proposition's own id is never folded into its source
  * ids. The reinforce count goes up by one for new evidence. Confidence never goes below the
- * stored value. One instant is stamped on both the content and metadata revision times. A content
- * revision is recorded only when the confidence changes.
+ * stored value. The stored standing is kept, or the evidence's taken when none was said. One instant
+ * is stamped on both the content and metadata revision times. A content revision is recorded only
+ * when the confidence or the standing changes.
  *
  * The stored proposition comes back as it is in two cases. The evidence has the same id, or the
  * evidence names a source and the stored proposition already holds all of it. A source is a
@@ -73,8 +74,12 @@ internal fun reinforce(existing: Proposition, evidence: Proposition, rule: Reinf
         contentRevised = now,
         metadataRevised = now,
         lastAccessed = if (rule.touchLastAccessed) now else existing.lastAccessed,
+        // A stored standing is kept: the classifier matched the claims, not where they stand. One
+        // never said (stored before standings, or by an extraction that does not ask) takes the evidence's.
+        standing = existing.standing ?: evidence.standing,
     )
-    return if (confidence != existing.confidence) ContentRevisions.record(reinforced, now) else reinforced
+    val changed = confidence != existing.confidence || reinforced.standing != existing.standing
+    return if (changed) ContentRevisions.record(reinforced, now) else reinforced
 }
 
 /**

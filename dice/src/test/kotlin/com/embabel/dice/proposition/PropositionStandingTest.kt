@@ -72,6 +72,15 @@ class PropositionStandingTest {
     }
 
     @Test
+    fun `a stored standing this version does not know reads as unsaid, not as an error`() {
+        val json = diceJsonMapper().writeValueAsString(proposed).replace("\"PROPOSED\"", "\"SUPERSEDED_BY_VOTE\"")
+        assertThat(diceFileJsonMapper().readValue(json, Proposition::class.java).standing).isNull()
+        assertThat(diceJsonMapper().readValue(json, Proposition::class.java).standing).isNull()
+        val lenient = json.replace("\"SUPERSEDED_BY_VOTE\"", "\"under review\"")
+        assertThat(diceFileJsonMapper().readValue(lenient, Proposition::class.java).standing).isEqualTo(PropositionStanding.UNDER_REVIEW)
+    }
+
+    @Test
     fun `the Java factory takes a standing`() {
         val now = Instant.now()
         val p = Proposition.create(

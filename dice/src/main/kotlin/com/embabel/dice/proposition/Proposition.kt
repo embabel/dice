@@ -21,6 +21,7 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.embabel.agent.core.ContextId
 import com.embabel.agent.rag.model.Retrievable
+import tools.jackson.databind.annotation.JsonDeserialize
 import com.embabel.common.core.types.ZeroToOne
 import com.embabel.dice.common.DiceMetadataKeys
 import com.embabel.dice.provenance.ProvenanceEntry
@@ -147,9 +148,11 @@ data class Proposition(
     override val uri: String? = null,
     val temporal: TemporalMetadata? = null,
     val provenanceEntries: List<ProvenanceEntry> = emptyList(),
-    // Left out of the JSON when null, so a stored file without standings is written as before.
+    // Left out of the JSON when null, so a stored file without standings is written as before. An
+    // unknown word reads as null, so a file a later version wrote still opens.
     @get:ApiStatus.Experimental
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @field:JsonDeserialize(using = StoredStandingDeserializer::class)
     val standing: PropositionStanding? = null,
 ) : Derivation, ReferencesEntities, Retrievable {
 

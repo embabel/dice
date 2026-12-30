@@ -221,6 +221,7 @@ data class PropositionDto(
     val status: PropositionStatus,
     val action: String? = null,
     /** Where what it says stands; left out of the JSON when unsaid. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val standing: PropositionStanding? = null,
 ) {
     companion object {

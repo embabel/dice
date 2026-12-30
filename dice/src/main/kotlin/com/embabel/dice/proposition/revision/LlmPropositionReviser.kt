@@ -426,7 +426,7 @@ data class LlmPropositionReviser(
                     "newProposition" to mapOf(
                         "text" to item.newProposition.text,
                         "confidence" to item.newProposition.confidence,
-                        "reasoning" to (item.newProposition.reasoning ?: "N/A"),
+                        "reasoning" to (item.newProposition.reasoning ?: item.newProposition.standing?.word ?: "N/A"),
                     ),
                     "candidates" to item.candidates.mapIndexed { idx, p ->
                         mapOf(
@@ -651,7 +651,7 @@ data class LlmPropositionReviser(
                     "newProposition" to mapOf(
                         "text" to newProposition.text,
                         "confidence" to newProposition.confidence,
-                        "reasoning" to (newProposition.reasoning ?: "N/A"),
+                        "reasoning" to (newProposition.reasoning ?: newProposition.standing?.word ?: "N/A"),
                     ),
                     "candidates" to candidateData,
                 )
