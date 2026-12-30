@@ -302,12 +302,17 @@ worse propositions.
 With Spring Boot, `dice-storage-autoconfigure` builds the assembly from beans, each replaceable:
 
 ```properties
-embabel.dice.extraction.assembly=small-model          # or default (the default)
-embabel.dice.extraction.llm=local-small                # optional: also build an LlmPropositionExtractor
+# default (the default) or small-model
+embabel.dice.extraction.assembly=small-model
+# optional: also build an LlmPropositionExtractor
+embabel.dice.extraction.llm=local-small
 embabel.dice.extraction.small-model.turns-before=2
-embabel.dice.extraction.small-model.language=German    # unset: the source's
-embabel.dice.extraction.checks.numbers-in-source=true  # unset: on for small-model, off for default
-embabel.dice.extraction.verify-requirements=true       # fail startup when the model lacks what the assembly needs
+# unset: the source's
+embabel.dice.extraction.small-model.language=German
+# unset: on for small-model, off for default
+embabel.dice.extraction.checks.numbers-in-source=true
+# fail startup when the model lacks what the assembly needs
+embabel.dice.extraction.verify-requirements=true
 ```
 
 ### Content Deduplication
