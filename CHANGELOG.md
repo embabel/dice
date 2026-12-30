@@ -10,6 +10,29 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- The graph store's exact-text dedup is keyed on `(contextId, text, standing)`, up from
+  `(contextId, text)`, so the same words said in another standing ("Ana asked for Tuesday", then the
+  same words agreed) are saved as a proposition of their own. Before, such a save folded back into
+  the stored proposition, and under `StandingChangeResolver.NEWEST` the original was then saved
+  `SUPERSEDED` with nothing for the claim left `ACTIVE`. The same words in the same standing, or
+  twice with no standing, still fold into one. The database constraint is now
+  `Proposition(contextId, text, standingKey)` (`DrivinePropositionRepository.exactTextConstraintSpec()`),
+  where `standingKey` is a new node property holding the standing's name, or `-` when there is none:
+  no standing has to be a value of its own, and a constraint on the nullable `standing` cannot say
+  that (Neo4j leaves a node without the property out of the constraint, SQLite's unique index takes
+  two nulls as distinct). The in-memory and JSON stores, which never dedup on text, are unchanged.
+  **Compatibility: behavioral.** Upgrade: none needed with `dice-storage-autoconfigure`. Provisioning
+  declares the new constraint, and a startup runner (`drivine.schema.enabled`, on unless set false)
+  drops the old `(contextId, text)` one, which Drivine would otherwise leave in place, refusing the
+  new saves. No data changes: the propositions the old constraint allowed, the new one allows too.
+  A node written before `standingKey` existed is outside the constraint until it is next saved, and
+  the dedup lookup still finds it by its `standing`. A host that declares its own schema declares
+  `exactTextConstraintSpec()` in place of `(contextId, text)` and calls
+  `DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager)` once at startup.
+  World progression on SQLite drops both constraints. `PropositionNode` gains `standingKey`, so Kotlin
+  code calling its constructor or `copy` recompiles. `AbstractPropositionStoreContractTest` saves a
+  standing change in the same words and checks each link is its own proposition.
+
 - Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
   `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned
   and unpinned propositions together. A node with no `pinned` property counts as

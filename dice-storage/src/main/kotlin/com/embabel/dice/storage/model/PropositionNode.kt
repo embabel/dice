@@ -63,6 +63,17 @@ data class PropositionNode(
      */
     val standing: String? = null,
 
+    /**
+     * [standing], or [UNSAID_STANDING_KEY] when there is none: the third property of the exact-text
+     * dedup key `(contextId, text, standingKey)`. Kept beside [standing] because a uniqueness
+     * constraint on a property that can be absent cannot say "two without a standing are the same":
+     * Neo4j leaves a node without one of the key's properties out of the constraint, and SQLite's
+     * unique index takes two nulls as distinct. Written on every save; on a node written before it
+     * existed it reads as the value [standing] gives.
+     */
+    @param:Default
+    val standingKey: String = standing ?: UNSAID_STANDING_KEY,
+
     @param:EmptyWhenAbsent
     val grounding: List<String> = emptyList(),
     @param:EmptyWhenAbsent
@@ -156,3 +167,10 @@ data class PropositionNode(
     @NodeStamp
     val stamp: String? = null,
 )
+
+/**
+ * The [PropositionNode.standingKey] of a proposition with no standing. Not a
+ * [com.embabel.dice.proposition.PropositionStanding] name, which are identifiers, so it cannot be
+ * mistaken for one; and not the empty string, which some SQL stores read as null.
+ */
+internal const val UNSAID_STANDING_KEY = "-"

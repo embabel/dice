@@ -156,23 +156,39 @@ class MyStoreConfiguration {
 ## Dedup as defense in depth
 
 Concurrent chunk extraction is the normal case, and two chunks can independently mint the *same*
-fact — identical `(contextId, text)`. Letting both land would inflate confidence and double-count
+fact — identical `(contextId, text, standing)`. Letting both land would inflate confidence and double-count
 evidence, so the durable backend guards against it in two layers rather than trusting either alone.
 
 The first layer is an application-level **stripe-locked find-then-insert**: a `save()` takes a lock
 keyed on the content, checks for an existing node, and reuses it instead of inserting a twin. That
-catches the common case cheaply within one instance. The second layer is a Neo4j **uniqueness
-constraint** on `(contextId, text)` — a database-enforced backstop for the case the application lock
+catches the common case cheaply within one instance. The second layer is a **uniqueness
+constraint** on `(contextId, text, standingKey)` — a database-enforced backstop for the case the application lock
 can't see, two writers in *different* JVMs racing the same fact. When that constraint fires, `save()`
 catches the violation and falls back to reusing the existing node.
+
+The standing is part of the key because the same words said in another standing are not the same
+fact: "Ana asked for Tuesday" and the same words agreed are a standing change, a proposition of its
+own that `StandingChangeResolver` links to the first. Keyed on text alone, the agreed one folded
+back into the asked one when saved. No standing is a value of its own, so two saves of the same
+words without one still converge. The constraint cannot key on `standing` itself, which is absent
+when unsaid: Neo4j leaves a node without one of a constraint's properties out of it, and SQLite's
+unique index takes two nulls as distinct. So every save also writes `standingKey`, the standing's
+name or `-`, and the constraint is on that.
+
+A store provisioned before standings has a `(contextId, text)` constraint, which Drivine leaves in
+place once no catalog declares it. `dice-storage-autoconfigure` drops it at startup
+(`DrivinePropositionRepository.retireTextOnlyConstraint`), beside Drivine's schema run; a host with
+its own schema calls that itself. Nothing is migrated: what the old key allowed, the wider one allows.
+A node written before `standingKey` existed stays outside the constraint until it is next saved, and
+the dedup lookup, which matches on `standing`, still finds it.
 
 ```mermaid
 flowchart TB
     S["save(proposition)"] --> L["stripe lock on (contextId, text)"]
-    L --> F{"node already exists?"}
+    L --> F{"node with the same text and standing?"}
     F -->|yes| REUSE["reuse it — no twin minted"]
     F -->|no| INS["insert"]
-    INS --> C{"uniqueness constraint<br/>(contextId, text)"}
+    INS --> C{"uniqueness constraint<br/>(contextId, text, standingKey)"}
     C -->|ok| DONE["written"]
     C -->|"violated by cross-JVM race"| REUSE
 ```
@@ -188,7 +204,7 @@ val fact = Proposition(contextId = ContextId("ctx"), text = "Rod visited Sydney"
 val first = repository.save(fact)
 val second = repository.save(fact)
 
-check(first.id == second.id) { "same (contextId, text) must dedup to one node" }
+check(first.id == second.id) { "same (contextId, text, standing) must dedup to one node" }
 ```
 
 ## Two-phase save: authoritative facts, append-only evidence

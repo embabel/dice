@@ -934,7 +934,7 @@ show:
 - With no index on `contextId` at all, the leaf is a label scan and the tenant becomes a filter. The
   finders still plan and still answer, which a hinted statement would not.
 
-The `(contextId, text)` uniqueness constraint does not stand in for the range index: Neo4j will not
+The `(contextId, text, standingKey)` uniqueness constraint does not stand in for the range index: Neo4j will not
 use a composite index for a predicate on only its first property, so a store carrying the dedup
 constraint alone scans. `source queries plan and answer with no index on contextId` pins the second
 plan shape by dropping both.

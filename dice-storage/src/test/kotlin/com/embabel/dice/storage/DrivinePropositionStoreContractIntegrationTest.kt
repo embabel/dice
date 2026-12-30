@@ -26,6 +26,7 @@ import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionStore
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
 import com.embabel.dice.storage.model.PropositionView
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.store.ContextReadScope
 import com.embabel.dice.store.ReadBudget
@@ -41,6 +42,7 @@ import org.drivine.StaleObjectException
 import org.drivine.manager.PersistenceManager
 import org.drivine.manager.StatelessGraphObjectManager
 import org.drivine.manager.load
+import org.drivine.schema.UniquenessConstraintSpec
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -368,6 +370,58 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
 
         assertThrows<StaleObjectException> {
             graphObjectManager.save(loaded, DrivinePropositionRepository.REPLACE_MENTIONS)
+        }
+    }
+
+    private fun said(text: String, standing: PropositionStanding?): Proposition =
+        Proposition.draft("standing-key-ctx", text, 0.9).toProposition().copy(standing = standing)
+
+    @Test
+    fun `the same words in the same standing still fold into the proposition stored`() {
+        val agreed = repository.save(said("Ana agreed to Tuesday", PropositionStanding.AGREED))
+        val again = repository.save(said("Ana agreed to Tuesday", PropositionStanding.AGREED))
+        val unsaid = repository.save(said("Ana and Tuesday", null))
+        val unsaidAgain = repository.save(said("Ana and Tuesday", null))
+
+        assertEquals(agreed.id, again.id)
+        assertEquals(unsaid.id, unsaidAgain.id, "no standing is a value of its own: two saves without one are one")
+        assertEquals(2, repository.query(PropositionQuery.forContextId(ContextId("standing-key-ctx"))).size)
+    }
+
+    @Test
+    fun `a store provisioned with the text-only constraint takes the same words in another standing once provisioned again`() {
+        val constraints = persistenceManager.constraints
+        val textOnly = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
+        val key = DrivinePropositionRepository.exactTextConstraintSpec()
+        // A store as provisioned before standings: the text-only constraint and not the wider one,
+        // and a node written before standingKey existed.
+        constraints.drop(key)
+        constraints.ensure(textOnly)
+        try {
+            val asked = repository.save(said("Ana asked for Tuesday", PropositionStanding.ASKED))
+            persistenceManager.execute(cypherQuery("MATCH (p:Proposition {id: \$id}) REMOVE p.standingKey").bind(mapOf("id" to asked.id)))
+            assertTrue(
+                runCatching { repository.save(said("Ana asked for Tuesday", PropositionStanding.AGREED)) }.isFailure,
+                "the text-only constraint refuses the same words in another standing",
+            )
+
+            // Provisioning again, as dice-storage-autoconfigure does at startup.
+            assertTrue(DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager))
+            constraints.ensure(key)
+
+            assertEquals(null, constraints.find(textOnly))
+            assertTrue(constraints.find(key) != null)
+            val agreed = repository.save(said("Ana asked for Tuesday", PropositionStanding.AGREED))
+            assertTrue(agreed.id != asked.id)
+            assertEquals(PropositionStanding.ASKED, repository.findById(asked.id)?.standing)
+            assertEquals(PropositionStanding.AGREED, repository.findById(agreed.id)?.standing)
+            // The node without standingKey is still found by its standing.
+            assertEquals(asked.id, repository.save(said("Ana asked for Tuesday", PropositionStanding.ASKED)).id)
+            assertFalse(DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager), "nothing left to drop")
+        } finally {
+            repository.clearAll()
+            constraints.drop(textOnly)
+            constraints.ensure(key)
         }
     }
 }

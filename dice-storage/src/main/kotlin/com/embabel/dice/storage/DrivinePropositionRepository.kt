@@ -77,8 +77,8 @@ import java.time.Instant
  * also how they run: the plan seeks that index to produce `p`, and only that tenant's propositions
  * reach the relationship expansion. With no such index the leaf becomes a label scan and the tenant
  * predicate is applied as a filter, so the expansion sees every proposition in the store. The
- * `(contextId, text)` dedup constraint does not stand in for the range index, because Neo4j will not
- * use a composite index for a predicate on only its first property.
+ * `(contextId, text, standingKey)` dedup constraint does not stand in for the range index, because
+ * Neo4j will not use a composite index for a predicate on only its first property.
  *
  * There is deliberately no `USING INDEX` hint. Neo4j resolves hints at planning time and fails the
  * whole query when the named index is absent, and `dice-storage`'s schema is adopter-supplied, so a
@@ -171,7 +171,9 @@ class DrivinePropositionRepository(
     /**
      * Striped locks for save-time exact-text dedup. Bounded (no per-key leak): a proposition's
      * `(contextId|text)` maps to one stripe, so two threads minting the same fact serialise on the
-     * same monitor and the find-then-insert is effectively atomic within this JVM.
+     * same monitor and the find-then-insert is effectively atomic within this JVM. The stripe leaves
+     * the standing out of the dedup key: the same words with two standings share a stripe, which
+     * only serialises them, and a lock coarser than the key is still correct.
      */
     private val dedupLocks: Array<Any> = Array(DEDUP_STRIPES) { Any() }
 
@@ -207,10 +209,12 @@ class DrivinePropositionRepository(
 
     /**
      * Save with exact-text dedup. Parallel chunk extraction mints the same fact as two propositions
-     * with identical `(contextId, text)` but different ids; a bare MERGE-by-id persists both, leaving
-     * duplicate rows. The stripe lock is held across the transaction COMMIT — the find-then-insert
-     * runs inside [txTemplate], which commits before the lock is released — so a concurrent sibling
-     * on the same stripe cannot read pre-commit and slip a duplicate past the existence check.
+     * with identical `(contextId, text, standing)` but different ids; a bare MERGE-by-id persists
+     * both, leaving duplicate rows. The standing is part of the key, and no standing is a value of
+     * its own: the same words said with another standing are a standing change, a proposition of its
+     * own, never folded into the one stored (see [exactTextConstraintSpec]). The stripe lock is
+     * held across the transaction COMMIT — the find-then-insert runs inside [txTemplate], which
+     * commits before the lock is released — so a concurrent sibling on the same stripe cannot read pre-commit and slip a duplicate past the existence check.
      * On SQLite a save inside a caller's Drivine transaction takes no stripe: that transaction
      * already holds the file's write lock, which does the same job.
      *
@@ -218,8 +222,8 @@ class DrivinePropositionRepository(
      *
      * An update to an id already stored always writes to that id — it never redirects to a same-text
      * sibling. If a foreign sibling turns out to be ACTIVE too (only reachable without the
-     * `(contextId, text)` constraint), that's a live duplicate this method won't silently create by
-     * redirecting, but won't collapse either — it logs a WARN naming both ids for the dedup sweep.
+     * `(contextId, text, standingKey)` constraint), that's a live duplicate this method won't
+     * silently create by redirecting, but won't collapse either — it logs a WARN naming both ids for the dedup sweep.
      *
      * Two transaction shapes, because recovery from a uniqueness race needs a transaction the race
      * did not already poison:
@@ -271,9 +275,10 @@ class DrivinePropositionRepository(
                 // Neo4jErrors tells this cross-instance race apart from a real failure by the
                 // driver's own status code, not by the exception's message.
                 if (!Neo4jErrors.isUniquenessViolation(e)) throw e
-                // Cross-instance race: another writer inserted the same (contextId, text) and the DB
-                // (contextId, text) uniqueness constraint rejected ours. The dupe now exists — reuse
-                // it, in a transaction of its own so the failed attempt cannot roll this back.
+                // Cross-instance race: another writer inserted the same (contextId, text, standing) and
+                // the DB (contextId, text, standingKey) uniqueness constraint rejected ours. The dupe
+                // now exists — reuse it, in a transaction of its own so the failed attempt cannot roll
+                // this back.
                 logger.debug("Dedup constraint hit for context {} — reusing existing: '{}'", contextId, text)
                 txTemplate.execute { recoverDuplicate(proposition) } ?: throw e
             }
@@ -284,11 +289,11 @@ class DrivinePropositionRepository(
         val existingId = findDuplicateId(proposition)
         val existing = existingId?.let(::findById)
         val isUpdate = existsById(proposition.id)
-        // A same-text sibling only collapses a brand-new insert (parallel writers minting one fact as
-        // two ids). An in-place update — reinforce, status change, dedup fold — must write to its own
-        // node, never redirect to the sibling and drop the update. The (contextId, text) constraint
-        // normally makes a foreign sibling impossible, so this only bites when it's absent; genuine
-        // inserts skip it.
+        // A sibling with the same text and standing only collapses a brand-new insert (parallel
+        // writers minting one fact as two ids). An in-place update — reinforce, status change, dedup
+        // fold — must write to its own node, never redirect to the sibling and drop the update. The
+        // (contextId, text, standingKey) constraint normally makes a foreign sibling impossible, so
+        // this only bites when it's absent; genuine inserts skip it.
         return if (existing != null && !isUpdate) {
             logger.debug(
                 "Dedup: proposition already present as {} in context {} — reusing: '{}'",
@@ -298,8 +303,8 @@ class DrivinePropositionRepository(
         } else {
             // An update lands on its own node even when a same-text sibling exists. If that sibling is
             // also ACTIVE, this mints a second live copy of the same fact (only reachable without the
-            // (contextId, text) constraint) — we still write to the caller's id, but flag the pair so
-            // the dedup sweep or an operator can collapse them. A non-ACTIVE sibling stays quiet.
+            // (contextId, text, standingKey) constraint) — we still write to the caller's id, but flag
+            // the pair so the dedup sweep or an operator can collapse them. A non-ACTIVE sibling stays quiet.
             if (existing != null && existing.status == PropositionStatus.ACTIVE &&
                 proposition.status == PropositionStatus.ACTIVE
             ) {
@@ -825,16 +830,30 @@ class DrivinePropositionRepository(
     internal fun findActiveExactTextId(input: Proposition, excludeId: String): String? =
         findExactTextId(input, excludeId, " AND p.status = 'ACTIVE'")
 
+    /**
+     * Another proposition with [input]'s dedup key, `(contextId, text, standing)`, where no standing
+     * is a value of its own. The standing is matched on `standing` rather than `standingKey`, so a
+     * node written before `standingKey` existed is found too; on every node written since, the two
+     * agree, since the mapper derives the one from the other.
+     */
     private fun findExactTextId(input: Proposition, excludeId: String, statusPredicate: String): String? {
         // ACTIVE sorts first. Attach new evidence to the current occurrence when text has returned.
         val order = if (worldProgressionEnabled) "p.status, p.id" else "p.id"
         return persistenceManager.maybeGetOne(
             cypherQuery(
                 "MATCH (p:Proposition {contextId: \$contextId}) " +
-                    "WHERE p.text = \$text AND p.id <> \$excludeId$statusPredicate " +
+                    "WHERE p.text = \$text AND coalesce(p.standing, '$UNSAID_STANDING_KEY') = \$standingKey " +
+                    "AND p.id <> \$excludeId$statusPredicate " +
                     "RETURN p.id AS id ORDER BY $order LIMIT 1"
             )
-                .bind(mapOf("contextId" to input.contextId.value, "text" to input.text, "excludeId" to excludeId))
+                .bind(
+                    mapOf(
+                        "contextId" to input.contextId.value,
+                        "text" to input.text,
+                        "standingKey" to (input.standing?.name ?: UNSAID_STANDING_KEY),
+                        "excludeId" to excludeId,
+                    ),
+                )
                 .transform(String::class.java)
         )
     }
@@ -848,9 +867,10 @@ class DrivinePropositionRepository(
         check(constraints.find(UniquenessConstraintSpec("Proposition", "id")) != null) {
             "World progression requires a unique Proposition id"
         }
-        val legacy = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
-        if (constraints.find(legacy) != null) constraints.drop(legacy)
-        check(constraints.find(legacy) == null) { "Could not remove the legacy exact-text constraint" }
+        for (exactText in listOf(TEXT_ONLY_CONSTRAINT, exactTextConstraintSpec())) {
+            if (constraints.find(exactText) != null) constraints.drop(exactText)
+            check(constraints.find(exactText) == null) { "Could not remove the exact-text constraint $exactText" }
+        }
         worldProgressionEnabled = true
     }
 
@@ -1856,6 +1876,51 @@ class DrivinePropositionRepository(
 
         /** Stripe count for save-time dedup locks. */
         private const val DEDUP_STRIPES = 64
+
+        /**
+         * The exact-text dedup constraint before standings: one proposition per `(contextId, text)`.
+         * It folds a standing change said in the same words into the proposition already stored, so
+         * [retireTextOnlyConstraint] drops it.
+         */
+        private val TEXT_ONLY_CONSTRAINT = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
+
+        /**
+         * The cross-instance backstop for [save]'s exact-text dedup: one proposition per
+         * `(contextId, text, standingKey)`. `standingKey` is the standing's name, or `-` for a
+         * proposition with none, so the same words said with two standings ("Ana asked for Tuesday",
+         * asked and then agreed) are two propositions, while two saves with no standing are one.
+         * The standing itself cannot be the key's third property: it is absent when unsaid, and a
+         * constraint cannot treat two absent values as equal (Neo4j leaves such a node out of the
+         * constraint, SQLite's unique index takes two nulls as distinct).
+         *
+         * A node written before `standingKey` existed lacks it and is outside the constraint until
+         * it is saved again. The dedup lookup still finds such a node, by its `standing`, so no
+         * migration is needed.
+         *
+         * A host that declares its own schema declares this in place of `(contextId, text)`, and
+         * calls [retireTextOnlyConstraint] on a store provisioned before.
+         */
+        @ApiStatus.Experimental
+        fun exactTextConstraintSpec(): UniquenessConstraintSpec =
+            UniquenessConstraintSpec("Proposition", listOf("contextId", "text", "standingKey"))
+
+        /**
+         * Drops the `(contextId, text)` constraint a store provisioned before standings has, which
+         * [exactTextConstraintSpec] replaces. While it is there, a standing change said in the same
+         * words cannot be saved as its own proposition. No data changes: every proposition the old
+         * constraint allowed, the new one allows too. Safe to call on every startup, before or after
+         * the new constraint is made.
+         *
+         * @return true when there was one to drop
+         */
+        @ApiStatus.Experimental
+        fun retireTextOnlyConstraint(persistenceManager: PersistenceManager): Boolean {
+            val constraints = persistenceManager.constraints
+            if (constraints.find(TEXT_ONLY_CONSTRAINT) == null) return false
+            LoggerFactory.getLogger(DrivinePropositionRepository::class.java)
+                .info("Dropping the (contextId, text) proposition constraint: (contextId, text, standingKey) replaces it")
+            return constraints.drop(TEXT_ONLY_CONSTRAINT)
+        }
 
         /**
          * Propositions embedded and written per committed batch in [reembedAll]: bounds both the

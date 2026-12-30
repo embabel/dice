@@ -86,32 +86,60 @@ abstract class AbstractPropositionStoreContractTest {
     }
 
     @Test
-    @DisplayName("a standing change's links and what resolved it round-trip")
+    @DisplayName("a standing change in the same words is its own proposition, and its links and what resolved it round-trip")
     open fun standingChangeLinksAndResolutionRoundTrip() {
         val store = store()
+        // The same words in each standing: a standing change is a proposition of its own, never
+        // folded into the one stored, so a store that dedups exact text keys on the standing too.
+        val words = "Jonas and Malerbetrieb Nord on the painting job"
         val proposed = store.save(
-            prop("Jonas proposes Malerbetrieb Nord").copy(standing = PropositionStanding.PROPOSED, status = PropositionStatus.SUPERSEDED),
+            prop(words).copy(standing = PropositionStanding.PROPOSED, status = PropositionStatus.SUPERSEDED),
         )
-        // Distinct texts: the graph stores keep one proposition per (context, text).
         val agreed = store.save(
-            prop("Jonas agrees to Malerbetrieb Nord").copy(
+            prop(words).copy(
                 standing = PropositionStanding.AGREED,
                 temporal = TemporalMetadata(supersedes = listOf(proposed.id)),
                 metadata = mapOf(DiceMetadataKeys.RESOLVED_BY to "newest: incoming is not older than stored"),
             ),
         )
         val declined = store.save(
-            prop("Jonas declines Malerbetrieb Nord").copy(
+            prop(words).copy(
                 standing = PropositionStanding.DECLINED,
                 temporal = TemporalMetadata(contradicts = listOf(agreed.id)),
             ),
         )
 
+        assertEquals(3, setOf(proposed.id, agreed.id, declined.id).size)
         assertEquals(PropositionStatus.SUPERSEDED, store.findById(proposed.id)?.status)
+        assertEquals(PropositionStanding.PROPOSED, store.findById(proposed.id)?.standing)
         val readAgreed = store.findById(agreed.id)!!
+        assertEquals(PropositionStatus.ACTIVE, readAgreed.status)
+        assertEquals(PropositionStanding.AGREED, readAgreed.standing)
         assertEquals(listOf(proposed.id), readAgreed.temporal?.supersedes)
         assertEquals("newest: incoming is not older than stored", readAgreed.metadata[DiceMetadataKeys.RESOLVED_BY])
+        assertEquals(PropositionStanding.DECLINED, store.findById(declined.id)?.standing)
         assertEquals(listOf(agreed.id), store.findById(declined.id)?.temporal?.contradicts)
+        assertEquals(
+            mapOf(
+                proposed.id to PropositionStanding.PROPOSED,
+                agreed.id to PropositionStanding.AGREED,
+                declined.id to PropositionStanding.DECLINED,
+            ),
+            store.query(PropositionQuery.forContextId(ctx)).associate { it.id to it.standing },
+        )
+    }
+
+    @Test
+    @DisplayName("the same words with no standing and with a standing are two propositions")
+    open fun sameWordsWithAndWithoutAStandingAreTwoPropositions() {
+        val store = store()
+        val unsaid = store.save(prop("Ana and the Tuesday slot"))
+        val asked = store.save(prop("Ana and the Tuesday slot").copy(standing = PropositionStanding.ASKED))
+
+        assertTrue(unsaid.id != asked.id, "a standing makes the same words a proposition of their own")
+        assertEquals(null, store.findById(unsaid.id)?.standing)
+        assertEquals(PropositionStanding.ASKED, store.findById(asked.id)?.standing)
+        assertEquals(2, store.query(PropositionQuery.forContextId(ctx)).size)
     }
 
     // ---- minTrustScore: honoured identically, and fail-open for unscored propositions ----

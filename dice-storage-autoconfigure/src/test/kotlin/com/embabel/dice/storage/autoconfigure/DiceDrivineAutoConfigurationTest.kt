@@ -51,6 +51,8 @@ import org.springframework.beans.factory.support.BeanDefinitionOverrideException
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.config.DestructionAwareBeanPostProcessor
 import org.springframework.beans.factory.getBean
+import org.springframework.boot.ApplicationRunner
+import org.springframework.boot.DefaultApplicationArguments
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.context.annotation.Configurations
@@ -102,26 +104,34 @@ class DiceDrivineAutoConfigurationTest {
         }
     }
 
+    /** A runner on a SQLite file in [dir], whose pool is closed with the context even if startup fails. */
+    private fun sqliteRunner(dir: Path): ApplicationContextRunner = runner.withPropertyValues(
+        "database.datasources.sqlite.type=SQLITE",
+        "database.datasources.sqlite.database-name=${dir.resolve("test.db")}",
+    ).withInitializer { context ->
+        // Drivine's registry owns the property-created pool. Close it even if startup fails.
+        context.beanFactory.addBeanPostProcessor(object : DestructionAwareBeanPostProcessor {
+            override fun requiresDestruction(bean: Any): Boolean = bean is DatabaseRegistry
+
+            override fun postProcessBeforeDestruction(bean: Any, beanName: String) {
+                (bean as DatabaseRegistry).connectionProvider("sqlite")?.end()
+            }
+        })
+    }
+
+    private val textOnly = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
+
     @Test
     fun `world progression opts SQLite out of text uniqueness while keeping proposition ids unique`(@TempDir dir: Path) {
-        val sqlite = runner.withPropertyValues(
-            "database.datasources.sqlite.type=SQLITE",
-            "database.datasources.sqlite.database-name=${dir.resolve("test.db")}",
-        ).withInitializer { context ->
-            // Drivine's registry owns the property-created pool. Close it even if startup fails.
-            context.beanFactory.addBeanPostProcessor(object : DestructionAwareBeanPostProcessor {
-                override fun requiresDestruction(bean: Any): Boolean = bean is DatabaseRegistry
-
-                override fun postProcessBeforeDestruction(bean: Any, beanName: String) {
-                    (bean as DatabaseRegistry).connectionProvider("sqlite")?.end()
-                }
-            })
-        }
+        val sqlite = sqliteRunner(dir)
         val id = UniquenessConstraintSpec("Proposition", "id")
-        val text = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
+        val text = DrivinePropositionRepository.exactTextConstraintSpec()
         sqlite.run { ctx ->
             ctx.getBean<SchemaManager>().enforce()
-            assertThat(ctx.getBean<PersistenceManager>().constraints.find(text)).isNotNull()
+            val constraints = ctx.getBean<PersistenceManager>().constraints
+            assertThat(constraints.find(text)).isNotNull()
+            // As a store provisioned before standings: world progression drops this one too.
+            constraints.ensure(textOnly)
         }
         val enabled = sqlite.withPropertyValues("embabel.dice.store.world-progression.enabled=yes")
         enabled.run { ctx ->
@@ -133,6 +143,7 @@ class DiceDrivineAutoConfigurationTest {
                 DrivineAuditLogStore(manager, ctx.getBean<PlatformTransactionManager>()),
             )
             assertThat(manager.constraints.find(text)).isNull()
+            assertThat(manager.constraints.find(textOnly)).isNull()
         }
         enabled.run { ctx ->
             ctx.getBean<SchemaManager>().enforce()
@@ -145,6 +156,34 @@ class DiceDrivineAutoConfigurationTest {
         }
         runner.withPropertyValues(*datasource("neo"), "embabel.dice.store.world-progression.enabled=true").run { ctx ->
             assertThat(ctx.startupFailure).hasRootCauseMessage("World progression requires SQLite")
+        }
+    }
+
+    @Test
+    fun `startup on a store provisioned before standings swaps the text-only proposition constraint for the standing-wide one`(
+        @TempDir dir: Path,
+    ) {
+        val sqlite = sqliteRunner(dir)
+        val key = DrivinePropositionRepository.exactTextConstraintSpec()
+        sqlite.run { ctx ->
+            val constraints = ctx.getBean<PersistenceManager>().constraints
+            // The schema an earlier DICE made: (contextId, text), and not the standing-wide key.
+            ctx.getBean<SchemaManager>().enforce()
+            constraints.drop(key)
+            constraints.ensure(textOnly)
+            assertThat(constraints.find(key)).isNull()
+        }
+        sqlite.run { ctx ->
+            // Both startup runners: Drivine's schema run and DICE's, in either order.
+            ctx.getBean<ApplicationRunner>("retireTextOnlyPropositionConstraint").run(DefaultApplicationArguments())
+            ctx.getBean<SchemaManager>().enforce()
+            val constraints = ctx.getBean<PersistenceManager>().constraints
+            assertThat(constraints.find(textOnly)).isNull()
+            assertThat(constraints.find(key)).isNotNull()
+        }
+        sqlite.withPropertyValues("drivine.schema.enabled=false").run { ctx ->
+            // A host that runs no schema at startup gets no swap either: its DDL is its own.
+            assertThat(ctx).doesNotHaveBean("retireTextOnlyPropositionConstraint")
         }
     }
 
