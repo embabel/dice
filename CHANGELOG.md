@@ -1427,7 +1427,8 @@ and the consumer PRs that deliver it).
   too: accented letters are kept ("Zoë" no longer matches "Zo"); a no-break space or a next-line
   character (U+0085) separates words like a plain space; ligatures, superscripts, circled numbers and
   fractions count as their letters and digits ("ﬁle" matches "file", "5 m²" matches "5 m2" and
-  "①" matches "1"; they matched "le", "5 m" and nothing; "½" matches "1/2").
+  "①" matches "1"; they matched "le", "5 m" and nothing; "½" matches "1/2"). A Turkish dotted
+  capital keeps its dot: "İstanbul" no longer matches "istanbul", though it still matches "İSTANBUL".
 
 - Reinforcement never lowers confidence. A stored proposition above a rule's cap keeps its value.
   `LlmPropositionReviser` returned 0.95 for a 0.98 proposition reinforced by a similar one, and 0.99
