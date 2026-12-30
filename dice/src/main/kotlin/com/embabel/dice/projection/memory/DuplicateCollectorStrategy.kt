@@ -95,13 +95,13 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
         val runId = ctx.runId
         if (trace != null) record("recordRunContext") { trace.recordRunContext(runId, contextId) }
 
-        val live = LiveStandings.of(candidates)
+        // The whole context's live standings, so a chain whose other side is no candidate still counts.
+        val live = LiveStandings.inContext(repository, contextId, candidates)
         val clusters = repository.findClusters(
             similarityThreshold = similarityThreshold,
             topK = topK,
             query = PropositionQuery.forContextId(contextId).withStatus(PropositionStatus.ACTIVE),
         )
-        if (trace != null) record("recordCandidateEdges") { trace.recordCandidateEdges(runId, edgesFrom(clusters, byId, live)) }
 
         // The claim each candidate belongs to: its own standing, or, for one that says none, the one
         // standing it may support among the stated members clustered with it. One that may support
@@ -121,7 +121,10 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
         }
         fun claimOf(p: Proposition): String =
             supportable[p.id]?.singleOrNull() ?: PropositionStanding.keyOf(p.standing)
-
+        // The trace says what the union below decides: two candidates are one claim when claimOf agrees.
+        fun oneClaim(a: Proposition, b: Proposition): Boolean =
+            if (byId.containsKey(a.id) && byId.containsKey(b.id)) claimOf(a) == claimOf(b) else live.sameClaim(a, b)
+        if (trace != null) record("recordCandidateEdges") { trace.recordCandidateEdges(runId, edgesFrom(clusters, byId, live, ::oneClaim)) }
 
         // Build connected components over clustered members, restricted to the runner-supplied
         // candidate snapshot so every mark maps to a swept candidate.
@@ -209,14 +212,15 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
      * as its single signal. The anchor is kept even when it is outside the candidate snapshot: the
      * union-find above still groups that cluster's candidate members through it, so the edge is
      * what explains the component. Pairs are canonicalized (smaller id as anchor) and deduped, so a
-     * pair found from both ends is recorded once. A pair that is not one claim (different
-     * standings, or none said beside an open chain) is recorded as vetoed, with the `standing`
-     * signal saying why.
+     * pair found from both ends is recorded once. A pair that is not one claim ([oneClaim]: different
+     * standings, none said beside an open chain, or one that says none and joins another standing, or
+     * none, for it may support two) is recorded as vetoed, with the `standing` signal saying why.
      */
     private fun edgesFrom(
         clusters: List<Cluster<Proposition>>,
         byId: Map<String, Proposition>,
         live: LiveStandings,
+        oneClaim: (Proposition, Proposition) -> Boolean,
     ): List<CollectorCandidateEdge> = clusters
         .flatMap { cluster ->
             cluster.similar
@@ -225,7 +229,7 @@ class DuplicateCollectorStrategy @JvmOverloads constructor(
                     val (anchorId, memberId) =
                         if (cluster.anchor.id <= similar.match.id) cluster.anchor.id to similar.match.id
                         else similar.match.id to cluster.anchor.id
-                    val standing = standingVeto(cluster.anchor, similar.match, live)
+                    val standing = standingVeto(cluster.anchor, similar.match, live, oneClaim(cluster.anchor, similar.match))
                     CollectorCandidateEdge(
                         anchorId = anchorId,
                         memberId = memberId,

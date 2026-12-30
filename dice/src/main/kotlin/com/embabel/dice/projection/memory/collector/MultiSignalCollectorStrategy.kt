@@ -118,7 +118,8 @@ class MultiSignalCollectorStrategy(
         val tracing = ctx.runId.isNotBlank()
         if (tracing) trace("recordRunContext") { traceStore.recordRunContext(ctx.runId, contextId) }
 
-        val live = LiveStandings.of(candidates)
+        // The whole context's live standings, so a chain whose other side is no candidate still counts.
+        val live = LiveStandings.inContext(repository, contextId, candidates)
         val pairs = collectPairs(candidates, contextId)
         val edges = pairs.map { pair -> scoreAndAggregate(pair, contextId, live) }
         if (tracing) trace("recordCandidateEdges") { traceStore.recordCandidateEdges(ctx.runId, edges) }

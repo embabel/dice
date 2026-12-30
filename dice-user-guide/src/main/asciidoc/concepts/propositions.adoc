@@ -229,7 +229,9 @@ session consolidation:
 * When that stated proposition is the only live (`ACTIVE`) standing for its words, the unsaid one
 supports it: it reinforces or merges into it, and the standing stays. This is also the case once a
 chain has collapsed, one standing `SUPERSEDED`: the unsaid one joins the proposition left holding.
-* While a chain is open, two or more `ACTIVE` standings for the same words, it joins no side: it may
+* While a chain is open, two or more `ACTIVE` standings for the same words, or a standing change
+left open between similar words (`temporal.contradicts` joining two `ACTIVE` stated propositions), it joins no
+side, whichever side's words it shares or resembles: it may
 still fold with another proposition that says none, and is otherwise kept as its own. Which side it
 supports is a question the chain has not answered yet.
 

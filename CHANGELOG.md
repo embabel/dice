@@ -26,8 +26,10 @@ and the consumer PRs that deliver it).
   sweeps (`DuplicateCollectorStrategy`, `MultiSignalCollectorStrategy`) and `DefaultMemoryConsolidator`:
   an unsaid proposition reinforces or merges into the one `ACTIVE` standing for its words, or into the
   proposition left holding once a chain collapsed; while a chain is open (two or more `ACTIVE`
-  standings for the same words, a batch's own included) it joins no side and is kept as its own, or
-  folds only with others that say none. Before, the reviser folded it into whichever stated match came
+  standings for the same words, a batch's own included, or a standing change left open between
+  similar words, two stated propositions linked by `temporal.contradicts`) it joins no side and is kept as its own, or folds
+  only with others that say none. The sweeps judge a chain open over the whole context's `ACTIVE`
+  propositions, not only their candidates. Before, the reviser folded it into whichever stated match came
   first, even one side of an open chain, `reviseAll` dropped it as a duplicate of the batch's stated
   one, and the sweep and consolidation kept it apart from every stated one. In the sweep it joins one
   standing at most and a stated member survives the fold; a consolidation merge keeps the stated
@@ -394,7 +396,9 @@ and the consumer PRs that deliver it).
   gone (use `StandingVocabulary.DEFAULT.standings` and `StandingVocabulary.of`); Kotlin imports of
   the constants go through `PropositionStanding.Companion`. A standing read from JSON is now read
   leniently everywhere (a draft's too). The previous constructors of the stores, the mapper and the
-  controller are kept.
+  controller are kept. `DiceStorageAutoConfiguration.drivinePropositionRepository`, a stable `@Bean`
+  method, takes an `ObjectProvider<StandingVocabulary>` too: binary-breaking only for code that calls
+  or overrides the bean method itself; Spring's wiring is unchanged.
 
 - Standing changes are chains, resolved by a strategy (experimental). A new proposition that says the
   same thing as a stored one (canonical match, auto-merge, IDENTICAL or SIMILAR) with a different

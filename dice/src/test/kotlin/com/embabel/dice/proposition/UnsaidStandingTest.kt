@@ -22,6 +22,8 @@ import com.embabel.dice.projection.memory.CollectorRunner
 import com.embabel.dice.projection.memory.CollectorStrategy
 import com.embabel.dice.projection.memory.DefaultMemoryConsolidator
 import com.embabel.dice.projection.memory.DuplicateCollectorStrategy
+import com.embabel.dice.projection.memory.RunAwareCollectorStrategy
+import com.embabel.dice.projection.memory.collector.CollectorRunContext
 import com.embabel.dice.projection.memory.collector.LexicalSignalScorer
 import com.embabel.dice.projection.memory.collector.MultiSignalCollectorStrategy
 import com.embabel.dice.projection.memory.collector.VectorCandidatePairSource
@@ -175,16 +177,18 @@ class UnsaidStandingTest {
 
     enum class Strategy { DUPLICATE, MULTI_SIGNAL }
 
+    private fun strategy(kind: Strategy, trace: InMemoryCollectorTraceStore = InMemoryCollectorTraceStore()): RunAwareCollectorStrategy = when (kind) {
+        Strategy.DUPLICATE -> DuplicateCollectorStrategy(traceStore = trace)
+        Strategy.MULTI_SIGNAL -> MultiSignalCollectorStrategy(
+            pairSources = listOf(VectorCandidatePairSource(repository)),
+            scorers = listOf(VectorSignalScorer(), LexicalSignalScorer()),
+            componentsFinder = InMemoryConnectedComponentsFinder(),
+            traceStore = trace,
+        )
+    }
+
     private fun sweep(kind: Strategy) {
-        val strategy: CollectorStrategy = when (kind) {
-            Strategy.DUPLICATE -> DuplicateCollectorStrategy(traceStore = InMemoryCollectorTraceStore())
-            Strategy.MULTI_SIGNAL -> MultiSignalCollectorStrategy(
-                pairSources = listOf(VectorCandidatePairSource(repository)),
-                scorers = listOf(VectorSignalScorer(), LexicalSignalScorer()),
-                componentsFinder = InMemoryConnectedComponentsFinder(),
-                traceStore = InMemoryCollectorTraceStore(),
-            )
-        }
+        val strategy: CollectorStrategy = strategy(kind)
         CollectorRunner.withRepository(repository).withStrategy(strategy).build().run(contextId, dryRun = false)
     }
 
@@ -229,6 +233,65 @@ class UnsaidStandingTest {
         assertThat(stored("agreed").grounding).containsExactlyInAnyOrder("g-agreed", "g-unsaid")
         assertThat(stored("unsaid").status).isEqualTo(PropositionStatus.STALE)
         assertThat(stored("proposed").status).isEqualTo(PropositionStatus.SUPERSEDED)
+    }
+
+    @ParameterizedTest
+    @EnumSource(Strategy::class)
+    fun `a sweep over a snapshot without the chain's other side still keeps an unsaid proposition apart`(kind: Strategy) {
+        val (proposed, _) = openChain()
+        val unsaid = repository.save(proposition("unsaid", null))
+
+        val marks = strategy(kind, InMemoryCollectorTraceStore())
+            .mark(listOf(proposed, unsaid), repository, CollectorRunContext(runId = "snapshot", contextId = contextId))
+
+        assertThat(marks).isEmpty()
+    }
+
+    @Test
+    fun `the duplicate sweep's trace vetoes an unsaid proposition's edges to two standings it cannot both join`() {
+        repository.save(proposition("proposed", PropositionStanding.PROPOSED, text = "Jonas Weber schlägt Malerbetrieb Nord vor"))
+        repository.save(proposition("agreed", PropositionStanding.AGREED, text = "Jonas Weber nimmt Malerbetrieb Nord"))
+        val candidates = listOf(
+            repository.findById("proposed")!!,
+            repository.findById("agreed")!!,
+            repository.save(proposition("unsaid", null)),
+        )
+        val trace = InMemoryCollectorTraceStore()
+
+        val marks = strategy(Strategy.DUPLICATE, trace)
+            .mark(candidates, repository, CollectorRunContext(runId = "trace", contextId = contextId))
+
+        assertThat(marks).isEmpty()
+        val unsaidEdges = trace.edgesFor("trace").filter { "unsaid" in listOf(it.anchorId, it.memberId) }
+        assertThat(unsaidEdges).hasSize(2).allMatch { it.vetoed }
+    }
+
+    /** A standing change left open between similar words: proposed, and agreed in other words, linked. */
+    private fun openChainInOtherWords(): Pair<Proposition, Proposition> =
+        proposition("proposed", PropositionStanding.PROPOSED) to
+            proposition("agreed", PropositionStanding.AGREED, text = "Jonas Weber nimmt Malerbetrieb Nord.")
+                .copy(temporal = TemporalMetadata(contradicts = listOf("proposed")))
+
+    @Test
+    fun `while a chain between similar words is open the reviser keeps an unsaid proposition as its own`() {
+        val (proposed, agreed) = openChainInOtherWords()
+        repository.save(proposed)
+        repository.save(agreed)
+
+        val result = reviser.revise(proposition("unsaid", null), repository)
+
+        assertThat(result).isInstanceOf(RevisionResult.New::class.java)
+    }
+
+    @Test
+    fun `while a chain between similar words is open consolidation keeps an unsaid session proposition as its own`() {
+        val (proposed, agreed) = openChainInOtherWords()
+
+        val result = DefaultMemoryConsolidator().consolidate(listOf(proposition("session", null)), listOf(proposed, agreed))
+
+        assertThat(result.reinforced).isEmpty()
+        assertThat(result.merged).isEmpty()
+        assertThat(result.promoted.map { it.id }).containsExactly("session")
     }
 
     // ---- Session consolidation ----

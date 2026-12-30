@@ -60,7 +60,7 @@ internal fun jaccard(a: Set<*>, b: Set<*>): Double {
  * supersedes one of them, it is no longer a sweep candidate (the sweep reads ACTIVE propositions
  * only), so it keeps its standing and its link.
  *
- * @param live the live standings of the sweep's candidates
+ * @param live the live standings of the sweep's context
  */
 internal fun sameStanding(a: Proposition, b: Proposition, live: LiveStandings): Boolean = live.sameClaim(a, b)
 
@@ -70,10 +70,18 @@ internal fun sameStanding(a: Proposition, b: Proposition, live: LiveStandings): 
  * claims. Zero weight, like [PolarityVetoSignalScorer]'s, so the recorded score still shows what the
  * other signals thought of the pair.
  *
- * @param live the live standings of the sweep's candidates
+ * @param live the live standings of the sweep's context
+ * @param oneClaim whether the sweep takes the pair as one claim, by default [sameStanding]; false
+ *   for a pair [sameStanding] allows records a veto too, as when one that says none joins only one
+ *   of the standings it could support
  */
-internal fun standingVeto(a: Proposition, b: Proposition, live: LiveStandings): CollectorSignalScore? =
-    if (sameStanding(a, b, live)) {
+internal fun standingVeto(
+    a: Proposition,
+    b: Proposition,
+    live: LiveStandings,
+    oneClaim: Boolean = sameStanding(a, b, live),
+): CollectorSignalScore? =
+    if (oneClaim) {
         null
     } else {
         CollectorSignalScore(
@@ -81,7 +89,9 @@ internal fun standingVeto(a: Proposition, b: Proposition, live: LiveStandings): 
             score = 0.0,
             weight = 0.0,
             veto = true,
-            explanation = if (a.standing == null || b.standing == null) {
+            explanation = if (sameStanding(a, b, live)) {
+                "no standing said, and joined to one standing at most: ${standingWord(a)} and ${standingWord(b)}"
+            } else if (a.standing == null || b.standing == null) {
                 "no standing said beside an open chain: ${standingWord(a)} and ${standingWord(b)}"
             } else {
                 "different standings: ${standingWord(a)} and ${standingWord(b)}"

@@ -317,9 +317,7 @@ data class LlmPropositionReviser(
      * otherwise it goes the way any proposition does, and beside an open chain is kept as its own.
      */
     private fun unsaidBesideHeld(held: Proposition, unsaid: Proposition, repository: PropositionRepository, alsoLive: List<Proposition>): Any {
-        val live = LiveStandings.of(
-            repository.query(PropositionQuery(contextId = unsaid.contextId, statuses = setOf(PropositionStatus.ACTIVE))) + alsoLive,
-        )
+        val live = LiveStandings.inContext(repository, unsaid.contextId, alsoLive)
         return if (live.mayFoldInto(unsaid, held)) {
             mergeOrChain(held, unsaid, identical = true)
         } else {
@@ -698,9 +696,7 @@ data class LlmPropositionReviser(
         }
         // A proposition that says no standing joins a stated one only as the rule for no standing allows.
         val live = if (newProposition.standing == null && classified.any { it.proposition.standing != null }) {
-            LiveStandings.of(
-                repository.query(PropositionQuery(contextId = newProposition.contextId, statuses = setOf(PropositionStatus.ACTIVE))) + alsoLive,
-            )
+            LiveStandings.inContext(repository, newProposition.contextId, alsoLive)
         } else {
             null
         }
