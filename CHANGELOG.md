@@ -443,8 +443,9 @@ and the consumer PRs that deliver it).
   standing is reinforced first. `EvidenceConverter.fromContradiction` reads a new claim stored as
   `SUPERSEDED` (an older statement read late) as the previous one.
   **Compatibility: behavioral, for propositions with standings, and for a batch's order.** Propositions
-  without a standing revise as before, but for one thing in `reviseAll`: a proposition after one waiting
-  for the classifier that may change what it matches is decided after it, as `revise` in turn decides,
+  without a standing revise as before, but for two things. Where several live stored propositions have
+  the same words, the one said last is now matched, not the first the store lists. And in `reviseAll`, a
+  proposition after one waiting for the classifier that may change what it matches is decided after it, as `revise` in turn decides,
   so a restatement after a contradiction of the same stored proposition is now its own proposition
   rather than merged into the contradicted one; such a batch may take more classify calls. `LlmPropositionReviser`'s previous constructor is kept; Kotlin code
   calling `copy` recompiles.
