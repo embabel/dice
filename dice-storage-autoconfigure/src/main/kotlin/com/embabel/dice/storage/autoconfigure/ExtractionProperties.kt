@@ -20,6 +20,7 @@ import com.embabel.dice.proposition.extraction.assembly.ExtractionAssembly
 import com.embabel.dice.proposition.extraction.assembly.PerTurnUnits
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Min
+import org.jetbrains.annotations.ApiStatus
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.validation.annotation.Validated
 
@@ -32,6 +33,7 @@ import org.springframework.validation.annotation.Validated
  * `embabel.dice.extraction.llm` names a model, it also builds an `LlmPropositionExtractor` with that
  * assembly, after checking the model's service meets what the assembly requires.
  */
+@ApiStatus.Experimental
 @ConfigurationProperties(prefix = DicePropertyPrefixes.EXTRACTION)
 @Validated
 data class ExtractionProperties(

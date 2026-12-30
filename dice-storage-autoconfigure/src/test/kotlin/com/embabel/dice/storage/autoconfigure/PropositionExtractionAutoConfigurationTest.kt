@@ -21,6 +21,7 @@ import com.embabel.common.ai.autoconfig.NativeStructuredOutputCapability
 import com.embabel.common.ai.autoconfig.NativeSupport
 import com.embabel.common.ai.model.ModelProvider
 import com.embabel.common.ai.model.ModelSelectionCriteria
+import com.embabel.dice.proposition.PropositionExtractor
 import com.embabel.dice.proposition.extraction.LlmPropositionExtractor
 import com.embabel.dice.proposition.extraction.assembly.CompactFormat
 import com.embabel.dice.proposition.extraction.assembly.ExtractionAssembly
@@ -170,6 +171,28 @@ class PropositionExtractionAutoConfigurationTest {
         runner.withUserConfiguration(AiOnly::class.java)
             .withPropertyValues("embabel.dice.extraction.llm=big")
             .run { ctx -> assertThat(ctx).hasSingleBean(LlmPropositionExtractor::class.java) }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class OwnAssemblyAndExtractor {
+        @Bean
+        fun assembly(): ExtractionAssembly = ExtractionAssembly.DEFAULT.withName("own")
+
+        @Bean
+        fun extractor(): PropositionExtractor = mock()
+    }
+
+    @Test
+    fun `an application's own assembly and extractor beans win`() {
+        runner.withUserConfiguration(AiOnly::class.java, OwnAssemblyAndExtractor::class.java)
+            .withBean(ModelProvider::class.java, { models(null) })
+            .withPropertyValues("embabel.dice.extraction.assembly=small-model", "embabel.dice.extraction.llm=local-small")
+            .run { ctx ->
+                assertThat(ctx).hasNotFailed()
+                assertThat(assembly(ctx).name).isEqualTo("own")
+                assertThat(ctx).hasSingleBean(PropositionExtractor::class.java)
+                assertThat(ctx).doesNotHaveBean(LlmPropositionExtractor::class.java)
+            }
     }
 
     @Test

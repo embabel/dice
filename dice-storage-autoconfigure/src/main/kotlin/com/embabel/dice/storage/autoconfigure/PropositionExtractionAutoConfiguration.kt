@@ -31,6 +31,7 @@ import com.embabel.dice.proposition.extraction.assembly.OutputLanguage
 import com.embabel.dice.proposition.extraction.assembly.PerTurnUnits
 import com.embabel.dice.proposition.extraction.assembly.PropositionCheck
 import com.embabel.dice.storage.autoconfigure.ExtractionProperties.Assembly
+import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -59,6 +60,7 @@ import org.springframework.context.annotation.Bean
  * falls short. An application building its own extractor takes the assembly bean, calls `withAssembly`,
  * and can call [ExtractionAssembly.requireSupportedBy] itself.
  */
+@ApiStatus.Experimental
 @AutoConfiguration
 @EnableConfigurationProperties(ExtractionProperties::class)
 class PropositionExtractionAutoConfiguration(
