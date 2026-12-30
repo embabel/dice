@@ -140,6 +140,13 @@ class PropositionChecksTest {
     }
 
     @Test
+    fun `word edges are found after letters outside the basic plane`() {
+        val mixed = ExtractionUnit("\uD840\uDC0B\uD840\uDC0B I return")
+        assertThat(GroundingInSource().check(proposition("t", "turn"), mixed)).isInstanceOf(PropositionVerdict.Dropped::class.java)
+        assertThat(GroundingInSource().check(proposition("t", "return"), mixed)).isInstanceOf(PropositionVerdict.Kept::class.java)
+    }
+
+    @Test
     fun `a symbol spelled out as letters leaves a word edge`() {
         val english = ExtractionUnit("Acme\u2122 ships today.")
         assertThat(GroundingInSource().check(proposition("t", "Acme"), english)).isInstanceOf(PropositionVerdict.Kept::class.java)

@@ -90,8 +90,8 @@ fun interface PropositionCheck {
  * Cyrillic, Greek, Armenian, Georgian). So "turn" is not found in "I'll return the keys", nor
  * "sprechen" in "besprechen", nor "380" in "3.800". In every other script, such as Chinese, Japanese
  * or Thai, which write no spaces between words, and Korean, Arabic, Hebrew or Devanagari, which
- * attach particles, prefixes or case endings to a word, a string is found anywhere inside the text,
- * as before. A Latin word beside such a script ("用Kotlin写") has edges on both sides.
+ * attach particles, prefixes or case endings to a word, a string is found anywhere inside the text.
+ * A Latin word beside such a script ("用Kotlin写") has edges on both sides.
  *
  * @property minLength the fewest letters and digits a grounding string must have to count: a single
  *   letter is found in any text
@@ -187,10 +187,7 @@ data class GroundingInSource(
          * @param words the grounding's letters and digits
          * @return true when at least one occurrence sits at word edges
          */
-        fun containsWhole(words: String): Boolean =
-            generateSequence(compact.indexOf(words)) { compact.indexOf(words, it + 1) }
-                .takeWhile { it >= 0 }
-                .any { isEdge(it) && isEdge(it + words.length) }
+        fun containsWhole(words: String): Boolean = MentionGrounding.occursBetweenEdges(compact, words, ::isEdge)
     }
 }
 
