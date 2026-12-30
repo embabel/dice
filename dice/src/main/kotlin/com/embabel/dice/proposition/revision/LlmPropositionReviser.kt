@@ -30,7 +30,6 @@ import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
-import com.embabel.dice.temporal.TemporalMetadata
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
 import java.time.Instant
@@ -197,11 +196,7 @@ data class LlmPropositionReviser(
      * matches "Claudia Carter has been at Meridian Labs for about 3 years"
      * without an LLM call.
      */
-    private fun canonicalize(text: String): String =
-        text.lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9\\s]"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+    private fun canonicalize(text: String): String = canonicalPropositionText(text)
 
     /**
      * Set the number of similar propositions to retrieve for classification.
@@ -298,56 +293,14 @@ data class LlmPropositionReviser(
 
     /**
      * Stores a standing change as its own proposition linked to the stored one, as [standingResolver]
-     * decides. The stored standing is never changed.
+     * decides (see [chainStandingChange]). The stored standing is never changed.
      *
      * @param original the stored proposition
      * @param incoming the new proposition, whose standing differs
      * @return the contradiction that links the two
      */
-    private fun standingChange(original: Proposition, incoming: Proposition): RevisionResult.Contradicted {
-        val decided = standingResolver.resolve(original, incoming).let {
-            when {
-                original.pinned && it.holds == StandingResolution.Holds.INCOMING ->
-                    StandingResolution.open("${it.resolvedBy}; stored is pinned")
-                incoming.pinned && it.holds == StandingResolution.Holds.STORED ->
-                    StandingResolution.open("${it.resolvedBy}; incoming is pinned")
-                else -> it
-            }
-        }
-        val recorded = incoming.withMetadataValue(DiceMetadataKeys.RESOLVED_BY, decided.resolvedBy)
-        logger.debug(
-            "Standing change {} -> {} ({}): {}",
-            original.standing, incoming.standing, decided.holds, decided.resolvedBy,
-        )
-        return when (decided.holds) {
-            StandingResolution.Holds.INCOMING -> RevisionResult.Contradicted(
-                original.withStatus(PropositionStatus.SUPERSEDED),
-                recorded.linked(supersedes = original.id),
-                decided.conflictType,
-            )
-            StandingResolution.Holds.STORED -> RevisionResult.Contradicted(
-                original.linked(supersedes = incoming.id),
-                recorded.withStatus(PropositionStatus.SUPERSEDED),
-                decided.conflictType,
-            )
-            StandingResolution.Holds.OPEN -> RevisionResult.Contradicted(
-                original,
-                recorded.linked(contradicts = original.id),
-                decided.conflictType,
-            )
-        }
-    }
-
-    /** This proposition with one more id in its temporal supersedes or contradicts list. */
-    private fun Proposition.linked(supersedes: String? = null, contradicts: String? = null): Proposition {
-        val t = temporal ?: TemporalMetadata()
-        return withTemporal(
-            t.copy(
-                supersedes = if (supersedes == null || supersedes in t.supersedes) t.supersedes else t.supersedes + supersedes,
-                contradicts = if (contradicts == null || contradicts in t.contradicts) t.contradicts else t.contradicts + contradicts,
-            )
-        )
-    }
+    private fun standingChange(original: Proposition, incoming: Proposition): RevisionResult.Contradicted =
+        standingResolver.chainStandingChange(original, incoming)
 
     /**
      * Merges [new] into [original] when [identical], else reinforces it, or, when [new] says a
@@ -887,3 +840,14 @@ data class LlmPropositionReviser(
     private fun reinforceProposition(existing: Proposition, new: Proposition): Proposition =
         reinforce(existing, new, similarRule)
 }
+
+/**
+ * Proposition text for cheap comparison: lower case, without punctuation, single spaces. Two texts
+ * with the same canonical form are the same words, for the reviser's canonical match and the memory
+ * consolidator's standing changes alike.
+ */
+internal fun canonicalPropositionText(text: String): String =
+    text.lowercase(Locale.ROOT)
+        .replace(Regex("[^a-z0-9\\s]"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()

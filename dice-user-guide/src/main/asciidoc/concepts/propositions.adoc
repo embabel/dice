@@ -200,6 +200,17 @@ is never merged into the one that holds, which may still fold with others of its
 `PropositionStanding.keyOf(standing)` (the name, or `-` for none) is the one key that says which
 propositions are the same claim; the graph store's exact-text dedup uses it too.
 
+Session consolidation keeps the same rule. `DefaultMemoryConsolidator`, which `SessionConsolidationPass`
+and `DefaultMemoryMaintenanceOrchestrator` delegate to, reinforces or merges a session proposition
+only into a stored one of its own standing (or none, when it says none). A session proposition that
+says the same words as an `ACTIVE` stored one in another standing is a standing change, handled as
+the reviser handles one: stored as its own proposition, linked, with the side that holds decided by
+the `StandingChangeResolver` given to `DefaultMemoryConsolidator(..., standingResolver)` (`DEFAULT`,
+left open, when none is given), and returned in `ConsolidationResult.standingChanges` with any stored
+proposition the change superseded or linked. Similar words in another standing are kept as their own
+proposition, promoted or discarded as any other. A session proposition with no standing changes no
+stored standing, so it too is kept as its own beside the same words stated.
+
 ===== The agreement loop
 
 Small models answer unevenly. `AgreeingPropositionReviser` wraps one or more revisers and accepts a

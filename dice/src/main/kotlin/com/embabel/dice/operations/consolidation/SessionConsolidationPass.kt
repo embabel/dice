@@ -26,7 +26,8 @@ import org.slf4j.LoggerFactory
  *
  * This pass does NOT re-implement promote/reinforce/merge logic — it hands the session and the
  * snapshot (the existing long-term ACTIVE set) to the consolidator and projects the resulting
- * [com.embabel.dice.projection.memory.ConsolidationResult] into a [ConsolidationPassResult].
+ * [com.embabel.dice.projection.memory.ConsolidationResult] into a [ConsolidationPassResult]: its
+ * promoted, reinforced, merged and standing-change propositions are the ones to save.
  *
  * The session propositions are supplied at construction (one pass instance per cycle) because the
  * [run] snapshot is the long-term set the session is consolidated against, not the session itself.
@@ -46,11 +47,11 @@ class SessionConsolidationPass @JvmOverloads constructor(
     override fun run(contextId: ContextId, propositions: List<Proposition>): ConsolidationPassResult {
         return try {
             val result = consolidator.consolidate(sessionPropositions, propositions)
-            val toSave = result.promoted + result.reinforced + result.merged.map { it.result }
+            val toSave = result.promoted + result.reinforced + result.merged.map { it.result } + result.standingChanges
             logger.debug(
-                "Session consolidation for {}: {} session vs {} long-term proposition(s) -> {} promoted, {} reinforced, {} merged, {} discarded",
+                "Session consolidation for {}: {} session vs {} long-term proposition(s) -> {} promoted, {} reinforced, {} merged, {} standing change(s), {} discarded",
                 contextId, sessionPropositions.size, propositions.size,
-                result.promoted.size, result.reinforced.size, result.merged.size, result.discarded.size,
+                result.promoted.size, result.reinforced.size, result.merged.size, result.standingChanges.size, result.discarded.size,
             )
             if (toSave.isEmpty()) {
                 ConsolidationPassResult.NoOp(name, "nothing to promote, reinforce, or merge")
@@ -60,6 +61,7 @@ class SessionConsolidationPass @JvmOverloads constructor(
                     propositionsToSave = toSave,
                     summary = "consolidated session: ${result.promoted.size} promoted, " +
                         "${result.reinforced.size} reinforced, ${result.merged.size} merged, " +
+                        "${result.standingChanges.size} in standing changes, " +
                         "${result.discarded.size} discarded",
                 )
             }

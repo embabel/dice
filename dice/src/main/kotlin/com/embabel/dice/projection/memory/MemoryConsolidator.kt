@@ -17,8 +17,12 @@ package com.embabel.dice.projection.memory
 
 import com.embabel.dice.proposition.ContentRevisions
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.PropositionStanding
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.revision.ReinforcementRule
+import com.embabel.dice.proposition.revision.StandingChangeResolver
+import com.embabel.dice.proposition.revision.canonicalPropositionText
+import com.embabel.dice.proposition.revision.chainStandingChange
 import com.embabel.dice.proposition.revision.reinforce
 import java.time.Instant
 import java.util.*
@@ -39,9 +43,12 @@ interface MemoryConsolidator {
      * A session proposition whose evidence the stored one already holds leaves it unchanged, and
      * an unchanged stored proposition is not reported as reinforced.
      *
+     * Propositions with different standings ([PropositionStanding.keyOf]) are different claims: a
+     * session proposition is never reinforced into, or merged with, a stored one of another standing.
+     *
      * @param sessionPropositions Propositions from the current session
      * @param existingPropositions Existing long-term propositions
-     * @return Consolidation result with promoted, reinforced, discarded, and merged propositions
+     * @return Consolidation result with promoted, reinforced, discarded, merged and standing-change propositions
      */
     fun consolidate(
         sessionPropositions: List<Proposition>,
@@ -56,15 +63,21 @@ interface MemoryConsolidator {
  * @property reinforced Stored propositions that session propositions reinforced, one entry each, with every match's evidence folded in order. A stored proposition that already held all of that evidence is left out.
  * @property discarded Session propositions that were too low importance to keep
  * @property merged Propositions that were merged from multiple sources, one merge for each stored proposition that session propositions merged with
+ * @property standingChanges Propositions a standing change stores or changes, one entry each, to save:
+ *   every session proposition that says the same words as a stored one in another standing, stored as
+ *   its own proposition and linked to it, and every stored proposition the change superseded or
+ *   linked and that is not already in [reinforced]. Which side holds is the consolidator's
+ *   [StandingChangeResolver]'s call, as for [com.embabel.dice.proposition.revision.LlmPropositionReviser].
  */
-data class ConsolidationResult(
+data class ConsolidationResult @JvmOverloads constructor(
     val promoted: List<Proposition>,
     val reinforced: List<Proposition>,
     val discarded: List<Proposition>,
     val merged: List<PropositionMerge>,
+    val standingChanges: List<Proposition> = emptyList(),
 ) {
     /** Total number of propositions that will be stored */
-    val storedCount: Int get() = promoted.size + reinforced.size + merged.size
+    val storedCount: Int get() = promoted.size + reinforced.size + merged.size + standingChanges.size
 }
 
 /**
@@ -92,15 +105,33 @@ data class PropositionMerge(
  * stored proposition already holds all of the session proposition's evidence, it is returned
  * unchanged.
  *
+ * Propositions with different standings are different claims ([PropositionStanding.keyOf]: the same
+ * words proposed and agreed, or said with a standing and without one). Only stored propositions of
+ * the session proposition's own standing, or with none when it says none, are matched for
+ * reinforcement or merging; same standing, or none on both sides, works as before. A session
+ * proposition that says a standing and the same words (by canonical text) as an `ACTIVE` stored
+ * proposition of another standing, with no match of its own standing, is a standing change, as in
+ * [com.embabel.dice.proposition.revision.LlmPropositionReviser]: it is stored as its own proposition,
+ * linked to the stored one as [standingResolver] decides, and reported in
+ * [ConsolidationResult.standingChanges], whatever its confidence. Several session propositions with
+ * those words in further standings are each linked to the one left holding. Any other session
+ * proposition of another standing is kept as its own: promoted or discarded as above. A session
+ * proposition that says no standing never changes a stored one's standing, so with the same words as
+ * a stored one that says a standing it, too, is kept as its own.
+ *
  * @param promotionThreshold 0.0 or greater. A value above 1.0 never promotes.
  * @param similarityThreshold 0.0 or greater. A value above 1.0 never matches.
  * @param reinforcementBoost Added to the stored confidence when a session proposition reinforces it, from 0.0 to 1.0. The result is capped at 1.0.
+ * @param standingResolver Decides which side of a standing change holds. Unset, every change stays
+ *   open ([StandingChangeResolver.DEFAULT]): both `ACTIVE`, the session proposition listing the
+ *   stored one in `temporal.contradicts`.
  * @throws IllegalArgumentException when a threshold is negative or NaN, or the boost is outside 0.0 to 1.0
  */
-class DefaultMemoryConsolidator(
+class DefaultMemoryConsolidator @JvmOverloads constructor(
     private val promotionThreshold: Double = 0.6,
     private val similarityThreshold: Double = 0.7,
     private val reinforcementBoost: Double = 0.1,
+    private val standingResolver: StandingChangeResolver = StandingChangeResolver.DEFAULT,
 ) : MemoryConsolidator {
 
     init {
@@ -120,16 +151,30 @@ class DefaultMemoryConsolidator(
     ): ConsolidationResult {
         val promoted = mutableListOf<Proposition>()
         // Saving two copies of one stored proposition keeps only one, so each stored proposition
-        // gets one entry: reinforcements fold into its latest copy, and every session proposition
-        // that merges with it joins one merge.
+        // gets one entry: reinforcements and standing changes fold into its latest copy, and every
+        // session proposition that merges with it joins one merge.
         val storedById = LinkedHashMap<String, Proposition>()
         val latestById = LinkedHashMap<String, Proposition>()
         val mergingById = LinkedHashMap<String, MutableList<Proposition>>()
         val discarded = mutableListOf<Proposition>()
+        // Stored propositions a reinforcement changed, and those a standing change touched.
+        val reinforcedIds = LinkedHashSet<String>()
+        val chainedStoredIds = LinkedHashSet<String>()
+        // Stored propositions a standing change in this call superseded: no longer live claims.
+        val retired = HashSet<String>()
+        // Session propositions stored as standing changes, by id, each as it is to be saved.
+        val chainedSession = LinkedHashMap<String, Proposition>()
+        // For words a standing change linked in this call, the id of the proposition left holding.
+        val holding = HashMap<String, String>()
 
         for (sessionProp in sessionPropositions) {
-            // Find similar existing propositions
-            val similar = findSimilarPropositions(sessionProp, existingPropositions)
+            // Only a stored proposition of the same standing is the same claim.
+            val claim = PropositionStanding.keyOf(sessionProp.standing)
+            val sameClaim = existingPropositions.filter {
+                PropositionStanding.keyOf(it.standing) == claim && it.id !in retired
+            }
+            val similar = findSimilarPropositions(sessionProp, sameClaim)
+            val changeOf = if (similar.isEmpty()) standingChangeTarget(sessionProp, existingPropositions, latestById, chainedSession, retired, holding) else null
 
             when {
                 similar.isNotEmpty() -> {
@@ -141,11 +186,30 @@ class DefaultMemoryConsolidator(
                     if (similarity > 0.9) {
                         // Very similar - reinforce the existing one
                         val current = latestById[bestMatch.id] ?: bestMatch
-                        latestById[bestMatch.id] = reinforceProposition(current, sessionProp)
+                        val reinforced = reinforceProposition(current, sessionProp)
+                        if (reinforced != current) reinforcedIds.add(bestMatch.id)
+                        latestById[bestMatch.id] = reinforced
                     } else {
                         // Somewhat similar - merge them
                         mergingById.getOrPut(bestMatch.id) { mutableListOf() }.add(sessionProp)
                     }
+                }
+
+                changeOf != null -> {
+                    // The same words in another standing: stored as its own proposition, linked.
+                    val (target, stored) = changeOf
+                    val change = standingResolver.chainStandingChange(target, sessionProp.copy(status = PropositionStatus.ACTIVE))
+                    if (stored) {
+                        storedById.putIfAbsent(target.id, existingPropositions.first { it.id == target.id })
+                        latestById[target.id] = change.original
+                        chainedStoredIds.add(target.id)
+                        if (change.original.status == PropositionStatus.SUPERSEDED) retired.add(target.id)
+                    } else {
+                        chainedSession[target.id] = change.original
+                    }
+                    chainedSession[change.new.id] = change.new
+                    holding[canonicalPropositionText(sessionProp.text)] =
+                        if (change.new.status == PropositionStatus.SUPERSEDED) target.id else change.new.id
                 }
 
                 sessionProp.confidence >= promotionThreshold -> {
@@ -165,13 +229,45 @@ class DefaultMemoryConsolidator(
             PropositionMerge(sources = sources, result = mergePropositions(sources))
         }
 
+        // A stored proposition that no session proposition changed has nothing to save.
+        val reinforced = latestById.filter { (id, _) -> id in reinforcedIds }.values.toList()
+        val chainedStored = latestById
+            .filter { (id, latest) -> id in chainedStoredIds && id !in reinforcedIds && latest != storedById[id] }
+            .values
+
         return ConsolidationResult(
             promoted = promoted,
-            // A stored proposition that no session proposition changed has nothing to save.
-            reinforced = latestById.filter { (id, latest) -> latest != storedById[id] }.values.toList(),
+            reinforced = reinforced,
             discarded = discarded,
             merged = merged,
+            standingChanges = chainedStored + chainedSession.values,
         )
+    }
+
+    /**
+     * The proposition a session proposition is a standing change of, with whether it is a stored one,
+     * or null when it is none. Only a session proposition that says a standing changes one, as in the
+     * reviser. Words a standing change already linked in this call go to the proposition left
+     * holding; otherwise to the first `ACTIVE` stored proposition, not superseded in this call, with
+     * the same canonical text. Either way only when its standing differs.
+     */
+    private fun standingChangeTarget(
+        session: Proposition,
+        existing: List<Proposition>,
+        latestById: Map<String, Proposition>,
+        chainedSession: Map<String, Proposition>,
+        retired: Set<String>,
+        holding: Map<String, String>,
+    ): Pair<Proposition, Boolean>? {
+        if (session.standing == null) return null
+        val words = canonicalPropositionText(session.text)
+        val target = holding[words]
+            ?.let { id -> latestById[id]?.let { it to true } ?: chainedSession[id]?.let { it to false } }
+            ?: existing
+                .firstOrNull { it.status == PropositionStatus.ACTIVE && it.id !in retired && canonicalPropositionText(it.text) == words }
+                ?.let { (latestById[it.id] ?: it) to true }
+            ?: return null
+        return target.takeIf { PropositionStanding.keyOf(it.first.standing) != PropositionStanding.keyOf(session.standing) }
     }
 
     /**

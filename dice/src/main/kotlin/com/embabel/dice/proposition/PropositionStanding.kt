@@ -73,7 +73,8 @@ enum class PropositionStanding {
          * The graph store's exact-text dedup keys on `(contextId, text, keyOf(standing))`, and the
          * duplicate sweep ([com.embabel.dice.projection.memory.DuplicateCollectorStrategy],
          * [com.embabel.dice.projection.memory.collector.MultiSignalCollectorStrategy]) never folds
-         * two propositions whose keys differ.
+         * two propositions whose keys differ, nor does session consolidation
+         * ([com.embabel.dice.projection.memory.DefaultMemoryConsolidator]) reinforce or merge them.
          *
          * @param standing the standing, or null when none was said
          * @return the standing's name, or [UNSAID_KEY] for none

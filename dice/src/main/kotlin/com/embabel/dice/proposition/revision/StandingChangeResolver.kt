@@ -15,11 +15,14 @@
  */
 package com.embabel.dice.proposition.revision
 
+import com.embabel.dice.common.DiceMetadataKeys
 import com.embabel.dice.projection.prolog.PrologEngine
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.spi.AuthorityResolver
 import com.embabel.dice.spi.ConflictDetector
 import com.embabel.dice.spi.ConflictType
+import com.embabel.dice.temporal.TemporalMetadata
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
 import java.time.Instant
@@ -257,4 +260,64 @@ fun interface StandingChangeResolver {
         private fun timeOf(p: Proposition): Instant =
             p.temporal?.observedAt ?: p.temporal?.validFrom ?: p.contentRevised
     }
+}
+
+/**
+ * Stores [incoming] as a standing change of [stored]: its own proposition, linked to [stored] as this
+ * resolver decides. The one mechanism for a standing change, shared by [LlmPropositionReviser] and
+ * [com.embabel.dice.projection.memory.DefaultMemoryConsolidator]. A pinned proposition, stored or
+ * incoming, is never superseded: a decision that would supersede it stays open. What decided is kept
+ * on the incoming proposition under [DiceMetadataKeys.RESOLVED_BY]. The stored standing is never changed.
+ *
+ * @param stored the stored proposition
+ * @param incoming the new proposition, whose standing differs
+ * @return the contradiction that links the two: [RevisionResult.Contradicted.original] is the stored
+ *   side and [RevisionResult.Contradicted.new] the incoming side, each as it is to be saved
+ */
+internal fun StandingChangeResolver.chainStandingChange(
+    stored: Proposition,
+    incoming: Proposition,
+): RevisionResult.Contradicted {
+    val decided = resolve(stored, incoming).let {
+        when {
+            stored.pinned && it.holds == StandingResolution.Holds.INCOMING ->
+                StandingResolution.open("${it.resolvedBy}; stored is pinned")
+            incoming.pinned && it.holds == StandingResolution.Holds.STORED ->
+                StandingResolution.open("${it.resolvedBy}; incoming is pinned")
+            else -> it
+        }
+    }
+    val recorded = incoming.withMetadataValue(DiceMetadataKeys.RESOLVED_BY, decided.resolvedBy)
+    logger.debug(
+        "Standing change {} -> {} ({}): {}",
+        stored.standing, incoming.standing, decided.holds, decided.resolvedBy,
+    )
+    return when (decided.holds) {
+        StandingResolution.Holds.INCOMING -> RevisionResult.Contradicted(
+            stored.withStatus(PropositionStatus.SUPERSEDED),
+            recorded.linked(supersedes = stored.id),
+            decided.conflictType,
+        )
+        StandingResolution.Holds.STORED -> RevisionResult.Contradicted(
+            stored.linked(supersedes = incoming.id),
+            recorded.withStatus(PropositionStatus.SUPERSEDED),
+            decided.conflictType,
+        )
+        StandingResolution.Holds.OPEN -> RevisionResult.Contradicted(
+            stored,
+            recorded.linked(contradicts = stored.id),
+            decided.conflictType,
+        )
+    }
+}
+
+/** This proposition with one more id in its temporal supersedes or contradicts list. */
+private fun Proposition.linked(supersedes: String? = null, contradicts: String? = null): Proposition {
+    val t = temporal ?: TemporalMetadata()
+    return withTemporal(
+        t.copy(
+            supersedes = if (supersedes == null || supersedes in t.supersedes) t.supersedes else t.supersedes + supersedes,
+            contradicts = if (contradicts == null || contradicts in t.contradicts) t.contradicts else t.contradicts + contradicts,
+        )
+    )
 }

@@ -10,6 +10,25 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- Session consolidation treats propositions with different standings as different claims.
+  `DefaultMemoryConsolidator` (behind `SessionConsolidationPass` and
+  `DefaultMemoryMaintenanceOrchestrator`) matched a session proposition against stored ones by text
+  and entity similarity alone, so a session "Jonas agrees to Malerbetrieb Nord" was reinforced into, or
+  merged with, a stored "Jonas proposes Malerbetrieb Nord", and the agreement was lost. Now only a
+  stored proposition with the same `PropositionStanding.keyOf(standing)` is reinforced or merged. A
+  session proposition that says a standing and the same words as an `ACTIVE` stored one in another
+  standing goes through the reviser's standing-change mechanism, now shared: stored as its own
+  proposition, linked, with the side that holds decided by a `StandingChangeResolver`, new constructor
+  parameter `standingResolver` (default `StandingChangeResolver.DEFAULT`, left open), pins respected,
+  and further standings of those words in the same session linked to the one left holding. The
+  propositions to save are in the new `ConsolidationResult.standingChanges`, counted in `storedCount`
+  and saved by both callers. Similar words in another standing, or the same words with no standing
+  beside a stated one, are kept as their own proposition, promoted or discarded as before. Same
+  standing, or none on both sides, is unchanged. **Compatibility: behavioral, additive.** Java
+  constructors of `DefaultMemoryConsolidator` and `ConsolidationResult` are kept; a custom caller of
+  `consolidate` that saves the result itself should also save `standingChanges`. Kotlin code compiled
+  against `ConsolidationResult.copy` recompiles unchanged.
+
 - The duplicate sweep treats propositions with different standings as different claims.
   `DuplicateCollectorStrategy` and `MultiSignalCollectorStrategy` used to fold the same words
   proposed and agreed into one when a `StandingChangeResolver` (`DEFAULT` among them) left the change

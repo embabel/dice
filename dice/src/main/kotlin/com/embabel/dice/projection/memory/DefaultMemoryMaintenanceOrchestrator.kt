@@ -137,10 +137,11 @@ data class DefaultMemoryMaintenanceOrchestrator(
         // lockstep; see [SessionConsolidationPass].
         val result = consolidator.consolidate(sessionPropositions, existing)
 
-        // Persist promoted, reinforced, and merged propositions in the legacy per-list call shape.
+        // Persist promoted, reinforced, merged and standing-change propositions in the legacy per-list call shape.
         repository.saveAll(result.promoted)
         repository.saveAll(result.reinforced)
         repository.saveAll(result.merged.map { it.result })
+        repository.saveAll(result.standingChanges)
 
         return result
     }
