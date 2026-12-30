@@ -47,6 +47,10 @@ you must get right.
 | `temporal`
 | Optional validity window, for claims that were true only for a period.
 
+| `standing`
+| Where what it says stands: asked, proposed, agreed, declined, under review, done, fact. Null when
+nobody said. See <<concepts-standings>>.
+
 | `created`, `contentRevised`, `metadataRevised`, `lastAccessed`
 | Four separate clocks. The distinction matters — see below.
 |===
@@ -130,6 +134,77 @@ Proposition merged = existing.absorbEvidence(incoming);
 
 `absorbEvidence` combines confidence, grounding, provenance and `reinforceCount`. The inverse,
 `withoutFoldedEvidence(...)`, exists so a retraction can be applied without losing the rest.
+
+[[concepts-standings]]
+==== Standings, chains and resolvers
+
+"If nobody objects by Friday, I'll go with Malerbetrieb Nord" proposes; it does not decide.
+`Proposition.standing` (`PropositionStanding`) keeps the difference. A standing is never changed in
+place. When a new proposition says the same thing as a stored one (a canonical match, an auto-merge, or
+an IDENTICAL or SIMILAR classification) but says a different standing, it is not a reinforcement: the
+reviser stores it as its own proposition, linked to the stored one, so the chain keeps every standing
+with its source and time. A new proposition that says no standing, or the same one, reinforces as
+before; where several stored propositions match, one with its own standing is taken first.
+
+The link is a `RevisionResult.Contradicted`, and which side holds is a strategy,
+`StandingChangeResolver`, given to `LlmPropositionReviser.withStandingResolver(...)`:
+
+[cols="1,3", options="header"]
+|===
+| Resolver | What it decides
+
+| `DEFAULT`
+| Nothing: both propositions stay `ACTIVE`, the new one listing the old in `temporal.contradicts`
+(`ConflictType.Contradiction`, `Evidence.Conflicting`). A scientific debate keeps both positions.
+
+| `NEWEST`
+| The newer statement holds, by `temporal.observedAt`, else `validFrom`, else `contentRevised`: the old
+one becomes `SUPERSEDED` (its standing and confidence kept) and the new one lists it in
+`temporal.supersedes` (`ConflictType.WorldProgression`, `Evidence.Superseded`). A conversation moves
+on. An older statement read late is stored as superseded by the newer one already held.
+
+| `of(name, detector)`
+| An existing `ConflictDetector`, such as `TemporalConflictDetector`: `Revision` and `WorldProgression`
+let the new one hold, anything else stays open.
+
+| `byClassifier(reviser)`
+| Asks `PropositionReviser.classify`, which is shown both standings: `CONTRADICTORY` stays open as
+contested; `IDENTICAL`, `SIMILAR` or `GENERALIZES` (the matter moved on) let the newer hold; no answer,
+`UNRELATED` or a failure stays open.
+
+| `byRules(engine, goal)`
+| Asks a Prolog rule base `supersedes_standing(New, Old)` with standing words as atoms (`unsaid` for
+none), then the other way round; neither stays open.
+|===
+
+`resolver.unlessOutranked(authorityResolver)` keeps a lower `AuthorityTier` from holding over a
+higher one: a subordinate cannot override a manager, and the change stays open instead. A pinned
+stored proposition is never superseded. Every resolution records what decided it, on the new
+proposition under `DiceMetadataKeys.RESOLVED_BY` (for example `newest: incoming is not older than
+stored`). With Spring Boot, `embabel.dice.revision.standing-changes=open|newest` builds the
+`StandingChangeResolver` bean; declare your own to use another.
+
+An open conflict is resolved later by the `ContradictionResolutionPass` in the dream loop, which
+retires the weaker side and records why under the same key, or by a person.
+
+===== The agreement loop
+
+Small models answer unevenly. `AgreeingPropositionReviser` wraps one or more revisers and accepts a
+classification only when at least `quorum` answers agree, out of at most `maxVotes` (defaults: 2 of 3).
+Vote `i` goes to `voters[i % voters.size]`, so one model can be asked several times or several models
+in turn; the loop stops as soon as each candidate is decided or can no longer be. A voter that throws
+abstains, its failure recorded. Without agreement it returns no classification, which every caller
+reads as undecided: the contradiction-resolution pass retires nothing and `byClassifier` leaves the
+change open. The accepted classification's reasoning lists every vote, and an `AgreementListener`
+is told each outcome, open ones included.
+
+[source,kotlin]
+----
+val voting = AgreeingPropositionReviser(listOf(smallReviserA, smallReviserB, smallReviserC))
+val reviser = LlmPropositionReviser.withLlm(llm).withAi(ai)
+    .withStandingResolver(StandingChangeResolver.byClassifier(voting).unlessOutranked(authority))
+val pass = ContradictionResolutionPass(voting)
+----
 
 ==== Immutability
 

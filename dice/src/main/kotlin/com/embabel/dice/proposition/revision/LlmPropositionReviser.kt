@@ -29,6 +29,8 @@ import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionQuery
 import com.embabel.dice.proposition.PropositionRepository
 import com.embabel.dice.proposition.PropositionStatus
+import com.embabel.dice.temporal.TemporalMetadata
+import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
 import java.time.Instant
 import java.util.Locale
@@ -83,6 +85,20 @@ internal data class PendingClassification(
  *   only consulted when [trustScorer] is set
  * @param conflictDetector optional policy that classifies the nature of a contradiction; when set, the
  *   [RevisionResult.Contradicted] carries the detector's classification instead of the conservative default
+ * @param standingResolver decides which side of a standing change holds (see [StandingChangeResolver]);
+ *   by default every change stays open
+ *
+ * ## Standing changes
+ *
+ * A new proposition that says the same thing as a stored one (canonical match, auto-merge, IDENTICAL
+ * or SIMILAR) but says a standing the stored one does not (`standing` set and different) is never a
+ * merge or reinforcement: the stored standing is never changed. The new proposition is stored as its
+ * own, linked to the stored one, and the result is a [RevisionResult.Contradicted] whose conflict type
+ * and links [standingResolver] decides: supersession (`temporal.supersedes`, the superseded side
+ * [PropositionStatus.SUPERSEDED]) or an open conflict (`temporal.contradicts`, both active). The
+ * incoming proposition records what decided under [DiceMetadataKeys.RESOLVED_BY]. A pinned stored
+ * proposition is never superseded. Where several stored propositions match, one with the new
+ * proposition's own standing is taken first, so repeating a standing reinforces its own link.
  */
 data class LlmPropositionReviser(
     private val llmOptions: LlmOptions,
@@ -98,9 +114,45 @@ data class LlmPropositionReviser(
     private val trustScorer: TrustScorer? = null,
     private val authorityResolver: AuthorityResolver? = null,
     private val conflictDetector: ConflictDetector? = null,
+    private val standingResolver: StandingChangeResolver = StandingChangeResolver.DEFAULT,
 ) : PropositionReviser, SimilarityCutoff {
 
+    /** The constructor as it was before [standingResolver], kept so code compiled against it still links. */
+    constructor(
+        llmOptions: LlmOptions,
+        ai: Ai,
+        topK: Int,
+        similarityThreshold: Double,
+        minSimilarityForReinforce: Double,
+        decayK: Double,
+        autoMergeThreshold: Double,
+        classifyBatchSize: Int,
+        entityOverlapFilter: Boolean,
+        classifyLlmOptions: LlmOptions?,
+        trustScorer: TrustScorer?,
+        authorityResolver: AuthorityResolver?,
+        conflictDetector: ConflictDetector?,
+    ) : this(
+        llmOptions = llmOptions, ai = ai, topK = topK, similarityThreshold = similarityThreshold,
+        minSimilarityForReinforce = minSimilarityForReinforce, decayK = decayK,
+        autoMergeThreshold = autoMergeThreshold, classifyBatchSize = classifyBatchSize,
+        entityOverlapFilter = entityOverlapFilter, classifyLlmOptions = classifyLlmOptions,
+        trustScorer = trustScorer, authorityResolver = authorityResolver, conflictDetector = conflictDetector,
+        standingResolver = StandingChangeResolver.DEFAULT,
+    )
+
     companion object {
+
+        /** Statuses a candidate leaves the run with once an earlier result retired it. */
+        private val RETIRED = setOf(PropositionStatus.CONTRADICTED, PropositionStatus.SUPERSEDED)
+
+        /** Whether [new] says a standing [existing] does not: then it is a standing change, not a reinforcement. */
+        internal fun changesStanding(existing: Proposition, new: Proposition): Boolean =
+            new.standing != null && new.standing != existing.standing
+
+        /** The first element whose proposition has [new]'s standing, else the first. */
+        private fun <T> List<T>.sameStandingFirst(new: Proposition, of: (T) -> Proposition): T? =
+            firstOrNull { of(it).standing == new.standing } ?: firstOrNull()
 
         @JvmStatic
         fun withLlm(llm: LlmOptions): Builder = Builder(llm)
@@ -233,6 +285,75 @@ data class LlmPropositionReviser(
         copy(conflictDetector = detector)
 
     /**
+     * Strategy that decides which side of a standing change holds. Unset, every change stays open
+     * ([StandingChangeResolver.DEFAULT]).
+     */
+    @ApiStatus.Experimental
+    fun withStandingResolver(resolver: StandingChangeResolver): LlmPropositionReviser =
+        copy(standingResolver = resolver)
+
+    /**
+     * Stores a standing change as its own proposition linked to the stored one, as [standingResolver]
+     * decides. The stored standing is never changed.
+     *
+     * @param original the stored proposition
+     * @param incoming the new proposition, whose standing differs
+     * @return the contradiction that links the two
+     */
+    private fun standingChange(original: Proposition, incoming: Proposition): RevisionResult.Contradicted {
+        val decided = standingResolver.resolve(original, incoming).let {
+            if (original.pinned && it.holds == StandingResolution.Holds.INCOMING) {
+                StandingResolution.open("${it.resolvedBy}; stored is pinned")
+            } else {
+                it
+            }
+        }
+        val recorded = incoming.withMetadataValue(DiceMetadataKeys.RESOLVED_BY, decided.resolvedBy)
+        logger.debug(
+            "Standing change {} -> {} ({}): {}",
+            original.standing, incoming.standing, decided.holds, decided.resolvedBy,
+        )
+        return when (decided.holds) {
+            StandingResolution.Holds.INCOMING -> RevisionResult.Contradicted(
+                original.withStatus(PropositionStatus.SUPERSEDED),
+                recorded.linked(supersedes = original.id),
+                decided.conflictType,
+            )
+            StandingResolution.Holds.STORED -> RevisionResult.Contradicted(
+                original.linked(supersedes = incoming.id),
+                recorded.withStatus(PropositionStatus.SUPERSEDED),
+                decided.conflictType,
+            )
+            StandingResolution.Holds.OPEN -> RevisionResult.Contradicted(
+                original,
+                recorded.linked(contradicts = original.id),
+                decided.conflictType,
+            )
+        }
+    }
+
+    /** This proposition with one more id in its temporal supersedes or contradicts list. */
+    private fun Proposition.linked(supersedes: String? = null, contradicts: String? = null): Proposition {
+        val t = temporal ?: TemporalMetadata()
+        return withTemporal(
+            t.copy(
+                supersedes = if (supersedes == null || supersedes in t.supersedes) t.supersedes else t.supersedes + supersedes,
+                contradicts = if (contradicts == null || contradicts in t.contradicts) t.contradicts else t.contradicts + contradicts,
+            )
+        )
+    }
+
+    /**
+     * Merges [new] into [original] when [identical], else reinforces it, or, when [new] says a
+     * standing [original] does not, stores it as a standing change instead.
+     */
+    private fun mergeOrChain(original: Proposition, new: Proposition, identical: Boolean): RevisionResult = when {
+        changesStanding(original, new) -> standingChange(original, new)
+        identical -> RevisionResult.Merged(original, scoreUnlessUnchanged(original, mergePropositions(original, new)))
+        else -> RevisionResult.Reinforced(original, scoreUnlessUnchanged(original, reinforceProposition(original, new)))
+    }
+
+    /**
      * Computes and caches an advisory trust score on a retained proposition.
      *
      * Returns [p] unchanged when no [trustScorer] is configured. Otherwise resolves the
@@ -275,10 +396,11 @@ data class LlmPropositionReviser(
     ): List<RevisionResult> {
         // 1. Canonical text dedup within the batch
         val seen = mutableSetOf<String>()
-        val deduped = propositions.filter { seen.add(canonicalize(it.text)) }
+        // A standing is part of the key: the same words said as proposed and then as agreed are a chain, not a duplicate.
+        val deduped = propositions.filter { seen.add(canonicalize(it.text) + "|" + it.standing?.name) }
         val dropped = propositions.size - deduped.size
         if (dropped > 0) {
-            logger.info("Batch dedup: dropped {} of {} propositions with identical canonical text", dropped, propositions.size)
+            logger.info("Batch dedup: dropped {} of {} propositions with identical canonical text and standing", dropped, propositions.size)
         }
 
         // 2. For each proposition: embedding search + fast paths. Each result is revised against
@@ -330,12 +452,11 @@ data class LlmPropositionReviser(
                 statuses = setOf(PropositionStatus.ACTIVE),
             )
         )
-        val canonicalMatch = contextProps.find { canonicalize(it.text) == newCanonical }
+        val canonicalMatch = contextProps.filter { canonicalize(it.text) == newCanonical }.sameStandingFirst(newProposition) { it }
         if (canonicalMatch != null) {
             val original = repository.findById(canonicalMatch.id) ?: canonicalMatch
-            val merged = mergePropositions(original, newProposition)
             logger.debug("Canonical text match: {}", newProposition.text.take(60))
-            return RevisionResult.Merged(original, scoreUnlessUnchanged(original, merged))
+            return mergeOrChain(original, newProposition, identical = true)
         }
 
         // Fast path 2: vector similarity search
@@ -362,15 +483,14 @@ data class LlmPropositionReviser(
         )
 
         // Fast path 3: auto-merge at high embedding similarity
-        val topCandidate = similarWithScores.first()
-        if (topCandidate.score >= autoMergeThreshold) {
+        val topCandidate = similarWithScores.filter { it.score >= autoMergeThreshold }.sameStandingFirst(newProposition) { it.match }
+        if (topCandidate != null) {
             val original = repository.findById(topCandidate.match.id) ?: topCandidate.match
-            val merged = mergePropositions(original, newProposition)
             logger.debug(
                 "Auto-merge (embedding score {} >= {}): {}",
                 topCandidate.score, autoMergeThreshold, newProposition.text.take(60)
             )
-            return RevisionResult.Merged(original, scoreUnlessUnchanged(original, merged))
+            return mergeOrChain(original, newProposition, identical = true)
         }
 
         // Apply decay for ranking
@@ -426,14 +546,14 @@ data class LlmPropositionReviser(
                     "newProposition" to mapOf(
                         "text" to item.newProposition.text,
                         "confidence" to item.newProposition.confidence,
-                        "reasoning" to (item.newProposition.reasoning ?: item.newProposition.standing?.word ?: "N/A"),
-                    ),
+                        "reasoning" to (item.newProposition.reasoning ?: "N/A"),
+                    ) + standingOf(item.newProposition),
                     "candidates" to item.candidates.mapIndexed { idx, p ->
                         mapOf(
                             "id" to idx.toString(),
                             "text" to p.text,
                             "confidence" to p.effectiveConfidence(),
-                        )
+                        ) + standingOf(p)
                     },
                 )
             }
@@ -444,7 +564,7 @@ data class LlmPropositionReviser(
                 .creating(BatchClassificationResponse::class.java)
                 .fromTemplate(
                     "dice/classify_propositions_batch",
-                    mapOf("items" to itemsData)
+                    mapOf("items" to itemsData) + standingsFlag(chunk.flatMap { it.candidates + it.newProposition }),
                 )
 
             logger.info(
@@ -525,18 +645,19 @@ data class LlmPropositionReviser(
         repository: PropositionRepository,
     ): RevisionResult {
         // A candidate was active when it was retrieved. An earlier result in the same run may have
-        // contradicted it since, and then it is no longer a candidate.
+        // contradicted or superseded it since, and then it is no longer a candidate.
         val classified = if (repository is InRunPropositions) {
-            candidateClassifications.filter { repository.findById(it.proposition.id)?.status != PropositionStatus.CONTRADICTED }
+            candidateClassifications.filter { repository.findById(it.proposition.id)?.status !in RETIRED }
         } else {
             candidateClassifications
         }
-        val identical = classified.find { it.relation == PropositionRelation.IDENTICAL }
+        val identical = classified.filter { it.relation == PropositionRelation.IDENTICAL }.sameStandingFirst(newProposition) { it.proposition }
         val contradictory = classified.find { it.relation == PropositionRelation.CONTRADICTORY }
         val generalizes = classified.filter { it.relation == PropositionRelation.GENERALIZES }
         val mostSimilar = classified
             .filter { it.relation == PropositionRelation.SIMILAR && it.similarity >= minSimilarityForReinforce }
-            .maxByOrNull { it.similarity }
+            .sortedByDescending { it.similarity }
+            .sameStandingFirst(newProposition) { it.proposition }
 
         // Log rejected SIMILAR classifications for debugging
         val rejectedSimilar = classified.filter {
@@ -555,9 +676,8 @@ data class LlmPropositionReviser(
             identical != null -> {
                 val original = repository.findById(identical.proposition.id)
                     ?: identical.proposition
-                val merged = mergePropositions(original, newProposition)
-                logger.debug("Merged: {} + {} -> {}", original.text, newProposition.text, merged.text)
-                RevisionResult.Merged(original, scoreUnlessUnchanged(original, merged))
+                logger.debug("Merged: {} + {}", original.text, newProposition.text)
+                mergeOrChain(original, newProposition, identical = true)
             }
 
             contradictory != null -> {
@@ -613,9 +733,8 @@ data class LlmPropositionReviser(
             mostSimilar != null -> {
                 val original = repository.findById(mostSimilar.proposition.id)
                     ?: mostSimilar.proposition
-                val revised = reinforceProposition(original, newProposition)
-                logger.debug("Reinforced: {} -> {}", original.text, revised.text)
-                RevisionResult.Reinforced(original, scoreUnlessUnchanged(original, revised))
+                logger.debug("Reinforced: {} with {}", original.text, newProposition.text)
+                mergeOrChain(original, newProposition, identical = false)
             }
 
             else -> {
@@ -638,7 +757,7 @@ data class LlmPropositionReviser(
                 "id" to idx.toString(),
                 "text" to p.text,
                 "confidence" to p.effectiveConfidence(),
-            )
+            ) + standingOf(p)
         }
 
         val response = ai
@@ -651,10 +770,10 @@ data class LlmPropositionReviser(
                     "newProposition" to mapOf(
                         "text" to newProposition.text,
                         "confidence" to newProposition.confidence,
-                        "reasoning" to (newProposition.reasoning ?: newProposition.standing?.word ?: "N/A"),
-                    ),
+                        "reasoning" to (newProposition.reasoning ?: "N/A"),
+                    ) + standingOf(newProposition),
                     "candidates" to candidateData,
-                )
+                ) + standingsFlag(candidates + newProposition),
             )
         logger.info(
             "Classified proposition {} against {} candidates:\n\t{}",
@@ -699,6 +818,14 @@ data class LlmPropositionReviser(
         }
         return false
     }
+
+    /** The standing entry of a proposition's prompt data, or nothing when none was said, so such a prompt is as before. */
+    private fun standingOf(p: Proposition): Map<String, Any> =
+        p.standing?.let { mapOf("standing" to it.word) } ?: emptyMap()
+
+    /** The flag that shows the prompt's standings guidance, present only when some proposition says a standing. */
+    private fun standingsFlag(propositions: List<Proposition>): Map<String, Any> =
+        if (propositions.any { it.standing != null }) mapOf("standings" to true) else emptyMap()
 
     private fun parseRelation(relation: String): PropositionRelation =
         when (relation.uppercase()) {

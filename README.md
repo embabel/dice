@@ -291,6 +291,19 @@ not ask. All stores keep it (the graph store as a `standing` property by name, a
 the JSON store leaves it out when null), so no migration is needed. Set it with
 `withStanding(...)`, which counts as a content change, or `standing(...)` in the proposition DSL.
 
+**Standing changes are chains, never overwrites.** A new proposition saying the same thing as a
+stored one with a different standing is not a reinforcement: it is stored as its own proposition,
+linked to the stored one (`temporal.supersedes` or `temporal.contradicts`), and a
+`StandingChangeResolver` decides which link holds. `DEFAULT` leaves both active as an open conflict
+(a debate); `NEWEST` lets the newer statement hold and supersedes the older (a conversation);
+`of(detector)`, `byClassifier(reviser)` and `byRules(prologEngine)` reuse Dice's conflict detectors,
+reviser classification and Prolog rules; `unlessOutranked(authority)` keeps a lower authority from
+overriding a higher one. Every resolution records what decided it under `DiceMetadataKeys.RESOLVED_BY`.
+`AgreeingPropositionReviser` asks one or more classifiers up to `maxVotes` times (default 3) and
+accepts only what `quorum` of them agree on (default 2), leaving the rest open; use it under
+`byClassifier` or `ContradictionResolutionPass`. Set `embabel.dice.revision.standing-changes=newest`
+for the Spring bean. See the user guide's "Standings, chains and resolvers".
+
 **The checks suit any model.** `GroundingInSource` keeps a proposition only when its grounding is
 found in the text asked about, not in the earlier turns shown with it (compared by letters and
 digits, after Unicode folding), and `NumbersInSource` only when every number in its text is in that

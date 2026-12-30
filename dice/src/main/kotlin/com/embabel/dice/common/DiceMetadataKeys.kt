@@ -52,4 +52,14 @@ object DiceMetadataKeys {
      * as not revised. `Proposition.lastContentRevision` reads this entry.
      */
     const val CONTENT_REVISED = "dice.content.revised"
+
+    /**
+     * What resolved a conflict this proposition took part in, as text: the resolver's name and what
+     * it saw, such as `newest: incoming not older` or `classifier: 2 of 3 votes CONTRADICTORY`.
+     *
+     * The reviser writes it on the incoming proposition of a standing change
+     * (`StandingChangeResolver`), whichever side holds or when it leaves the conflict open. The
+     * contradiction-resolution consolidation pass writes it on the proposition it retires.
+     */
+    const val RESOLVED_BY = "dice.conflict.resolved.by"
 }

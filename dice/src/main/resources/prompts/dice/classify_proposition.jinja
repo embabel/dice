@@ -4,13 +4,16 @@ NEW PROPOSITION:
 Text: "{{ newProposition.text }}"
 Confidence: {{ newProposition.confidence }}
 Reasoning: {{ newProposition.reasoning | default('N/A') }}
+{% if newProposition.standing %}Standing: {{ newProposition.standing }}
+{% endif %}
 
 EXISTING PROPOSITIONS:
 {% for prop in candidates %}
 ID: {{ prop.id }}
     Text: "{{ prop.text }}"
     Confidence: {{ prop.confidence }}
-{% endfor %}
+{% if prop.standing %}    Standing: {{ prop.standing }}
+{% endif %}{% endfor %}
 
 For each existing proposition, classify its relationship to the NEW proposition:
 
@@ -49,7 +52,9 @@ Not GENERALIZES:
   ("Alice likes music" generalizes "Alice likes Bach" but NOT vice versa)
 - Paraphrasing is IDENTICAL or SIMILAR, not GENERALIZES
 
-Be STRICT: When in doubt, classify as UNRELATED. Only use SIMILAR for propositions about the SAME specific entity.
+{% if standings %}STANDINGS: A "Standing" line says where a statement stands (asked, proposed, agreed, declined, under_review, done, fact). Judge the claim and its standing together: the same matter at a later stage (proposed, then agreed) is SIMILAR; standings that cannot both hold for the same matter (agreed and declined) are CONTRADICTORY.
+
+{% endif %}Be STRICT: When in doubt, classify as UNRELATED. Only use SIMILAR for propositions about the SAME specific entity.
 
 FEW-SHOT EXAMPLES:
 

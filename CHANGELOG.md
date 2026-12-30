@@ -274,12 +274,43 @@ and the consumer PRs that deliver it).
   `standing` node property by name; a node without one, or with a name this version does not know,
   reads as null. The JSON file store writes it only when set, so a file without standings is
   written byte for byte as before, and reads a name it does not know as null too. A reinforcement
-  never changes a stored standing; the
-  reviser's classifier is shown the standing when a proposition has no reasoning, as it was shown
-  the small-model format's standing word before. `AbstractPropositionStoreContractTest` checks that it round-trips.
+  never changes a stored standing. The reviser's classifier is shown each proposition's standing on a
+  `Standing:` line, with a short note on judging standings, only when some proposition in the call
+  says one, so a prompt without standings is unchanged. `AbstractPropositionStoreContractTest` checks that it round-trips.
   **Compatibility: additive.** No migration. `SuggestedProposition.standing` is left out of the
   answer schema, so Dice's default prompt is unchanged. `Proposition`'s previous constructor is
   kept; Kotlin code calling `copy` or the defaulted constructor recompiles.
+
+- Standing changes are chains, resolved by a strategy (experimental). A new proposition that says the
+  same thing as a stored one (canonical match, auto-merge, IDENTICAL or SIMILAR) with a different
+  standing is no longer a merge or reinforcement: `LlmPropositionReviser` stores it as its own
+  proposition linked to the stored one and returns a `RevisionResult.Contradicted`, and
+  `StandingChangeResolver` decides which link holds: `DEFAULT` (open, both `ACTIVE`, the new one listing
+  the old in `temporal.contradicts`, `ConflictType.Contradiction`), `NEWEST` (the newer by observed,
+  valid-from or revision time holds; the other becomes `SUPERSEDED` with its standing and confidence
+  kept and is listed in `temporal.supersedes`, `ConflictType.WorldProgression`), `of(name, detector)`
+  over a `ConflictDetector`, `byClassifier(reviser)` over `PropositionReviser.classify`, and
+  `byRules(prologEngine)` over a `supersedes_standing/2` rule base; `unlessOutranked(authorityResolver)`
+  keeps a lower authority tier from holding over a higher one. A pinned stored proposition is never
+  superseded. What decided is kept on the new proposition under the new
+  `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.
+  `withStandingResolver` sets it; `embabel.dice.revision.standing-changes=open|newest` builds the bean
+  with Spring Boot (`StandingResolutionAutoConfiguration`). A batch no longer drops the same words said
+  in a second standing as a duplicate, and among several matches one with the new proposition's own
+  standing is reinforced first. `EvidenceConverter.fromContradiction` reads a new claim stored as
+  `SUPERSEDED` (an older statement read late) as the previous one.
+  **Compatibility: behavioral, for propositions with standings only.** Propositions without a
+  standing revise exactly as before. `LlmPropositionReviser`'s previous constructor is kept; Kotlin code
+  calling `copy` recompiles.
+
+- Agreement loop (experimental). `AgreeingPropositionReviser` wraps one or more revisers and accepts a
+  classification only when at least `quorum` answers agree, of at most `maxVotes` (defaults 2 of 3),
+  asking `voters[i % voters.size]` for vote `i` and stopping once each candidate is decided or can no
+  longer be. A voter that throws abstains. Without agreement it gives no classification, which the
+  contradiction-resolution pass and `StandingChangeResolver.byClassifier` read as undecided. Each vote
+  is recorded (`ClassificationVote`, `AgreementOutcome`, `AgreementListener`), and the accepted
+  classification's reasoning lists them. `revise` and `reviseAll` go to the first voter.
+  **Compatibility: additive.**
 
 - Extraction assemblies. `LlmPropositionExtractor` is now assembled from strategies, in
   `com.embabel.dice.proposition.extraction.assembly`: how a chunk is split into calls

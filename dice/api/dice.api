@@ -152,6 +152,7 @@ public final class com/embabel/dice/common/DiceMetadataKeys {
 	public static final field CONTENT_REVISED Ljava/lang/String;
 	public static final field INSTANCE Lcom/embabel/dice/common/DiceMetadataKeys;
 	public static final field QUARANTINE_REASON Ljava/lang/String;
+	public static final field RESOLVED_BY Ljava/lang/String;
 	public static final field TRUST_SCORE Ljava/lang/String;
 }
 
@@ -5186,12 +5187,13 @@ public final class com/embabel/dice/proposition/revision/ClassifiedProposition {
 public final class com/embabel/dice/proposition/revision/LlmPropositionReviser : com/embabel/common/core/types/SimilarityCutoff, com/embabel/dice/proposition/revision/PropositionReviser {
 	public static final field Companion Lcom/embabel/dice/proposition/revision/LlmPropositionReviser$Companion;
 	public fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;)V
-	public synthetic fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;Lcom/embabel/dice/proposition/revision/StandingChangeResolver;)V
+	public synthetic fun <init> (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;Lcom/embabel/dice/proposition/revision/StandingChangeResolver;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun classify (Lcom/embabel/dice/proposition/Proposition;Ljava/util/List;)Ljava/util/List;
 	public final fun component3 ()I
 	public final fun component4 ()D
-	public final fun copy (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
-	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;ILjava/lang/Object;)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
+	public final fun copy (Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;Lcom/embabel/dice/proposition/revision/StandingChangeResolver;)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;Lcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/agent/api/common/Ai;IDDDDIZLcom/embabel/common/ai/model/LlmOptions;Lcom/embabel/dice/spi/TrustScorer;Lcom/embabel/dice/spi/AuthorityResolver;Lcom/embabel/dice/spi/ConflictDetector;Lcom/embabel/dice/proposition/revision/StandingChangeResolver;ILjava/lang/Object;)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getSimilarityThreshold ()D
 	public fun getTopK ()I
@@ -5209,6 +5211,7 @@ public final class com/embabel/dice/proposition/revision/LlmPropositionReviser :
 	public static final fun withLlm (Lcom/embabel/common/ai/model/LlmOptions;)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser$Companion$Builder;
 	public final fun withMinSimilarityForReinforce (D)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
 	public final fun withSimilarityThreshold (D)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
+	public final fun withStandingResolver (Lcom/embabel/dice/proposition/revision/StandingChangeResolver;)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
 	public final fun withTopK (I)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
 	public final fun withTrustScorer (Lcom/embabel/dice/spi/TrustScorer;)Lcom/embabel/dice/proposition/revision/LlmPropositionReviser;
 }

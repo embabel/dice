@@ -389,13 +389,16 @@ private fun RevisionResult.changedOriginal(): Proposition? = when (this) {
 }
 
 /**
- * Returns the copy a contradiction moved to [PropositionStatus.CONTRADICTED], or null for other
- * results and for a pinned original the contradiction left as it was.
+ * Returns the copy a contradiction moved to [PropositionStatus.CONTRADICTED] or, for a standing change,
+ * [PropositionStatus.SUPERSEDED], or null for other results and for an original the contradiction left
+ * active.
  *
- * @return the contradicted copy, or null
+ * @return the retired copy, or null
  */
 private fun RevisionResult.contradictedCopy(): Proposition? =
-    (this as? RevisionResult.Contradicted)?.original?.takeIf { it.status == PropositionStatus.CONTRADICTED }
+    (this as? RevisionResult.Contradicted)?.original?.takeIf {
+        it.status == PropositionStatus.CONTRADICTED || it.status == PropositionStatus.SUPERSEDED
+    }
 
 /**
  * Returns the id of the stored proposition this result changed, or null when it changed none.

@@ -20,12 +20,22 @@ import com.embabel.agent.api.common.PromptRunner
 import com.embabel.agent.core.ContextId
 import com.embabel.common.ai.model.LlmOptions
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.common.DiceMetadataKeys
+import com.embabel.dice.evidence.Evidence
+import com.embabel.dice.evidence.EvidenceConverter
 import com.embabel.dice.proposition.PropositionStanding
+import com.embabel.dice.proposition.PropositionStatus
+import com.embabel.dice.proposition.store.InMemoryPropositionRepository
+import com.embabel.dice.spi.ConflictType
+import com.embabel.dice.temporal.TemporalMetadata
+import com.embabel.common.textio.template.JinjaProperties
+import com.embabel.common.textio.template.JinjavaTemplateRenderer
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.core.io.DefaultResourceLoader
 import java.time.Instant
 
 /** What revision does with a proposition's standing. */
@@ -60,7 +70,7 @@ class StandingRevisionTest {
     }
 
     @Test
-    fun `the classifier is told a new proposition's standing when it has no reasoning`() {
+    fun `the classifier is shown each standing said, and nothing when none is`() {
         val model = slot<Map<String, Any>>()
         val creating = mockk<PromptRunner.Creating<ClassificationResponse>>()
         every { creating.fromTemplate(any(), capture(model)) } returns ClassificationResponse()
@@ -70,12 +80,162 @@ class StandingRevisionTest {
         val ai = mockk<Ai>()
         every { ai.withLlm(any<LlmOptions>()) } returns runner
         val reviser = LlmPropositionReviser(llmOptions = LlmOptions(), ai = ai)
-        val candidate = proposition("Jonas Weber wählt Malerbetrieb Nord.", null, "c1")
+        val agreed = proposition("Jonas Weber wählt Malerbetrieb Nord.", PropositionStanding.AGREED, "c1")
 
-        reviser.classify(proposition("Jonas Weber schlägt Malerbetrieb Nord vor.", PropositionStanding.PROPOSED, "c2"), listOf(candidate))
-        assertThat((model.captured["newProposition"] as Map<*, *>)["reasoning"]).isEqualTo("proposed")
-
-        reviser.classify(proposition("Lea wohnt in Hamburg.", null, "c3"), listOf(candidate))
+        reviser.classify(proposition("Jonas Weber schlägt Malerbetrieb Nord vor.", PropositionStanding.PROPOSED, "c2"), listOf(agreed))
+        assertThat((model.captured["newProposition"] as Map<*, *>)["standing"]).isEqualTo("proposed")
         assertThat((model.captured["newProposition"] as Map<*, *>)["reasoning"]).isEqualTo("N/A")
+        assertThat(((model.captured["candidates"] as List<*>).single() as Map<*, *>)["standing"]).isEqualTo("agreed")
+        assertThat(model.captured["standings"]).isEqualTo(true)
+
+        val unsaid = proposition("Lea wohnt in Bremen.", null, "c4")
+        reviser.classify(proposition("Lea wohnt in Hamburg.", null, "c3"), listOf(unsaid))
+        assertThat(model.captured).doesNotContainKey("standings")
+        assertThat((model.captured["newProposition"] as Map<*, *>).containsKey("standing")).isFalse()
+        assertThat(((model.captured["candidates"] as List<*>).single() as Map<*, *>).containsKey("standing")).isFalse()
+    }
+
+    private val reviser = LlmPropositionReviser(llmOptions = LlmOptions(), ai = mockk())
+
+    private fun stored(standing: PropositionStanding?, pinned: Boolean = false): Pair<InMemoryPropositionRepository, Proposition> {
+        val repository = InMemoryPropositionRepository()
+        val p = repository.save(proposition(TEXT, standing, "c1").copy(pinned = pinned))
+        return repository to p
+    }
+
+    private fun incoming(standing: PropositionStanding?, observedAt: Instant? = null) =
+        proposition(TEXT, standing, "c2").let { p -> observedAt?.let { p.withTemporal(TemporalMetadata(observedAt = it)) } ?: p }
+
+    @Test
+    fun `a different standing is stored as its own proposition, left open by default`() {
+        val (repository, proposed) = stored(PropositionStanding.PROPOSED)
+        val result = reviser.revise(incoming(PropositionStanding.AGREED), repository) as RevisionResult.Contradicted
+
+        assertThat(result.conflictType).isEqualTo(ConflictType.Contradiction)
+        assertThat(result.original).isEqualTo(proposed)
+        assertThat(result.new.standing).isEqualTo(PropositionStanding.AGREED)
+        assertThat(result.new.status).isEqualTo(PropositionStatus.ACTIVE)
+        assertThat(result.new.temporal?.contradicts).containsExactly(proposed.id)
+        assertThat(result.new.metadata[DiceMetadataKeys.RESOLVED_BY]).isEqualTo("open")
+        assertThat(EvidenceConverter.create().fromContradiction(result)).isInstanceOf(Evidence.Conflicting::class.java)
+    }
+
+    @Test
+    fun `newest-by-date supersedes the stored proposition, keeping its standing and confidence`() {
+        val (repository, proposed) = stored(PropositionStanding.PROPOSED)
+        val result = reviser.withStandingResolver(StandingChangeResolver.NEWEST)
+            .revise(incoming(PropositionStanding.AGREED), repository) as RevisionResult.Contradicted
+
+        assertThat(result.conflictType).isEqualTo(ConflictType.WorldProgression)
+        assertThat(result.original.status).isEqualTo(PropositionStatus.SUPERSEDED)
+        assertThat(result.original.standing).isEqualTo(PropositionStanding.PROPOSED)
+        assertThat(result.original.confidence).isEqualTo(proposed.confidence)
+        assertThat(result.new.temporal?.supersedes).containsExactly(proposed.id)
+        assertThat(result.new.metadata[DiceMetadataKeys.RESOLVED_BY]).isEqualTo("newest: incoming is not older than stored")
+        val evidence = EvidenceConverter.create().fromContradiction(result) as Evidence.Superseded
+        assertThat(evidence.current.citation.propositionId).isEqualTo(result.new.id)
+    }
+
+    @Test
+    fun `an older statement read late is kept as superseded by the stored one`() {
+        val (repository, proposed) = stored(PropositionStanding.AGREED)
+        val result = reviser.withStandingResolver(StandingChangeResolver.NEWEST)
+            .revise(incoming(PropositionStanding.PROPOSED, observedAt = old.minusSeconds(3600)), repository) as RevisionResult.Contradicted
+
+        assertThat(result.new.status).isEqualTo(PropositionStatus.SUPERSEDED)
+        assertThat(result.original.status).isEqualTo(PropositionStatus.ACTIVE)
+        assertThat(result.original.standing).isEqualTo(PropositionStanding.AGREED)
+        assertThat(result.original.temporal?.supersedes).containsExactly(result.new.id)
+        val evidence = EvidenceConverter.create().fromContradiction(result) as Evidence.Superseded
+        assertThat(evidence.current.citation.propositionId).isEqualTo(proposed.id)
+        assertThat(evidence.previous.single().citation.propositionId).isEqualTo(result.new.id)
+    }
+
+    @Test
+    fun `a pinned stored proposition is never superseded by a standing change`() {
+        val (repository, pinned) = stored(PropositionStanding.PROPOSED, pinned = true)
+        val result = reviser.withStandingResolver(StandingChangeResolver.NEWEST)
+            .revise(incoming(PropositionStanding.AGREED), repository) as RevisionResult.Contradicted
+
+        assertThat(result.original).isEqualTo(pinned)
+        assertThat(result.new.temporal?.contradicts).containsExactly(pinned.id)
+        assertThat(result.new.metadata[DiceMetadataKeys.RESOLVED_BY] as String).endsWith("; stored is pinned")
+    }
+
+    @Test
+    fun `the same standing, or none said, still reinforces, and the stored standing stays`() {
+        val (repository, proposed) = stored(PropositionStanding.PROPOSED)
+        val same = reviser.revise(incoming(PropositionStanding.PROPOSED), repository) as RevisionResult.Merged
+        assertThat(same.revised.standing).isEqualTo(PropositionStanding.PROPOSED)
+        assertThat(same.revised.reinforceCount).isEqualTo(proposed.reinforceCount + 1)
+        val unsaid = reviser.revise(incoming(null), repository) as RevisionResult.Merged
+        assertThat(unsaid.revised.standing).isEqualTo(PropositionStanding.PROPOSED)
+    }
+
+    @Test
+    fun `a standing said where none was stored is a standing change too`() {
+        val (repository, _) = stored(null)
+        assertThat(reviser.revise(incoming(PropositionStanding.PROPOSED), repository))
+            .isInstanceOf(RevisionResult.Contradicted::class.java)
+    }
+
+    @Test
+    fun `a SIMILAR match with another standing is a standing change, not a reinforcement`() {
+        val stored = proposition(TEXT, PropositionStanding.PROPOSED, "c1")
+        val result = reviser.classifiedToResult(
+            incoming(PropositionStanding.DECLINED),
+            listOf(ClassifiedProposition(stored, PropositionRelation.SIMILAR, 0.9)),
+            InMemoryPropositionRepository(),
+        )
+        assertThat(result).isInstanceOf(RevisionResult.Contradicted::class.java)
+    }
+
+    @Test
+    fun `of two open links the one with the incoming standing is reinforced`() {
+        val repository = InMemoryPropositionRepository()
+        repository.save(proposition(TEXT, PropositionStanding.PROPOSED, "c1"))
+        val agreed = repository.save(proposition(TEXT, PropositionStanding.AGREED, "c3"))
+        val result = reviser.revise(incoming(PropositionStanding.AGREED), repository) as RevisionResult.Merged
+        assertThat(result.original.id).isEqualTo(agreed.id)
+    }
+
+    @Test
+    fun `a batch keeps the same words said in two standings`() {
+        val results = reviser.reviseAll(
+            listOf(incoming(PropositionStanding.PROPOSED), incoming(PropositionStanding.AGREED), incoming(PropositionStanding.AGREED)),
+            InMemoryPropositionRepository(),
+        )
+        assertThat(results).hasSize(2)
+    }
+
+    @Test
+    fun `the classify prompts show standings only when one is said`() {
+        val renderer = JinjavaTemplateRenderer(
+            jinja = JinjaProperties(prefix = "classpath:/prompts/", suffix = ".jinja"),
+            resourceLoader = DefaultResourceLoader(),
+        )
+        val unsaid = mapOf(
+            "newProposition" to mapOf("text" to "Lea wohnt in Hamburg.", "confidence" to 0.9, "reasoning" to "N/A"),
+            "candidates" to listOf(mapOf("id" to "0", "text" to "Lea wohnt in Bremen.", "confidence" to 0.8)),
+        )
+        val plain = renderer.renderLoadedTemplate("dice/classify_proposition", unsaid)
+        assertThat(plain).doesNotContain("Standing").doesNotContain("STANDINGS")
+            .contains("Reasoning: N/A\n\nEXISTING PROPOSITIONS:")
+            .contains("    Confidence: 0.8\n\nFor each existing proposition")
+        val said = renderer.renderLoadedTemplate(
+            "dice/classify_proposition",
+            mapOf(
+                "newProposition" to (unsaid["newProposition"] as Map<*, *>) + ("standing" to "agreed"),
+                "candidates" to listOf((unsaid["candidates"] as List<*>).single() as Map<*, *> + ("standing" to "proposed")),
+                "standings" to true,
+            ),
+        )
+        assertThat(said).contains("Reasoning: N/A\nStanding: agreed\n").contains("    Standing: proposed\n").contains("STANDINGS:")
+        val batch = renderer.renderLoadedTemplate("dice/classify_propositions_batch", mapOf("items" to listOf(unsaid)))
+        assertThat(batch).doesNotContain("Standing").doesNotContain("STANDINGS")
+    }
+
+    private companion object {
+        const val TEXT = "Jonas Weber schlägt Malerbetrieb Nord vor."
     }
 }

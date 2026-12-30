@@ -24,4 +24,5 @@ internal object DicePropertyPrefixes {
     const val METAMODEL = "$DICE.metamodel"
     const val METAMODEL_DRIFT = "$METAMODEL.drift"
     const val EXTRACTION = "$DICE.extraction"
+    const val REVISION = "$DICE.revision"
 }
