@@ -36,6 +36,43 @@ class CanonicalPropositionTextTest {
     }
 
     @Test
+    fun `symbols are dropped even where NFKC would spell them as letters`() {
+        assertThat(canonicalPropositionText("Acme\u2122 weighs 5 \u338F, \u2116 5 at \u3231\u5C71\u7530 \u24B6"))
+            .isEqualTo("acme weighs 5 5 at \u5C71\u7530")
+    }
+
+    @Test
+    fun `digits, ligatures and superscripts fold to their plain forms`() {
+        assertThat(canonicalPropositionText("\u2460 \uFB01le 5 m\u00B2 \u216B")).isEqualTo("1 file 5 m2 xii")
+    }
+
+    @Test
+    fun `a vulgar fraction is the same words as its digits around a slash`() {
+        assertThat(canonicalPropositionText("\u00BD cup")).isEqualTo(canonicalPropositionText("1/2 cup")).isEqualTo("12 cup")
+    }
+
+    @Test
+    fun `every Unicode space separates words, the next-line character included`() {
+        assertThat(canonicalPropositionText("Anna\u0085zahlt\u00A0die\u2028Miete")).isEqualTo("anna zahlt die miete")
+    }
+
+    @Test
+    fun `a variation selector chooses a glyph, not a word`() {
+        assertThat(canonicalPropositionText("Great \uD83D\uDC4D\uFE0F")).isEqualTo("great")
+        assertThat(canonicalPropositionText("\u845B\uDB40\uDD00\u98FE\u533A")).isEqualTo("\u845B\u98FE\u533A")
+    }
+
+    @Test
+    fun `ASCII text comes out as it did with the ASCII-only rule`() {
+        val ascii = (0 until 128).map { it.toChar() }.joinToString("") + " Don't, e.g. foo_bar\u000Bbaz -- 3.5% (x)"
+        val asciiOnlyRule = ascii.lowercase(java.util.Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\s]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        assertThat(canonicalPropositionText(ascii)).isEqualTo(asciiOnlyRule)
+    }
+
+    @Test
     fun `German keeps its umlauts and sharp s`() {
         assertThat(canonicalPropositionText("Müller zahlt die Straßenreinigung.")).isEqualTo("müller zahlt die straßenreinigung")
     }

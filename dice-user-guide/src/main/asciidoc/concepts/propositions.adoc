@@ -225,7 +225,8 @@ Most statements say no standing: "Jonas Weber prefers Malerbetrieb Nord" is neit
 Such a proposition never changes a standing, and one rule decides whether it joins a stated one with
 the same words, the same in the reviser (single and batch), the duplicate sweep (both strategies) and
 session consolidation. The same words means the same text once case, punctuation and extra spaces are
-set aside (after NFKC normalisation), in any script:
+set aside, in any script, with letters and digits folded to their plain forms (NFKC: "ＡＢＣ" is "abc",
+"m²" is "m2") and symbols dropped ("Acme™" is "acme"):
 
 * When that stated proposition is the only live (`ACTIVE`) standing for its words, the unsaid one
 supports it: it reinforces or merges into it, and the standing stays. This is also the case once a

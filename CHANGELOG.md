@@ -1415,14 +1415,19 @@ and the consumer PRs that deliver it).
 - The reviser's canonical match keeps the letters and digits of every script. Its canonical text kept
   only `a-z` and `0-9`, so it dropped every other letter: "Jörg zahlt" and "Jürg zahlt" were the
   same words, and any two all-Japanese, Thai, Greek or Cyrillic propositions were too, so
-  `LlmPropositionReviser` reinforced one into another without asking the model. The text is now
-  NFKC-normalised and lower-cased (`Locale.ROOT`), and only punctuation, symbols and extra spaces
-  are dropped, so composed and decomposed forms, and full-width and plain forms, still match. The
-  same rule decides "the same words" for the no-standing rule and session consolidation. This was
-  also the behaviour before standings. **Compatibility: behavioral.** Propositions that differed only
-  in non-ASCII letters are no longer reinforced into each other. In English text too: accented
-  letters are kept ("Zoë" no longer matches "Zo"), a no-break space separates words like a plain one,
-  and superscripts and fractions count as their digits ("5 m²" matches "5 m2"; it matched "5 m").
+  `LlmPropositionReviser` reinforced one into another without asking the model. Each character now
+  counts by its own Unicode category: letters, combining marks and digits are kept, NFKC-normalised
+  and lower-cased (`Locale.ROOT`), so composed and decomposed forms, and full-width and plain forms,
+  still match; any Unicode space separates words; punctuation, symbols and format characters are
+  dropped, even where NFKC would spell a symbol as letters ("™", "㎏", "㈱"). The modifier letter
+  apostrophe and the variation selectors are dropped too. The same rule decides "the same words" for
+  the no-standing rule and session consolidation. This was also the behaviour before standings.
+  **Compatibility: behavioral.** Propositions that differed only in non-ASCII letters are no longer
+  reinforced into each other. ASCII text comes out as before. Other characters in English text change
+  too: accented letters are kept ("Zoë" no longer matches "Zo"); a no-break space or a next-line
+  character (U+0085) separates words like a plain space; ligatures, superscripts, circled numbers and
+  fractions count as their letters and digits ("ﬁle" matches "file", "5 m²" matches "5 m2" and
+  "①" matches "1"; they matched "le", "5 m" and nothing; "½" matches "1/2").
 
 - Reinforcement never lowers confidence. A stored proposition above a rule's cap keeps its value.
   `LlmPropositionReviser` returned 0.95 for a 0.98 proposition reinforced by a similar one, and 0.99

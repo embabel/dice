@@ -947,32 +947,46 @@ private const val MAIL_STANDINGS_GUIDE: String =
         "(agreed and declined) are CONTRADICTORY."
 
 /**
- * Proposition text for cheap comparison: NFKC-normalised, lower case ([Locale.ROOT]), without
- * punctuation or symbols, single spaces. Letters, combining marks and digits of every script are kept,
- * so "Jörg zahlt" and "Jürg zahlt" stay apart and a Japanese or Thai text keeps all its words. NFKC
- * rather than NFC, because it also folds compatibility forms that are the same words: full-width
- * Latin and digits, half-width katakana, ligatures, and the ideographic and no-break spaces, which
- * become plain spaces. It composes too, so a decomposed "u" with a diaeresis matches "ü".
+ * Proposition text for cheap comparison: lower case ([Locale.ROOT]), letters, marks and digits only,
+ * single spaces. Two texts with the same canonical form are the same words: the one rule for the
+ * reviser's canonical match, [com.embabel.dice.proposition.LiveStandings] and the memory
+ * consolidator's standing changes.
  *
- * Two texts with the same canonical form are the same words: the one rule for the reviser's canonical
- * match, [com.embabel.dice.proposition.LiveStandings] and the memory consolidator's standing changes.
+ * Each character counts by its own Unicode category, before any folding:
+ * - A letter, a combining mark or a digit of any script is kept, so "Jörg zahlt" and "Jürg zahlt"
+ *   stay apart and a Japanese, Thai or Devanagari text keeps all its words and vowel signs. Kept text
+ *   is then NFKC-normalised, which composes ("u" with a combining diaeresis is "ü") and folds the
+ *   compatibility forms of letters and digits to their plain forms: full-width Latin and digits,
+ *   half-width katakana, ligatures ("ﬁ" is "fi"), superscripts ("m²" is "m2"), circled and Roman
+ *   numerals ("①" is "1"). Punctuation that a fold brings in goes like any other: "½" is "12", as
+ *   "1/2" is.
+ * - A space of any kind (Unicode White_Space: tabs and line breaks, the no-break, ideographic and
+ *   next-line characters) separates words like a plain space.
+ * - Everything else is dropped: punctuation, symbols, controls and format characters. A symbol is
+ *   dropped even where NFKC would spell it as letters ("™" as "tm", "㎏" as "kg", "㈱" as "(株)"),
+ *   because folding never decides what a character is. So "Acme™" is "acme", as it always was.
+ *
+ * Two kinds of character that pass as letters or marks are dropped by name: the modifier letter
+ * apostrophe (U+02BC), because it is an apostrophe and ' and ’ are dropped as punctuation, and the
+ * variation selectors, because they choose a glyph (an emoji or an ideograph variant), not a word.
+ *
+ * For ASCII text this is the rule before other scripts were kept: `a-z` and `0-9` stay, ASCII spaces
+ * separate words, and every other ASCII character is dropped.
  */
 internal fun canonicalPropositionText(text: String): String =
-    Normalizer.normalize(text.replace(DROPPED_BEFORE_NFKC, ""), Normalizer.Form.NFKC)
+    Normalizer.normalize(text.replace(NOT_A_WORD_CHARACTER, ""), Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT)
         .replace(NOT_A_WORD_CHARACTER, "")
         .replace(SPACES, " ")
         .trim()
 
 /**
- * Marks to drop while they are still one character: NFKC would spell the trade and service marks as
- * letters ("Acme™" as "acmetm") and split the acute accent, typed for an apostrophe, into a space and
- * a combining mark. The modifier letter apostrophe counts as a letter, but is an apostrophe here.
+ * Anything but a letter, a combining mark, a digit or a space, of any script; and the modifier
+ * letter apostrophe and the variation selectors. Applied before NFKC, so a character counts by its
+ * own category, and again after, for the punctuation a fold brings in (the fraction slash of "½").
  */
-private val DROPPED_BEFORE_NFKC = Regex("[\\u2122\\u2120\\u00B4\\u02BC]")
+private val NOT_A_WORD_CHARACTER =
+    Regex("[^\\p{L}\\p{M}\\p{N}\\p{IsWhite_Space}]|[\\u02BC\\u180B-\\u180D\\u180F\\uFE00-\\uFE0F\\x{E0100}-\\x{E01EF}]")
 
-/** Anything but a letter, a combining mark, a digit or a space, of any script. */
-private val NOT_A_WORD_CHARACTER = Regex("[^\\p{L}\\p{M}\\p{N}\\s\\p{Z}]")
-
-/** A run of spaces, Unicode separators included. */
-private val SPACES = Regex("[\\s\\p{Z}]+")
+/** A run of spaces of any kind (Unicode White_Space). */
+private val SPACES = Regex("\\p{IsWhite_Space}+")
