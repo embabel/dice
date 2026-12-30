@@ -707,6 +707,36 @@ class PropositionReviserTest {
         }
 
         @Test
+        fun `two different Japanese propositions are not merged by the canonical match`() {
+            repository.save(createProposition("田中さんは東京に住んでいる", confidence = 0.7))
+            val reviser = LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk())
+
+            val result = reviser.retrieveAndFastPath(createProposition("佐藤さんは大阪で働いている", confidence = 0.8), repository)
+
+            assertTrue(result is RevisionResult.New, "Expected New but got ${result::class.simpleName}")
+        }
+
+        @Test
+        fun `the canonical match keeps umlauts, so Jörg and Jürg are different people`() {
+            repository.save(createProposition("Jörg zahlt die Rechnung", confidence = 0.7))
+            val reviser = LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk())
+
+            val result = reviser.retrieveAndFastPath(createProposition("Jürg zahlt die Rechnung", confidence = 0.8), repository)
+
+            assertTrue(result is RevisionResult.New, "Expected New but got ${result::class.simpleName}")
+        }
+
+        @Test
+        fun `the canonical match finds the same Japanese words without their punctuation`() {
+            repository.save(createProposition("田中さんは東京に住んでいる。", confidence = 0.7))
+            val reviser = LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk())
+
+            val result = reviser.retrieveAndFastPath(createProposition("田中さんは東京に住んでいる", confidence = 0.8), repository)
+
+            assertTrue(result is RevisionResult.Merged, "Expected Merged but got ${result::class.simpleName}")
+        }
+
+        @Test
         fun `canonical match only checks same context`() {
             val existing = createProposition("Alice is a software engineer", confidence = 0.7)
             repository.save(existing)

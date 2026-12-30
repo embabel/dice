@@ -1412,6 +1412,16 @@ and the consumer PRs that deliver it).
 
 ### Fixed
 
+- The reviser's canonical match keeps the letters and digits of every script. Its canonical text kept
+  only `a-z` and `0-9`, so it dropped every other letter: "Jörg zahlt" and "Jürg zahlt" were the
+  same words, and any two all-Japanese, Thai, Greek or Cyrillic propositions were too, so
+  `LlmPropositionReviser` reinforced one into another without asking the model. The text is now
+  NFKC-normalised and lower-cased (`Locale.ROOT`), and only punctuation, symbols and extra spaces
+  are dropped, so composed and decomposed forms, and full-width and plain forms, still match. The
+  same rule decides "the same words" for the no-standing rule and session consolidation. This was
+  also the behaviour before standings. **Compatibility: behavioral.** Propositions that differed only
+  in non-ASCII letters are no longer reinforced into each other.
+
 - Reinforcement never lowers confidence. A stored proposition above a rule's cap keeps its value.
   `LlmPropositionReviser` returned 0.95 for a 0.98 proposition reinforced by a similar one, and 0.99
   for a 1.0 proposition merged with an identical one. **Compatibility: behavioral.** A proposition

@@ -224,7 +224,8 @@ a chain of standing changes in one session comes out the same whatever order the
 Most statements say no standing: "Jonas Weber prefers Malerbetrieb Nord" is neither asked nor agreed.
 Such a proposition never changes a standing, and one rule decides whether it joins a stated one with
 the same words, the same in the reviser (single and batch), the duplicate sweep (both strategies) and
-session consolidation:
+session consolidation. The same words means the same text once case, punctuation and extra spaces are
+set aside (after NFKC normalisation), in any script:
 
 * When that stated proposition is the only live (`ACTIVE`) standing for its words, the unsaid one
 supports it: it reinforces or merges into it, and the standing stays. This is also the case once a

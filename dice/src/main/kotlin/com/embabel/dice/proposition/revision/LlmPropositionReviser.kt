@@ -35,6 +35,7 @@ import com.embabel.dice.proposition.StandingVocabulary
 import com.embabel.dice.proposition.PropositionStatus
 import org.jetbrains.annotations.ApiStatus
 import org.slf4j.LoggerFactory
+import java.text.Normalizer
 import java.time.Instant
 import java.util.Locale
 
@@ -946,12 +947,25 @@ private const val MAIL_STANDINGS_GUIDE: String =
         "(agreed and declined) are CONTRADICTORY."
 
 /**
- * Proposition text for cheap comparison: lower case, without punctuation, single spaces. Two texts
- * with the same canonical form are the same words, for the reviser's canonical match and the memory
- * consolidator's standing changes alike.
+ * Proposition text for cheap comparison: NFKC-normalised, lower case ([Locale.ROOT]), without
+ * punctuation or symbols, single spaces. Letters, combining marks and digits of every script are kept,
+ * so "Jörg zahlt" and "Jürg zahlt" stay apart and a Japanese or Thai text keeps all its words. NFKC
+ * rather than NFC, because it also folds compatibility forms that are the same words: full-width
+ * Latin and digits, half-width katakana, ligatures, and the ideographic and no-break spaces, which
+ * become plain spaces. It composes too, so a decomposed "u" with a diaeresis matches "ü".
+ *
+ * Two texts with the same canonical form are the same words: the one rule for the reviser's canonical
+ * match, [com.embabel.dice.proposition.LiveStandings] and the memory consolidator's standing changes.
  */
 internal fun canonicalPropositionText(text: String): String =
-    text.lowercase(Locale.ROOT)
-        .replace(Regex("[^a-z0-9\\s]"), "")
-        .replace(Regex("\\s+"), " ")
+    Normalizer.normalize(text, Normalizer.Form.NFKC)
+        .lowercase(Locale.ROOT)
+        .replace(NOT_A_WORD_CHARACTER, "")
+        .replace(SPACES, " ")
         .trim()
+
+/** Anything but a letter, a combining mark, a digit or a space, of any script. */
+private val NOT_A_WORD_CHARACTER = Regex("[^\\p{L}\\p{M}\\p{N}\\s\\p{Z}]")
+
+/** A run of spaces, Unicode separators included. */
+private val SPACES = Regex("[\\s\\p{Z}]+")

@@ -24,6 +24,7 @@ import com.embabel.dice.pipeline.PropositionPipeline
 import com.embabel.dice.projection.memory.CollectorRunner
 import com.embabel.dice.web.rest.DiceRestConfiguration
 import com.embabel.dice.web.rest.DiscoveryController
+import com.embabel.dice.web.rest.CreatePropositionRequest
 import com.embabel.dice.web.rest.MemoryController
 import com.embabel.dice.web.rest.PropositionPipelineController
 import org.assertj.core.api.Assertions.assertThat
@@ -81,6 +82,20 @@ class DiceRestImportWiringTest {
             assertThat(ctx).hasSingleBean(MemoryController::class.java)
             assertThat(endpoints(ctx)).anyMatch { "/memory" in it }
         }
+    }
+
+    @Test
+    fun `the memory controller takes the declared standing words`() {
+        WebApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(DiceStorageAutoConfiguration::class.java, CollectorAutoConfiguration::class.java, StandingResolutionAutoConfiguration::class.java))
+            .withUserConfiguration(ImportingHostConfig::class.java, EndpointMappingConfig::class.java)
+            .withPropertyValues("embabel.dice.standings.words.suspected=open")
+            .run { ctx ->
+                val refused = ctx.getBean(MemoryController::class.java)
+                    .createProposition("c", CreatePropositionRequest(text = "Lyme disease", standing = "proposed"))
+                // Mail's word is not one of the declared ones, so the controller was given the bean.
+                assertThat(refused.statusCode.value()).isEqualTo(400)
+            }
     }
 
     @Test

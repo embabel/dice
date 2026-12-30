@@ -294,6 +294,30 @@ class UnsaidStandingTest {
         assertThat(result.promoted.map { it.id }).containsExactly("session")
     }
 
+    // ---- Words in other scripts ----
+
+    @Test
+    fun `two unrelated Japanese propositions with different standings are no open chain`() {
+        val proposed = proposition("proposed", PropositionStanding.PROPOSED, text = "田中さんは東京支店を提案した")
+        val agreed = proposition("agreed", PropositionStanding.AGREED, text = "佐藤さんは大阪の会議に同意した")
+
+        val live = LiveStandings.of(listOf(proposed, agreed))
+
+        assertThat(live.isOpen(proposed)).isFalse()
+        assertThat(live.isOpen(agreed)).isFalse()
+        assertThat(live.standingsFor(proposed)).isEqualTo(1)
+    }
+
+    @Test
+    fun `the reviser folds an unsaid Japanese proposition into its one standing beside unrelated Japanese ones`() {
+        val proposed = repository.save(proposition("proposed", PropositionStanding.PROPOSED, text = "田中さんは東京支店を提案した"))
+        repository.save(proposition("agreed", PropositionStanding.AGREED, text = "佐藤さんは大阪の会議に同意した"))
+
+        val result = reviser.revise(proposition("unsaid", null, text = "田中さんは東京支店を提案した。"), repository) as RevisionResult.Merged
+
+        assertThat(result.original.id).isEqualTo(proposed.id)
+    }
+
     // ---- Session consolidation ----
 
     @Test
