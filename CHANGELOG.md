@@ -418,11 +418,16 @@ and the consumer PRs that deliver it).
   embedding score alone (auto-merge), in another standing is a different claim: kept as its own,
   unlinked, and never retires the stored one; auto-merge leaves such a candidate to the classifier.
   (An earlier build of this change also chained SIMILAR matches and auto-merges, and under `NEWEST` a
-  small model's loose SIMILAR at 0.7 to 0.8 superseded true claims.) The same standing, SIMILAR
+  small model's loose SIMILAR at 0.7 to 0.8 superseded true claims. What that build stored is left
+  as it is: nothing re-checks its links, and an open one keeps unsaid propositions with either side's
+  words apart until a side is retired.) The same standing, SIMILAR
   included, reinforces as before. The classify prompts' standings guidance says so: the same claim at
   another stage, its words changed with the stage ("Jonas proposes", then "Jonas chose"), is IDENTICAL;
   a related but different claim is SIMILAR or UNRELATED (before, a later stage was SIMILAR); a prompt
-  with no standings is unchanged. A pinned proposition, stored or new, is
+  with no standings is unchanged. `DefaultMemoryConsolidator` asks no classifier, so there only the same
+  words make a standing change, by design. In `reviseAll`, a later proposition with the same words and
+  the standing of a stored one a batch chain left holding reinforces it, as `revise` does, instead of
+  being chained to it. A pinned proposition, stored or new, is
   never superseded. What decided is kept on the new proposition under the new
   `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.
   `withStandingResolver` sets it; `embabel.dice.revision.standing-changes=open|newest` builds the bean

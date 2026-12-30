@@ -296,6 +296,45 @@ class StandingRevisionTest {
         assertThat(repository.findById(fact.id)!!.status).isEqualTo(PropositionStatus.ACTIVE)
     }
 
+    /** A classifier that calls candidate "0" [relation], one item at a time and in a batch of any size. */
+    private fun classifierAi(relation: String): Ai {
+        val item = ClassificationItem(propositionId = "0", relation = relation, similarity = 0.95, reasoning = "said")
+        val one = mockk<PromptRunner.Creating<ClassificationResponse>>()
+        every { one.fromTemplate(any(), any()) } returns ClassificationResponse(listOf(item))
+        val batch = mockk<PromptRunner.Creating<BatchClassificationResponse>>()
+        every { batch.fromTemplate(any(), any()) } answers {
+            val items = secondArg<Map<String, Any>>()["items"] as List<*>
+            BatchClassificationResponse(items.indices.map { PropositionClassifications(it, listOf(item)) })
+        }
+        val runner = mockk<PromptRunner>()
+        every { runner.withId(any()) } returns runner
+        every { runner.creating(ClassificationResponse::class.java) } returns one
+        every { runner.creating(BatchClassificationResponse::class.java) } returns batch
+        return mockk<Ai>().also { every { it.withLlm(any<LlmOptions>()) } returns runner }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["revise", "reviseAll"])
+    fun `the same claim in other words at a later stage is linked, by revise and in a batch of several alike`(path: String) {
+        val repository = sameVectorRepository()
+        val proposed = repository.save(proposition(TEXT, PropositionStanding.PROPOSED, "c1"))
+        val chose = proposition("Jonas Weber wählt Malerbetrieb Nord.", PropositionStanding.AGREED, "c2")
+        val newest = LlmPropositionReviser(llmOptions = LlmOptions(), ai = classifierAi("IDENTICAL"))
+            .withStandingResolver(StandingChangeResolver.NEWEST)
+
+        // A score alone never links another standing in other words: the classifier's IDENTICAL does.
+        // The batch has a second proposition that also needs the classifier, so it goes the batch-prompt way.
+        val result = when (path) {
+            "revise" -> newest.revise(chose, repository)
+            else -> newest.reviseAll(listOf(chose, proposition("Ada bucht für drei.", PropositionStanding.ASKED, "c3")), repository).first()
+        } as RevisionResult.Contradicted
+
+        assertThat(result.original.id).isEqualTo(proposed.id)
+        assertThat(result.original.status).isEqualTo(PropositionStatus.SUPERSEDED)
+        assertThat(result.new.temporal?.supersedes).containsExactly(proposed.id)
+        assertThat(result.new.text).isEqualTo(chose.text)
+    }
+
     @Test
     fun `of two open links the one with the incoming standing is reinforced`() {
         val repository = InMemoryPropositionRepository()
@@ -364,6 +403,28 @@ class StandingRevisionTest {
         assertThat(done.original.status).isEqualTo(PropositionStatus.SUPERSEDED)
         assertThat(done.new.temporal?.supersedes).containsExactly(batch[1].id)
         assertThat(done.new.status).isEqualTo(PropositionStatus.ACTIVE)
+    }
+
+    @Test
+    fun `in a batch, the stored standing left holding is reinforced by its own standing, as revise does`() {
+        val (repository, agreed) = stored(PropositionStanding.AGREED)
+        val results = reviser.withStandingResolver(StandingChangeResolver.NEWEST).reviseAll(
+            listOf(
+                incoming(PropositionStanding.PROPOSED, observedAt = old.minusSeconds(3600)),
+                incoming(PropositionStanding.AGREED),
+                proposition(TEXT, PropositionStanding.DONE, "c3"),
+            ),
+            repository,
+        )
+
+        assertThat((results[0] as RevisionResult.Contradicted).original.id).isEqualTo(agreed.id)
+        val again = results[1] as RevisionResult.Merged
+        assertThat(again.original.id).isEqualTo(agreed.id)
+        assertThat(again.revised.standing).isEqualTo(PropositionStanding.AGREED)
+        // The next standing chains on the reinforced copy, so saving it keeps that evidence.
+        val done = results[2] as RevisionResult.Contradicted
+        assertThat(done.original.id).isEqualTo(agreed.id)
+        assertThat(done.original.grounding).containsExactlyInAnyOrder("c1", "c2")
     }
 
     @Test

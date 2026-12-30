@@ -118,7 +118,9 @@ data class PropositionMerge(
  * linked to the stored one as [standingResolver] decides, and reported in
  * [ConsolidationResult.standingChanges], whatever its confidence. Several session propositions with
  * those words in further standings are each linked to the one left holding. Any other session
- * proposition of another standing is kept as its own: promoted or discarded as above. A session
+ * proposition of another standing is kept as its own: promoted or discarded as above. This class asks
+ * no classifier, so by design only the same words make a standing change here: a later stage in other
+ * words is kept as its own, and only the reviser, which can classify it IDENTICAL, links it. A session
  * proposition that says no standing never changes a stored one's standing: beside an open chain (two
  * or more `ACTIVE` standings for its words) it joins no side and is kept as its own, and a merge into
  * a stated one keeps the stated standing. The reviser and both duplicate sweeps hold the same rule.

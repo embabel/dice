@@ -219,7 +219,10 @@ the reviser handles one: stored as its own proposition, linked, with the side th
 the `StandingChangeResolver` given to `DefaultMemoryConsolidator(..., standingResolver)` (`DEFAULT`,
 left open, when none is given), and returned in `ConsolidationResult.standingChanges` with any stored
 proposition the change superseded or linked. Similar words in another standing are kept as their own
-proposition, promoted or discarded as any other. A session proposition with no standing changes no
+proposition, promoted or discarded as any other. Consolidation asks no classifier, so by design only the
+same words make a standing change there: a later stage in other words ("Jonas chose Malerbetrieb Nord"
+after "Jonas proposes Malerbetrieb Nord") is kept as its own, and only the reviser, which can classify
+it `IDENTICAL`, links it. A session proposition with no standing changes no
 stored standing; whether it reinforces a stated one is the rule in <<concepts-no-standing-said>>, and a
 merge of the two keeps the stated standing. A session's propositions
 are taken in the order they were said (`observedAt`, else `validFrom`, else the content revision), so

@@ -426,8 +426,7 @@ data class LlmPropositionReviser(
         val heldInBatch = mutableMapOf<String, Proposition>()
         val batchLive = LinkedHashMap<String, Proposition>()
         fun foldedInBatch(original: Proposition, revised: Proposition, key: String) {
-            if (original.id !in batchLive) return
-            batchLive[original.id] = revised
+            if (original.id in batchLive) batchLive[original.id] = revised
             if (heldInBatch[key]?.id == original.id) heldInBatch[key] = revised
         }
         for ((index, prop) in deduped.withIndex()) {
@@ -435,7 +434,8 @@ data class LlmPropositionReviser(
             val held = heldInBatch[key]
             val outcome = when {
                 held == null -> retrieveAndFastPath(prop, inRun, batchLive.values.toList())
-                prop.standing != null -> standingChange(held, prop)
+                // Another standing is a chain; the one held, a stored one left holding included, is reinforced.
+                prop.standing != null -> mergeOrChain(held, prop, identical = true)
                 else -> unsaidBesideHeld(held, prop, inRun, batchLive.values.toList())
             }
             when (outcome) {
@@ -451,7 +451,7 @@ data class LlmPropositionReviser(
                             batchLive[outcome.new.id] = outcome.new
                             if (outcome.original.id in batchLive) batchLive[outcome.original.id] = outcome.original
                         }
-                        // Folded into a proposition this batch added: later ones build on the copy.
+                        // Folded into a proposition this batch added or left holding: later ones build on the copy.
                         is RevisionResult.Merged -> foldedInBatch(outcome.original, outcome.revised, key)
                         is RevisionResult.Reinforced -> foldedInBatch(outcome.original, outcome.revised, key)
                         else -> Unit
