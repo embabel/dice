@@ -27,9 +27,10 @@ import com.embabel.dice.proposition.revision.canonicalPropositionText
  * proposition that says none may support one that says one. It does when the stated proposition is the
  * only live standing for its words: the one claim said about them, or the one a standing chain left
  * holding once it collapsed. While a chain is open, two or more live standings for the same words, or
- * a standing change still open between similar words (`temporal.contradicts` joining two live
- * propositions that say standings), the unsaid proposition supports no side: it stays its own, and folds only with
- * others that say none.
+ * a standing change still open in other words (`temporal.contradicts` joining two live propositions
+ * that say standings: the reviser links two with different words only when a classifier called them
+ * IDENTICAL, the same claim), the unsaid proposition supports no side: it stays its own, and folds only
+ * with others that say none.
  *
  * Live means [PropositionStatus.ACTIVE]; the words are the canonical text, as the reviser's canonical
  * match compares them.
@@ -50,7 +51,7 @@ internal class LiveStandings private constructor(
      * Whether [unsaid], which says no standing, may support [stated], which says one: [stated] is live
      * (`ACTIVE`; one a chain superseded is held by another), is no side of an open chain between
      * standings (its words have another live standing, or it is linked by `temporal.contradicts` to a
-     * live proposition that says one, as a standing change left open between similar words is), and
+     * live proposition that says one, as a standing change left open in other words is), and
      * [unsaid]'s own words are in no open chain. A link to one that says none does not hold it back:
      * that one may support it too. False when [unsaid] says a standing or [stated] says none.
      */

@@ -94,8 +94,9 @@ internal data class PendingClassification(
  *
  * ## Standing changes
  *
- * A new proposition that says the same thing as a stored one (canonical match, auto-merge, IDENTICAL
- * or SIMILAR) but says a standing the stored one does not (`standing` set and different) is never a
+ * Different standings are different claims, linked as a chain only when they are the same claim. A new
+ * proposition that is the same claim as a stored one (the same canonical words, or classified
+ * IDENTICAL) but says a standing the stored one does not (`standing` set and different) is never a
  * merge or reinforcement: the stored standing is never changed. The new proposition is stored as its
  * own, linked to the stored one, and the result is a [RevisionResult.Contradicted] whose conflict type
  * and links [standingResolver] decides: supersession (`temporal.supersedes`, the superseded side
@@ -106,6 +107,13 @@ internal data class PendingClassification(
  * holding for those words; the same words in a standing already said, or with none after none, are
  * dropped as duplicates. Where several stored propositions match, one with the new
  * proposition's own standing is taken first, so repeating a standing reinforces its own link.
+ *
+ * A claim only SIMILAR, or matched on embedding score alone, is a different claim: in another standing
+ * it is neither reinforced nor linked, and the stored proposition is never retired by it. Auto-merge
+ * takes only a candidate of the new proposition's own standing (or, for one that says none, as below);
+ * one in another standing with other words goes on to the classifier, where only IDENTICAL links it.
+ * A SIMILAR candidate of the new proposition's own standing is reinforced as before; with none, the new
+ * proposition is stored as its own. [isStandingChange] is the one rule.
  *
  * ## No standing said
  *
@@ -161,10 +169,6 @@ data class LlmPropositionReviser(
 
         /** Statuses a candidate leaves the run with once an earlier result retired it. */
         private val RETIRED = setOf(PropositionStatus.CONTRADICTED, PropositionStatus.SUPERSEDED)
-
-        /** Whether [new] says a standing [existing] does not: then it is a standing change, not a reinforcement. */
-        internal fun changesStanding(existing: Proposition, new: Proposition): Boolean =
-            new.standing != null && new.standing != existing.standing
 
         /** The first element whose proposition has [new]'s standing, else the first. */
         private fun <T> List<T>.sameStandingFirst(new: Proposition, of: (T) -> Proposition): T? =
@@ -305,12 +309,19 @@ data class LlmPropositionReviser(
         copy(standingResolver = resolver)
 
     /**
-     * Whether [new] may merge into or reinforce [candidate]: always when [new] says a standing (another
-     * standing is a standing change, not a merge), and, when it says none, as [LiveStandings.mayFoldInto]
-     * allows.
+     * Whether [new] may meet [candidate] at all, as a merge, a reinforcement or a standing change. When
+     * [new] says a standing: [candidate]'s own, or another only when that is a standing change
+     * ([isStandingChange]: the same words, or [identical], a classification of IDENTICAL); a SIMILAR
+     * claim or an embedding match in another standing is a different claim, passed by as an unrelated
+     * one would be. When [new] says none: as [LiveStandings.mayFoldInto] allows ([live] null when no
+     * candidate says a standing, and then any may).
      */
-    private fun mayJoin(new: Proposition, candidate: Proposition, live: LiveStandings): Boolean =
-        new.standing != null || live.mayFoldInto(new, candidate)
+    private fun mayJoin(new: Proposition, candidate: Proposition, live: LiveStandings?, identical: Boolean): Boolean =
+        if (new.standing != null) {
+            !saysAnotherStanding(candidate, new) || isStandingChange(candidate, new, identical)
+        } else {
+            live == null || live.mayFoldInto(new, candidate)
+        }
 
     /**
      * A proposition that says no standing, after [held], the one this batch left holding for its words:
@@ -339,10 +350,11 @@ data class LlmPropositionReviser(
 
     /**
      * Merges [new] into [original] when [identical], else reinforces it, or, when [new] says a
-     * standing [original] does not, stores it as a standing change instead.
+     * standing [original] does not, stores it as a standing change instead. Callers pass only a
+     * candidate [mayJoin] allows, so another standing here is always the same claim.
      */
     private fun mergeOrChain(original: Proposition, new: Proposition, identical: Boolean): RevisionResult = when {
-        changesStanding(original, new) -> standingChange(original, new)
+        saysAnotherStanding(original, new) -> standingChange(original, new)
         identical -> RevisionResult.Merged(original, scoreUnlessUnchanged(original, mergePropositions(original, new)))
         else -> RevisionResult.Reinforced(original, scoreUnlessUnchanged(original, reinforceProposition(original, new)))
     }
@@ -487,7 +499,7 @@ data class LlmPropositionReviser(
         )
         val live = LiveStandings.of(contextProps + alsoLive)
         val canonicalMatches = contextProps.filter { canonicalize(it.text) == newCanonical }
-        val canonicalMatch = canonicalMatches.filter { mayJoin(newProposition, it, live) }.sameStandingFirst(newProposition) { it }
+        val canonicalMatch = canonicalMatches.filter { mayJoin(newProposition, it, live, identical = true) }.sameStandingFirst(newProposition) { it }
         if (canonicalMatch != null) {
             val original = repository.findById(canonicalMatch.id) ?: canonicalMatch
             logger.debug("Canonical text match: {}", newProposition.text.take(60))
@@ -522,9 +534,10 @@ data class LlmPropositionReviser(
             similarWithScores.size, similarityThreshold, newProposition.text.take(50)
         )
 
-        // Fast path 3: auto-merge at high embedding similarity
+        // Fast path 3: auto-merge at high embedding similarity. A score alone never makes a standing
+        // change: a candidate in another standing with other words is left to the classifier.
         val topCandidate = similarWithScores
-            .filter { it.score >= autoMergeThreshold && mayJoin(newProposition, it.match, live) }
+            .filter { it.score >= autoMergeThreshold && mayJoin(newProposition, it.match, live, identical = false) }
             .sameStandingFirst(newProposition) { it.match }
         if (topCandidate != null) {
             val original = repository.findById(topCandidate.match.id) ?: topCandidate.match
@@ -701,12 +714,18 @@ data class LlmPropositionReviser(
         } else {
             null
         }
-        val joinable = if (live == null) classified else classified.filter { mayJoin(newProposition, it.proposition, live) }
-        val identical = joinable.filter { it.relation == PropositionRelation.IDENTICAL }.sameStandingFirst(newProposition) { it.proposition }
+        // IDENTICAL is the same claim, so another standing is a standing change; SIMILAR is a different
+        // claim, so one in another standing is passed by: no link, no reinforcement.
+        val identical = classified
+            .filter { it.relation == PropositionRelation.IDENTICAL && mayJoin(newProposition, it.proposition, live, identical = true) }
+            .sameStandingFirst(newProposition) { it.proposition }
         val contradictory = classified.find { it.relation == PropositionRelation.CONTRADICTORY }
         val generalizes = classified.filter { it.relation == PropositionRelation.GENERALIZES }
-        val mostSimilar = joinable
-            .filter { it.relation == PropositionRelation.SIMILAR && it.similarity >= minSimilarityForReinforce }
+        val mostSimilar = classified
+            .filter {
+                it.relation == PropositionRelation.SIMILAR && it.similarity >= minSimilarityForReinforce &&
+                    mayJoin(newProposition, it.proposition, live, identical = false)
+            }
             .sortedByDescending { it.similarity }
             .sameStandingFirst(newProposition) { it.proposition }
 

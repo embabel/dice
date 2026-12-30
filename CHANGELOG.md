@@ -29,8 +29,8 @@ and the consumer PRs that deliver it).
   sweeps (`DuplicateCollectorStrategy`, `MultiSignalCollectorStrategy`) and `DefaultMemoryConsolidator`:
   an unsaid proposition reinforces or merges into the one `ACTIVE` standing for its words, or into the
   proposition left holding once a chain collapsed; while a chain is open (two or more `ACTIVE`
-  standings for the same words, a batch's own included, or a standing change left open between
-  similar words, two stated propositions linked by `temporal.contradicts`) it joins no side and is kept as its own, or folds
+  standings for the same words, a batch's own included, or a standing change left open in
+  other words, two stated propositions linked by `temporal.contradicts`) it joins no side and is kept as its own, or folds
   only with others that say none. The sweeps judge a chain open over the whole context's `ACTIVE`
   propositions, not only their candidates. Before, the reviser folded it into whichever stated match came
   first, even one side of an open chain, `reviseAll` dropped it as a duplicate of the batch's stated
@@ -403,9 +403,10 @@ and the consumer PRs that deliver it).
   method, takes an `ObjectProvider<StandingVocabulary>` too: binary-breaking only for code that calls
   or overrides the bean method itself; Spring's wiring is unchanged.
 
-- Standing changes are chains, resolved by a strategy (experimental). A new proposition that says the
-  same thing as a stored one (canonical match, auto-merge, IDENTICAL or SIMILAR) with a different
-  standing is no longer a merge or reinforcement: `LlmPropositionReviser` stores it as its own
+- Standing changes are chains, resolved by a strategy (experimental). Different standings are
+  different claims, linked as a chain only when they are the same claim. A new proposition that is the
+  same claim as a stored one (the same words by canonical text, or classified IDENTICAL) with a
+  different standing is no longer a merge or reinforcement: `LlmPropositionReviser` stores it as its own
   proposition linked to the stored one and returns a `RevisionResult.Contradicted`, and
   `StandingChangeResolver` decides which link holds: `DEFAULT` (open, both `ACTIVE`, the new one listing
   the old in `temporal.contradicts`, `ConflictType.Contradiction`), `NEWEST` (the newer by observed,
@@ -413,7 +414,12 @@ and the consumer PRs that deliver it).
   kept and is listed in `temporal.supersedes`, `ConflictType.WorldProgression`), `of(name, detector)`
   over a `ConflictDetector`, `byClassifier(reviser)` over `PropositionReviser.classify`, and
   `byRules(prologEngine)` over a `supersedes_standing/2` rule base; `unlessOutranked(authorityResolver)`
-  keeps a lower authority tier from holding over a higher one. A pinned proposition, stored or new, is
+  keeps a lower authority tier from holding over a higher one. A claim only SIMILAR, or matched on
+  embedding score alone (auto-merge), in another standing is a different claim: kept as its own,
+  unlinked, and never retires the stored one; auto-merge leaves such a candidate to the classifier.
+  (An earlier build of this change also chained SIMILAR matches and auto-merges, and under `NEWEST` a
+  small model's loose SIMILAR at 0.7 to 0.8 superseded true claims.) The same standing, SIMILAR
+  included, reinforces as before. A pinned proposition, stored or new, is
   never superseded. What decided is kept on the new proposition under the new
   `DiceMetadataKeys.RESOLVED_BY`; `ContradictionResolutionPass` writes the same key on what it retires.
   `withStandingResolver` sets it; `embabel.dice.revision.standing-changes=open|newest` builds the bean

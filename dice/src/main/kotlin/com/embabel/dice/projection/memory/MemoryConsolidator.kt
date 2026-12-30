@@ -24,6 +24,7 @@ import com.embabel.dice.proposition.revision.ReinforcementRule
 import com.embabel.dice.proposition.revision.StandingChangeResolver
 import com.embabel.dice.proposition.revision.canonicalPropositionText
 import com.embabel.dice.proposition.revision.chainStandingChange
+import com.embabel.dice.proposition.revision.isStandingChange
 import com.embabel.dice.proposition.revision.reinforce
 import java.time.Instant
 import java.util.*
@@ -286,7 +287,8 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
                 .firstOrNull { it.status == PropositionStatus.ACTIVE && it.id !in retired && canonicalPropositionText(it.text) == words }
                 ?.let { (latestById[it.id] ?: it) to true }
             ?: return null
-        return target.takeIf { PropositionStanding.keyOf(it.first.standing) != PropositionStanding.keyOf(session.standing) }
+        // The same words, so a standing change exactly when the standing differs ([isStandingChange]).
+        return target.takeIf { isStandingChange(it.first, session, identical = false) }
     }
 
     /**

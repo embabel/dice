@@ -272,10 +272,34 @@ fun interface StandingChangeResolver {
     }
 }
 
+/** Whether [incoming] says a standing [stored] does not (`standing` set and different). */
+internal fun saysAnotherStanding(stored: Proposition, incoming: Proposition): Boolean =
+    incoming.standing != null && incoming.standing != stored.standing
+
+/**
+ * Whether [incoming], met with [stored], is a standing change: the one rule, shared by every path that
+ * starts one ([LlmPropositionReviser]'s canonical match, auto-merge, classification and batch, and
+ * [com.embabel.dice.projection.memory.DefaultMemoryConsolidator]).
+ *
+ * Different standings are different claims, linked as a chain only when they are the same claim:
+ * [incoming] says a standing [stored] does not, and either the two have the same words
+ * ([canonicalPropositionText] equal) or a classifier called them IDENTICAL ([identical]). A claim
+ * only SIMILAR, or matched on embedding score alone, is a different claim: it is never linked to
+ * [stored] and never retires it, as two unrelated claims would not.
+ *
+ * @param stored the stored proposition
+ * @param incoming the new proposition
+ * @param identical whether a classifier called the two IDENTICAL
+ */
+internal fun isStandingChange(stored: Proposition, incoming: Proposition, identical: Boolean): Boolean =
+    saysAnotherStanding(stored, incoming) &&
+        (identical || canonicalPropositionText(stored.text) == canonicalPropositionText(incoming.text))
+
 /**
  * Stores [incoming] as a standing change of [stored]: its own proposition, linked to [stored] as this
  * resolver decides. The one mechanism for a standing change, shared by [LlmPropositionReviser] and
- * [com.embabel.dice.projection.memory.DefaultMemoryConsolidator]. A pinned proposition, stored or
+ * [com.embabel.dice.projection.memory.DefaultMemoryConsolidator], each asking [isStandingChange]
+ * first. A pinned proposition, stored or
  * incoming, is never superseded: a decision that would supersede it stays open. What decided is kept
  * on the incoming proposition under [DiceMetadataKeys.RESOLVED_BY]. The stored standing is never changed.
  *

@@ -142,12 +142,19 @@ Proposition merged = existing.absorbEvidence(incoming);
 "If nobody objects by Friday, I'll go with Malerbetrieb Nord" proposes; it does not decide.
 `Proposition.standing` (`PropositionStanding`) keeps the difference. The words a standing can be are
 the application's own (see <<concepts-standing-words>>); mail's seven are the default. A standing is
-never changed in place. When a new proposition says the same thing as a stored one (a canonical match, an auto-merge, or
-an IDENTICAL or SIMILAR classification) but says a different standing, it is not a reinforcement: the
-reviser stores it as its own proposition, linked to the stored one, so the chain keeps every standing
-with its source and time. A new proposition that says the same standing reinforces as before; one
-that says none follows the rule in <<concepts-no-standing-said>>. Where several stored propositions
-match, one with its own standing is taken first.
+never changed in place. Different standings are different claims, linked as a chain only when they
+are the same claim. When a new proposition is the same claim as a stored one (the same words, by
+canonical text, or an IDENTICAL classification) but says a different standing, it is not a
+reinforcement: the reviser stores it as its own proposition, linked to the stored one, so the chain
+keeps every standing with its source and time. A claim that is only SIMILAR is a different claim: in
+another standing it is neither reinforced nor linked, and never retires the stored one, as two
+unrelated claims would not. ("You can drive, room for four", a fact, and "You ask Ada to book for
+three", asked, may read as similar to a small model; both stay `ACTIVE`, unlinked.) An auto-merge on
+embedding score alone never makes a standing change either: a candidate in another standing with other
+words goes on to the classifier, and only an IDENTICAL answer links it. A new proposition that says
+the same standing reinforces as before, SIMILAR included; one that says none follows the rule in
+<<concepts-no-standing-said>>. Where several stored propositions match, one with its own standing is
+taken first.
 
 The link is a `RevisionResult.Contradicted`, and which side holds is a strategy,
 `StandingChangeResolver`, given to `LlmPropositionReviser.withStandingResolver(...)`:
@@ -232,7 +239,8 @@ set aside, in any script, with letters and digits folded to their plain forms (N
 supports it: it reinforces or merges into it, and the standing stays. This is also the case once a
 chain has collapsed, one standing `SUPERSEDED`: the unsaid one joins the proposition left holding.
 * While a chain is open, two or more `ACTIVE` standings for the same words, or a standing change
-left open between similar words (`temporal.contradicts` joining two `ACTIVE` stated propositions), it joins no
+left open in other words (`temporal.contradicts` joining two `ACTIVE` stated propositions, as an
+IDENTICAL classification links them), it joins no
 side, whichever side's words it shares or resembles: it may
 still fold with another proposition that says none, and is otherwise kept as its own. Which side it
 supports is a question the chain has not answered yet.
@@ -285,7 +293,8 @@ The word is the claim's identity and the stage is its meaning. "Lyme disease, su
 `standingKey`, the duplicate sweep and session consolidation all compare words. Code that has to
 know what a word means works on its stage: the classify prompts that `byClassifier` asks tell the
 model each word's stage, so the same matter at a later stage reads as `SIMILAR` and stages that
-cannot both hold (settled and rejected) as `CONTRADICTORY`.
+cannot both hold (settled and rejected) as `CONTRADICTORY`. The reviser's own classification links two
+standings only on `IDENTICAL`: a `SIMILAR` answer there is a different claim, kept unlinked.
 
 `StandingVocabulary.DEFAULT` is mail's seven words, `PropositionStanding.ASKED` to `FACT`, with
 the names stored before vocabularies existed, so stored data, JSON and the graph store's `standing`

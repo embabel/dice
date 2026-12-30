@@ -266,14 +266,14 @@ class UnsaidStandingTest {
         assertThat(unsaidEdges).hasSize(2).allMatch { it.vetoed }
     }
 
-    /** A standing change left open between similar words: proposed, and agreed in other words, linked. */
+    /** A standing change left open in other words (a classifier called them IDENTICAL): proposed, and agreed in other words, linked. */
     private fun openChainInOtherWords(): Pair<Proposition, Proposition> =
         proposition("proposed", PropositionStanding.PROPOSED) to
             proposition("agreed", PropositionStanding.AGREED, text = "Jonas Weber nimmt Malerbetrieb Nord.")
                 .copy(temporal = TemporalMetadata(contradicts = listOf("proposed")))
 
     @Test
-    fun `while a chain between similar words is open the reviser keeps an unsaid proposition as its own`() {
+    fun `while a chain in other words is open the reviser keeps an unsaid proposition as its own`() {
         val (proposed, agreed) = openChainInOtherWords()
         repository.save(proposed)
         repository.save(agreed)
@@ -284,7 +284,7 @@ class UnsaidStandingTest {
     }
 
     @Test
-    fun `while a chain between similar words is open consolidation keeps an unsaid session proposition as its own`() {
+    fun `while a chain in other words is open consolidation keeps an unsaid session proposition as its own`() {
         val (proposed, agreed) = openChainInOtherWords()
 
         val result = DefaultMemoryConsolidator().consolidate(listOf(proposition("session", null)), listOf(proposed, agreed))

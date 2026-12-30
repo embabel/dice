@@ -18,6 +18,7 @@ package com.embabel.dice.proposition.revision
 import com.embabel.agent.api.common.Ai
 import com.embabel.agent.api.common.PromptRunner
 import com.embabel.agent.core.ContextId
+import com.embabel.common.ai.model.EmbeddingService
 import com.embabel.common.ai.model.LlmOptions
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.common.DiceMetadataKeys
@@ -36,6 +37,8 @@ import io.mockk.mockk
 import io.mockk.slot
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.core.io.DefaultResourceLoader
 import java.time.Instant
 
@@ -203,14 +206,92 @@ class StandingRevisionTest {
     }
 
     @Test
-    fun `a SIMILAR match with another standing is a standing change, not a reinforcement`() {
+    fun `a SIMILAR match with another standing is a different claim, with no link and no reinforcement`() {
         val stored = proposition(TEXT, PropositionStanding.PROPOSED, "c1")
+        val declined = proposition("Jonas Weber lehnt Malerbetrieb Nord ab.", PropositionStanding.DECLINED, "c2")
         val result = reviser.classifiedToResult(
-            incoming(PropositionStanding.DECLINED),
+            declined,
             listOf(ClassifiedProposition(stored, PropositionRelation.SIMILAR, 0.9)),
             InMemoryPropositionRepository(),
+        ) as RevisionResult.New
+        assertThat(result.proposition.temporal).isNull()
+        assertThat(result.proposition.metadata).doesNotContainKey(DiceMetadataKeys.RESOLVED_BY)
+    }
+
+    @Test
+    fun `an IDENTICAL match in other words with another standing is a standing change`() {
+        val stored = proposition(TEXT, PropositionStanding.PROPOSED, "c1")
+        val agreed = proposition("Jonas Weber nimmt Malerbetrieb Nord.", PropositionStanding.AGREED, "c2")
+        val result = reviser.withStandingResolver(StandingChangeResolver.NEWEST).classifiedToResult(
+            agreed,
+            listOf(ClassifiedProposition(stored, PropositionRelation.IDENTICAL, 0.95)),
+            InMemoryPropositionRepository(),
+        ) as RevisionResult.Contradicted
+        assertThat(result.original.status).isEqualTo(PropositionStatus.SUPERSEDED)
+        assertThat(result.new.temporal?.supersedes).containsExactly(stored.id)
+    }
+
+    @Test
+    fun `a SIMILAR match with another standing still lets one of the incoming standing be reinforced`() {
+        val fact = proposition("You can drive, room for four.", PropositionStanding.FACT, "c1")
+        val asked = proposition("You ask Ada to book a table.", PropositionStanding.ASKED, "c3")
+        val result = reviser.classifiedToResult(
+            proposition("You ask Ada to book for three.", PropositionStanding.ASKED, "c2"),
+            listOf(
+                ClassifiedProposition(fact, PropositionRelation.SIMILAR, 0.8),
+                ClassifiedProposition(asked, PropositionRelation.SIMILAR, 0.75),
+            ),
+            InMemoryPropositionRepository(),
+        ) as RevisionResult.Reinforced
+        assertThat(result.original.id).isEqualTo(asked.id)
+    }
+
+    /** A classifier that calls every candidate SIMILAR at 0.75, as a small model does with loosely related claims. */
+    private fun similarAi(): Ai {
+        val creating = mockk<PromptRunner.Creating<ClassificationResponse>>()
+        every { creating.fromTemplate(any(), any()) } returns ClassificationResponse(
+            listOf(ClassificationItem(propositionId = "0", relation = "SIMILAR", similarity = 0.75, reasoning = "both about the trip")),
         )
-        assertThat(result).isInstanceOf(RevisionResult.Contradicted::class.java)
+        val runner = mockk<PromptRunner>()
+        every { runner.withId(any()) } returns runner
+        every { runner.creating(ClassificationResponse::class.java) } returns creating
+        return mockk<Ai>().also { every { it.withLlm(any<LlmOptions>()) } returns runner }
+    }
+
+    /** Every text embeds to the same vector, so any two propositions score 1.0, above the auto-merge threshold. */
+    private fun sameVectorRepository() = InMemoryPropositionRepository(
+        mockk<EmbeddingService>().also { every { it.embed(any<String>()) } returns floatArrayOf(1f, 0f, 0f) },
+    )
+
+    @ParameterizedTest
+    @ValueSource(strings = ["DEFAULT", "NEWEST"])
+    fun `a loosely related claim in another standing never retires or links a stored fact`(resolver: String) {
+        val repository = sameVectorRepository()
+        val fact = repository.save(proposition("You can drive, room for four.", PropositionStanding.FACT, "c1"))
+        val asked = proposition("You ask Ada to book for three.", PropositionStanding.ASKED, "c2")
+            .copy(contentRevised = old.plusSeconds(60))
+        val standingResolver = if (resolver == "NEWEST") StandingChangeResolver.NEWEST else StandingChangeResolver.DEFAULT
+
+        // Auto-merge (embedding score 1.0, different words) and the SIMILAR classification both pass it by.
+        val result = LlmPropositionReviser(llmOptions = LlmOptions(), ai = similarAi())
+            .withStandingResolver(standingResolver)
+            .revise(asked, repository) as RevisionResult.New
+
+        assertThat(result.proposition.temporal).isNull()
+        assertThat(result.proposition.standing).isEqualTo(PropositionStanding.ASKED)
+        assertThat(repository.findById(fact.id)!!.status).isEqualTo(PropositionStatus.ACTIVE)
+    }
+
+    @Test
+    fun `in a batch a loosely related claim in another standing never retires a stored fact`() {
+        val repository = sameVectorRepository()
+        val fact = repository.save(proposition("You can drive, room for four.", PropositionStanding.FACT, "c1"))
+        val results = LlmPropositionReviser(llmOptions = LlmOptions(), ai = similarAi())
+            .withStandingResolver(StandingChangeResolver.NEWEST)
+            .reviseAll(listOf(proposition("You ask Ada to book for three.", PropositionStanding.ASKED, "c2")), repository)
+
+        assertThat(results.single()).isInstanceOf(RevisionResult.New::class.java)
+        assertThat(repository.findById(fact.id)!!.status).isEqualTo(PropositionStatus.ACTIVE)
     }
 
     @Test
