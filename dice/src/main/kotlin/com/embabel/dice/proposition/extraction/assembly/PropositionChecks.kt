@@ -89,8 +89,9 @@ fun interface PropositionCheck {
  * in the source are digits, or letters or marks in a script that puts spaces between words (Latin,
  * Cyrillic, Greek, Armenian, Georgian). So "turn" is not found in "I'll return the keys", nor
  * "sprechen" in "besprechen", nor "380" in "3.800". In every other script, such as Chinese, Japanese
- * or Thai, which write no spaces between words, a string is found anywhere inside the text, as
- * before. A Latin word beside such a script ("用Kotlin写") has edges on both sides.
+ * or Thai, which write no spaces between words, and Korean, Arabic, Hebrew or Devanagari, which
+ * attach particles, prefixes or case endings to a word, a string is found anywhere inside the text,
+ * as before. A Latin word beside such a script ("用Kotlin写") has edges on both sides.
  *
  * @property minLength the fewest letters and digits a grounding string must have to count: a single
  *   letter is found in any text
@@ -165,14 +166,19 @@ data class GroundingInSource(
          * Tells whether an offset in the letters and digits is a word edge of the source.
          *
          * @param offset the offset between two letters or digits
-         * @return true at either end, where anything stood between the two in the folded text, or
-         *   where the mention grounding check sees no split word
+         * @return true at either end, or where the mention grounding check sees no split word at some
+         *   offset of the folded text between the two, so a combining mark left between letters, as in
+         *   a stressed Russian vowel, keeps the word whole
          */
         private fun isEdge(offset: Int): Boolean {
             if (offset == 0 || offset == compact.length) return true
             if (Character.isLowSurrogate(compact[offset])) return false
-            val at = origins[offset]
-            return origins[offset - 1] + 1 != at || !MentionGrounding.splitsWord(prepared, at)
+            var at = origins[offset - 1] + 1
+            while (at <= origins[offset]) {
+                if (!MentionGrounding.splitsWord(prepared, at)) return true
+                at += Character.charCount(prepared.folded.codePointAt(at))
+            }
+            return false
         }
 
         /**
