@@ -73,6 +73,8 @@ import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.ConfigurationCondition
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Lazy
+import org.springframework.core.Ordered
+import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
 import org.springframework.core.io.ClassPathResource
 import org.springframework.core.type.AnnotatedTypeMetadata
@@ -325,9 +327,11 @@ class DiceStorageAutoConfiguration {
      * item a catalog no longer declares where it is; while the old one stays, the same words said
      * with another standing cannot be saved as a proposition of their own. No data changes: every
      * proposition the old constraint allowed, the new one allows too. The two runners may run in
-     * either order. See [DrivinePropositionRepository.retireTextOnlyConstraint].
+     * either order. It runs ahead of the host's own runners, which may save propositions.
+     * See [DrivinePropositionRepository.retireTextOnlyConstraint].
      */
     @Bean(name = ["retireTextOnlyPropositionConstraint"])
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @ConditionalOnBean(Ai::class)
     @ConditionalOnDrivineStores
     @ConditionalOnProperty(prefix = "drivine.schema", name = ["enabled"], havingValue = "true", matchIfMissing = true)
@@ -347,6 +351,9 @@ class DiceStorageAutoConfiguration {
         // on (contextId, text, standingKey), so the same words with another standing are their own
         // proposition; retireTextOnlyPropositionConstraint drops the (contextId, text) one it replaces.
         DrivinePropositionRepository.exactTextConstraintSpec().takeIf { includeExactTextConstraint },
+        // What that dedup lookup seeks: it matches the standing by `standing`, which the constraint
+        // above cannot seek, so it finds nodes written before standingKey too.
+        DrivinePropositionRepository.exactTextIndexSpec(),
         RangeIndexSpec("Proposition", "contextId"),
         RangeIndexSpec("Proposition", "status"),
         RangeIndexSpec("Proposition", "level"),

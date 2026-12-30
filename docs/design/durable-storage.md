@@ -180,7 +180,10 @@ place once no catalog declares it. `dice-storage-autoconfigure` drops it at star
 (`DrivinePropositionRepository.retireTextOnlyConstraint`), beside Drivine's schema run; a host with
 its own schema calls that itself. Nothing is migrated: what the old key allowed, the wider one allows.
 A node written before `standingKey` existed stays outside the constraint until it is next saved, and
-the dedup lookup, which matches on `standing`, still finds it.
+the dedup lookup, which matches on `standing`, still finds it. Neo4j will not seek the
+three-property constraint for that lookup, which has no predicate on `standingKey`, so the store also
+keeps a `(contextId, text)` range index (`exactTextIndexSpec()`) for it to seek, made in the old
+constraint's place; without it every save read every proposition in its context.
 
 ```mermaid
 flowchart TB

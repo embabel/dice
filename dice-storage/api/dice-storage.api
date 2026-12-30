@@ -204,6 +204,7 @@ public class com/embabel/dice/storage/DrivinePropositionRepository : com/embabel
 
 public final class com/embabel/dice/storage/DrivinePropositionRepository$Companion {
 	public final fun exactTextConstraintSpec ()Lorg/drivine/schema/UniquenessConstraintSpec;
+	public final fun exactTextIndexSpec ()Lorg/drivine/schema/RangeIndexSpec;
 	public final fun retireTextOnlyConstraint (Lorg/drivine/manager/PersistenceManager;)Z
 	public final fun vectorIndexSpec (I)Lorg/drivine/schema/VectorIndexSpec;
 }

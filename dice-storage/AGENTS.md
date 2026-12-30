@@ -66,7 +66,8 @@ The root pom pins `api.version=1.41` as a Surefire JVM system property. Without 
 
 `dice-storage-autoconfigure` declares `SchemaCatalog` beans that Drivine applies idempotently on startup:
 - Uniqueness constraints on `Proposition.id`, `Mention.id`, `ProcessedChunk.id`, `Source.key`
-- Composite uniqueness on `(Proposition.contextId, Proposition.text)` — the cross-instance dedup backstop
+- Composite uniqueness on `(Proposition.contextId, Proposition.text, Proposition.standingKey)` — the cross-instance dedup backstop
+- A composite range index on `(contextId, text)`, which the save-time dedup lookup seeks (`exactTextIndexSpec()`)
 - Range indexes on `contextId`, `status`, `level`, `effectiveConfidence`, `Mention.resolvedId`, `ProcessedChunk.sourceId`, `Source.kind`
 - A cosine vector index on `Proposition.embedding` sized to the embedding model's dimension
 

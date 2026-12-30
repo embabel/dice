@@ -1603,6 +1603,42 @@ class DrivinePropositionStoreIntegrationTest {
     }
 
     /**
+     * The dedup lookup every save runs seeks `(contextId, text)` on the shipped index rather than
+     * reading every proposition in the context. It matches the standing as `coalesce(p.standing, '-')`
+     * so a node written before `standingKey` is found too, and Neo4j will not seek the
+     * `(contextId, text, standingKey)` constraint with no predicate on its last property: without
+     * [DrivinePropositionRepository.exactTextIndexSpec] each save scanned the whole context.
+     */
+    @Test
+    fun `the save-time dedup lookup seeks the exact-text index`() {
+        (1..40).forEach { repository.save(prop("dedup seek fact $it", context = "ctx-dedup-seek")) }
+        persistenceManager.execute(QuerySpecification.withStatement("CALL db.prepareForReplanning()"))
+        persistenceManager.execute(QuerySpecification.withStatement("CALL db.awaitIndexes(60)"))
+        val captured = mutableListOf<CapturedSourceQuery>()
+        val capturing = object : PersistenceManager by persistenceManager {
+            override fun <T : Any> maybeGetOne(spec: QuerySpecification<T>): T? {
+                if (spec.parameters.keys == setOf("contextId", "text", "standingKey", "excludeId")) {
+                    @Suppress("UNCHECKED_CAST")
+                    captured += CapturedSourceQuery(
+                        requireNotNull(spec.statement).text,
+                        spec.parameters.toMap() as Map<String, Any>,
+                    )
+                }
+                return persistenceManager.maybeGetOne(spec)
+            }
+        }
+        newTransactionProxiedRepository(capturing).save(prop("dedup seek fact 7", context = "ctx-dedup-seek"))
+        val lookup = captured.first()
+
+        val plan = explainStatement("dedup-lookup", lookup.statement, lookup.parameters)
+
+        assertTrue(
+            plan.lineSequence().any { it.contains("IndexSeek") && it.contains("text") },
+            "the dedup lookup must seek an index on text, not filter the context:\n$plan",
+        )
+    }
+
+    /**
      * Two propositions in the tenant under test, and enough in other tenants that `contextId` is a
      * selective predicate.
      *

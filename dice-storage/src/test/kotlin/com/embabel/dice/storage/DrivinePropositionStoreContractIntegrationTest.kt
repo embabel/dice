@@ -393,9 +393,11 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
         val constraints = persistenceManager.constraints
         val textOnly = UniquenessConstraintSpec("Proposition", listOf("contextId", "text"))
         val key = DrivinePropositionRepository.exactTextConstraintSpec()
-        // A store as provisioned before standings: the text-only constraint and not the wider one,
-        // and a node written before standingKey existed.
+        val index = DrivinePropositionRepository.exactTextIndexSpec()
+        // A store as provisioned before standings: the text-only constraint and neither the wider one
+        // nor the index, and a node written before standingKey existed.
         constraints.drop(key)
+        persistenceManager.indexes.drop(index)
         constraints.ensure(textOnly)
         try {
             val asked = repository.save(said("Ana asked for Tuesday", PropositionStanding.ASKED))
@@ -405,12 +407,15 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
                 "the text-only constraint refuses the same words in another standing",
             )
 
-            // Provisioning again, as dice-storage-autoconfigure does at startup.
-            assertTrue(DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager))
+            // Provisioning again, as dice-storage-autoconfigure does at startup, the schema run first:
+            // where the text-only constraint stands, Neo4j makes no index on the same properties.
+            persistenceManager.indexes.ensure(index)
             constraints.ensure(key)
+            assertTrue(DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager))
 
             assertEquals(null, constraints.find(textOnly))
             assertTrue(constraints.find(key) != null)
+            assertTrue(persistenceManager.indexes.find(index) != null, "the dedup lookup's index is made in its place")
             val agreed = repository.save(said("Ana asked for Tuesday", PropositionStanding.AGREED))
             assertTrue(agreed.id != asked.id)
             assertEquals(PropositionStanding.ASKED, repository.findById(asked.id)?.standing)
@@ -422,6 +427,7 @@ abstract class DrivinePropositionStoreContractCases : AbstractPropositionStoreCo
             repository.clearAll()
             constraints.drop(textOnly)
             constraints.ensure(key)
+            persistenceManager.indexes.ensure(index)
         }
     }
 }

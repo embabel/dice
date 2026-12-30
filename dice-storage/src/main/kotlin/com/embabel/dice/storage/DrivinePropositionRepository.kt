@@ -45,6 +45,7 @@ import com.embabel.dice.query.graph.GraphPath
 import com.embabel.dice.query.graph.PropositionLineage
 import com.embabel.dice.query.graph.RelatedEntity
 import com.embabel.dice.storage.model.*
+import org.drivine.schema.RangeIndexSpec
 import org.drivine.schema.SimilarityFunction
 import org.drivine.schema.VectorIndexSpec
 import org.drivine.schema.UniquenessConstraintSpec
@@ -1897,19 +1898,31 @@ class DrivinePropositionRepository(
          * it is saved again. The dedup lookup still finds such a node, by its `standing`, so no
          * migration is needed.
          *
-         * A host that declares its own schema declares this in place of `(contextId, text)`, and
-         * calls [retireTextOnlyConstraint] on a store provisioned before.
+         * A host that declares its own schema declares this and [exactTextIndexSpec] in place of
+         * `(contextId, text)`, and calls [retireTextOnlyConstraint] on a store provisioned before.
          */
         @ApiStatus.Experimental
         fun exactTextConstraintSpec(): UniquenessConstraintSpec =
             UniquenessConstraintSpec("Proposition", listOf("contextId", "text", "standingKey"))
 
         /**
+         * The index [save]'s dedup lookup seeks: `(contextId, text)`. The lookup matches the standing
+         * by `standing`, so it finds a node written before `standingKey` existed, and Neo4j will not
+         * seek [exactTextConstraintSpec]'s index with no predicate on `standingKey`: without this
+         * one every save reads every proposition in its context. The text-only constraint it stands
+         * in for had this index under it.
+         */
+        @ApiStatus.Experimental
+        fun exactTextIndexSpec(): RangeIndexSpec = RangeIndexSpec("Proposition", listOf("contextId", "text"))
+
+        /**
          * Drops the `(contextId, text)` constraint a store provisioned before standings has, which
          * [exactTextConstraintSpec] replaces. While it is there, a standing change said in the same
          * words cannot be saved as its own proposition. No data changes: every proposition the old
          * constraint allowed, the new one allows too. Safe to call on every startup, before or after
-         * the new constraint is made.
+         * the new constraint is made. The [exactTextIndexSpec] index is made in its place: Neo4j
+         * makes no index beside a constraint over the same properties, so a schema run before this
+         * one could not.
          *
          * @return true when there was one to drop
          */
@@ -1919,7 +1932,9 @@ class DrivinePropositionRepository(
             if (constraints.find(TEXT_ONLY_CONSTRAINT) == null) return false
             LoggerFactory.getLogger(DrivinePropositionRepository::class.java)
                 .info("Dropping the (contextId, text) proposition constraint: (contextId, text, standingKey) replaces it")
-            return constraints.drop(TEXT_ONLY_CONSTRAINT)
+            val dropped = constraints.drop(TEXT_ONLY_CONSTRAINT)
+            persistenceManager.indexes.ensure(exactTextIndexSpec())
+            return dropped
         }
 
         /**

@@ -26,8 +26,10 @@ and the consumer PRs that deliver it).
   drops the old `(contextId, text)` one, which Drivine would otherwise leave in place, refusing the
   new saves. No data changes: the propositions the old constraint allowed, the new one allows too.
   A node written before `standingKey` existed is outside the constraint until it is next saved, and
-  the dedup lookup still finds it by its `standing`. A host that declares its own schema declares
-  `exactTextConstraintSpec()` in place of `(contextId, text)` and calls
+  the dedup lookup still finds it by its `standing`, seeking a `(contextId, text)` range index
+  (`exactTextIndexSpec()`), which the runner makes in the old constraint's place. A host that declares
+  its own schema declares `exactTextConstraintSpec()` and `exactTextIndexSpec()` in place of
+  `(contextId, text)` and calls
   `DrivinePropositionRepository.retireTextOnlyConstraint(persistenceManager)` once at startup.
   World progression on SQLite drops both constraints. `PropositionNode` gains `standingKey`, so Kotlin
   code calling its constructor or `copy` recompiles. `AbstractPropositionStoreContractTest` saves a

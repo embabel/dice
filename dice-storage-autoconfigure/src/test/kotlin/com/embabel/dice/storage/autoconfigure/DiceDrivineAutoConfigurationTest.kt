@@ -180,6 +180,14 @@ class DiceDrivineAutoConfigurationTest {
             val constraints = ctx.getBean<PersistenceManager>().constraints
             assertThat(constraints.find(textOnly)).isNull()
             assertThat(constraints.find(key)).isNotNull()
+            assertThat(ctx.getBean<PersistenceManager>().indexes.find(DrivinePropositionRepository.exactTextIndexSpec()))
+                .describedAs("the index the dedup lookup seeks").isNotNull()
+        }
+        sqlite.withUserConfiguration(HostRunner::class.java).run { ctx ->
+            // Spring Boot runs runners in this order: the swap comes before a host's, which may save.
+            val runners = ctx.getBeanProvider(ApplicationRunner::class.java).orderedStream().toList()
+            assertThat(runners.indexOf(ctx.getBean<ApplicationRunner>("retireTextOnlyPropositionConstraint")))
+                .isLessThan(runners.indexOf(ctx.getBean<ApplicationRunner>("hostRunner")))
         }
         sqlite.withPropertyValues("drivine.schema.enabled=false").run { ctx ->
             // A host that runs no schema at startup gets no swap either: its DDL is its own.
@@ -797,6 +805,14 @@ class DiceDrivineAutoConfigurationTest {
         "database.datasources.$name.username=neo4j",
         "database.datasources.$name.password=unused",
     )
+
+    /** A host's own startup runner, with no order of its own. */
+    @Configuration(proxyBeanMethods = false)
+    open class HostRunner {
+
+        @Bean
+        open fun hostRunner(): ApplicationRunner = ApplicationRunner { }
+    }
 
     /** The embabel-agent `Ai` handle the proposition store needs for embedding. */
     @Configuration(proxyBeanMethods = false)

@@ -115,6 +115,8 @@ open class TestApplication {
         // collapses to one node; save() catches the violation and reuses the existing node. Keyed on
         // (contextId, text, standingKey): the same words with another standing are their own node.
         DrivinePropositionRepository.exactTextConstraintSpec(),
+        // What the save-time dedup lookup seeks, as dice-storage-autoconfigure ships it.
+        DrivinePropositionRepository.exactTextIndexSpec(),
         // What every tenant-scoped read seeks. The composite constraint above cannot stand in for it:
         // Neo4j will not use a composite index for a predicate on only its first property, so without
         // this the tenant predicate becomes a label scan. `dice-storage-autoconfigure` ships it, and
