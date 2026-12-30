@@ -10,6 +10,17 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- Abstraction keeps standings. `AbstractionPass` leaves out a proposition that is a side of an open
+  standing chain (`ACTIVE` and saying a standing, with the same words in another `ACTIVE` standing,
+  or linked by `temporal.contradicts` to an `ACTIVE` proposition where a standing is said) until the
+  chain is settled; the proposition left holding is abstracted as before, and one that says no
+  standing is never held back. `LlmPropositionAbstractor` shows a `Standing:` line (word and stage)
+  for each source that says one, with one guideline line, and the prompt with no standings is
+  unchanged; an abstraction says a standing only when all the sources it cites say the same one, else
+  none. Before, both sides of an open chain were abstracted together and every abstraction said no
+  standing. **Compatibility: behavioral.** A group whose members are in open chains may now fall
+  below `abstractionThreshold` and wait.
+
 - A proposition that says no standing now supports the stated claim with its words when that is the
   only live standing for them. One rule, in the reviser (`revise` and `reviseAll`), both duplicate
   sweeps (`DuplicateCollectorStrategy`, `MultiSignalCollectorStrategy`) and `DefaultMemoryConsolidator`:

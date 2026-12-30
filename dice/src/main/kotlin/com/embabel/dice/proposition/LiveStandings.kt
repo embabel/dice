@@ -33,6 +33,8 @@ import com.embabel.dice.proposition.revision.canonicalPropositionText
  */
 internal class LiveStandings private constructor(
     private val keysByWords: Map<String, Set<String>>,
+    private val liveById: Map<String, Proposition>,
+    private val contradictedBy: Map<String, List<Proposition>>,
 ) {
 
     /** How many live standings the words of [p] have. */
@@ -65,18 +67,39 @@ internal class LiveStandings private constructor(
     fun mayFoldInto(p: Proposition, target: Proposition): Boolean =
         PropositionStanding.keyOf(p.standing) == PropositionStanding.keyOf(target.standing) || maySupport(p, target)
 
+    /**
+     * Whether [p] is a side of an open chain: it is `ACTIVE`, says a standing, and either its words have
+     * another live standing ([isOpen]) or it is linked by `temporal.contradicts`, either way, to a live
+     * proposition, one of the two saying a standing. A chain is settled once one side is no longer
+     * `ACTIVE` (superseded, contradicted) and the link no longer joins two live propositions. A
+     * proposition that says no standing beside an open chain is on no side, so it is not in it.
+     */
+    fun inOpenChain(p: Proposition): Boolean {
+        if (p.status != PropositionStatus.ACTIVE) return false
+        if (p.standing != null && isOpen(p)) return true
+        val linked = p.temporal?.contradicts.orEmpty().mapNotNull { liveById[it] } + contradictedBy[p.id].orEmpty()
+        return linked.any { it.id != p.id && (it.standing != null || p.standing != null) }
+    }
+
     companion object {
 
         /**
-         * The live standings among [propositions]: those [PropositionStatus.ACTIVE] that say a standing.
-         * The same proposition given twice, by id, counts once, its last copy winning.
+         * The live standings among [propositions]: those [PropositionStatus.ACTIVE] that say a standing,
+         * with the `ACTIVE` ones' contradiction links. The same proposition given twice, by id, counts
+         * once, its last copy winning.
          */
-        fun of(propositions: Iterable<Proposition>): LiveStandings =
-            LiveStandings(
-                propositions.associateBy { it.id }.values
-                    .filter { it.status == PropositionStatus.ACTIVE && it.standing != null }
+        fun of(propositions: Iterable<Proposition>): LiveStandings {
+            val live = propositions.associateBy { it.id }.values.filter { it.status == PropositionStatus.ACTIVE }
+            return LiveStandings(
+                keysByWords = live
+                    .filter { it.standing != null }
                     .groupBy({ canonicalPropositionText(it.text) }, { PropositionStanding.keyOf(it.standing) })
                     .mapValues { it.value.toSet() },
+                liveById = live.associateBy { it.id },
+                contradictedBy = live
+                    .flatMap { q -> q.temporal?.contradicts.orEmpty().map { it to q } }
+                    .groupBy({ it.first }, { it.second }),
             )
+        }
     }
 }

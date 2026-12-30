@@ -237,6 +237,19 @@ A stated proposition with the same words as a stored unsaid one is a standing ch
 two stated ones are compared by their standings alone. In the sweep, an unsaid proposition joins one
 standing at most, so it never bridges two, and a stated member survives the fold.
 
+[[concepts-standing-abstraction]]
+===== Abstraction and standings
+
+`AbstractionPass` leaves a proposition out while it is a side of an open chain: `ACTIVE`, saying a
+standing, with the same words in another `ACTIVE` standing, or linked by `temporal.contradicts` to an
+`ACTIVE` proposition where a standing is said. Abstracting it would build on one side of a question
+still open. Once the chain is settled, one side superseded or contradicted, the proposition left
+holding is abstracted as any other; one that says no standing is on no side and is never held back.
+`LlmPropositionAbstractor` shows the model a `Standing:` line for each source that says one (its word
+and stage, as `agreed (settled)`) with a guideline not to present what is open as settled; with no
+standings the prompt is as it was. An abstraction says a standing only when every source it cites says
+the same one; otherwise it says none.
+
 [[concepts-standing-words]]
 ===== Standing words of your own
 

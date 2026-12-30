@@ -107,7 +107,8 @@ The four shipped passes:
 | Folds a session's episodic detail into durable claims.
 
 | `AbstractionPass`
-| Builds higher-`level` propositions that generalise groups of level-0 claims.
+| Builds higher-`level` propositions that generalise groups of level-0 claims. A side of an open
+standing chain waits until the chain is settled (see <<concepts-standing-abstraction>>).
 
 | `ContradictionResolutionPass`
 | Resolves claims that contradict one another, adjusting status rather than deleting.

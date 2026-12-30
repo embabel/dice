@@ -18,6 +18,7 @@ package com.embabel.dice.operations.consolidation
 import com.embabel.agent.core.ContextId
 import com.embabel.dice.operations.PropositionGroup
 import com.embabel.dice.operations.abstraction.PropositionAbstractor
+import com.embabel.dice.proposition.LiveStandings
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStatus
 import org.slf4j.LoggerFactory
@@ -30,6 +31,15 @@ import org.slf4j.LoggerFactory
  * resolved entity, hands each qualifying group to the abstractor, and marks the consumed sources
  * `SUPERSEDED`. It adds only pass-level concerns: snapshot filtering, an idempotency guard, and a
  * `maxLevel` cap.
+ *
+ * ## Open standing chains wait
+ *
+ * A proposition that is a side of an open standing chain (the same words proposed and agreed, both
+ * `ACTIVE`, or one linked to a live one by `temporal.contradicts` where a standing is said) is left out
+ * of abstraction until the chain is settled: abstracting it would build on one side of a question
+ * still open, or on both. Once one side is superseded or contradicted, the one left holding is
+ * abstracted as any other. A proposition that says no standing beside an open chain is on no side
+ * and is abstracted as usual.
  *
  * ## Why the idempotency guard exists
  *
@@ -58,8 +68,9 @@ class AbstractionPass @JvmOverloads constructor(
 
     override fun run(contextId: ContextId, propositions: List<Proposition>): ConsolidationPassResult {
         return try {
+            val live = LiveStandings.of(propositions)
             val level0Active = propositions.filter {
-                it.status == PropositionStatus.ACTIVE && it.level == 0
+                it.status == PropositionStatus.ACTIVE && it.level == 0 && !live.inOpenChain(it)
             }
             val existingAbstractions = propositions.filter { it.level > 0 }
 
