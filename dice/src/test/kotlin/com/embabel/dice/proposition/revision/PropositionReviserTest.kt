@@ -878,6 +878,103 @@ class PropositionReviserTest {
             assertTrue(results[0] is RevisionResult.New, "First should be new (UNRELATED)")
             assertTrue(results[1] is RevisionResult.Reinforced, "Second should be reinforced (SIMILAR)")
         }
+
+        /**
+         * A model that answers each batch prompt with [answer] for the items it is asked about, and a
+         * single classification with no relation; it counts both kinds of call in [calls].
+         */
+        private fun countingAi(
+            calls: MutableList<Int>,
+            answer: (asked: Int) -> List<PropositionClassifications>,
+        ): Ai {
+            val one = mockk<PromptRunner.Creating<ClassificationResponse>>()
+            every { one.fromTemplate(any(), any()) } answers {
+                calls.add(1)
+                ClassificationResponse(emptyList())
+            }
+            val batch = mockk<PromptRunner.Creating<BatchClassificationResponse>>()
+            every { batch.fromTemplate(any(), any()) } answers {
+                val asked = (secondArg<Map<String, Any>>()["items"] as List<*>).size
+                calls.add(asked)
+                BatchClassificationResponse(answer(asked))
+            }
+            val runner = mockk<PromptRunner>()
+            every { runner.withId(any()) } returns runner
+            every { runner.creating(ClassificationResponse::class.java) } returns one
+            every { runner.creating(BatchClassificationResponse::class.java) } returns batch
+            return mockk<Ai>().also { every { it.withLlm(any<LlmOptions>()) } returns runner }
+        }
+
+        @Test
+        fun `ten unrelated propositions are classified in one call, their results in input order`() {
+            val repository = TestPropositionRepository(defaultScore = 0.7)
+            repository.save(createProposition("Bob is a designer", confidence = 0.6))
+            val calls = mutableListOf<Int>()
+            val reviser = LlmPropositionReviser(
+                llmOptions = LlmOptions(),
+                ai = countingAi(calls) { asked -> (0 until asked).map { PropositionClassifications(it, emptyList()) } },
+            )
+            val props = (1..10).map { createProposition("Person $it works on project $it") }
+
+            val results = reviser.reviseAll(props, repository)
+
+            assertEquals(listOf(10), calls, "one batch call for all ten")
+            assertEquals(props.map { it.id }, results.map { (it as RevisionResult.New).proposition.id })
+        }
+
+        @Test
+        fun `a proposition the batch model left unanswered is found by its words, as revise would find it`() {
+            val repository = TestPropositionRepository(defaultScore = 0.7)
+            repository.save(createProposition("Bob is a designer", confidence = 0.6))
+            val calls = mutableListOf<Int>()
+            // The batch answers only the second item; the first gets no answer and is kept as new.
+            val reviser = LlmPropositionReviser(
+                llmOptions = LlmOptions(),
+                ai = countingAi(calls) { asked -> (1 until asked).map { PropositionClassifications(it, emptyList()) } },
+            )
+            val text = "Jonas Weber schlägt Malerbetrieb Nord vor."
+            val proposed = createProposition(text).copy(standing = com.embabel.dice.proposition.PropositionStanding.PROPOSED)
+            val agreed = createProposition(text).copy(standing = com.embabel.dice.proposition.PropositionStanding.AGREED)
+
+            val results = reviser.reviseAll(listOf(proposed, createProposition("Ada books for three"), agreed), repository)
+
+            assertTrue(results[0] is RevisionResult.New, "first: ${results[0]}")
+            // The later standing of the same words finds the unanswered one and is linked to it.
+            val linked = results[2]
+            assertTrue(
+                linked is RevisionResult.Contradicted && linked.original.id == proposed.id,
+                "the later standing should be linked to the earlier one: $linked",
+            )
+        }
+
+        @Test
+        fun `a batch that fails part way leaves no proposition of its own visible in the run view`() {
+            val repository = TestPropositionRepository(defaultScore = 0.7)
+            val stored = repository.save(createProposition("Bob is a designer", confidence = 0.6))
+            // Only "Bob works in design" finds the stored one, so "Alice" is new on the fast path first.
+            val searchable = object : PropositionRepository by repository {
+                override fun findSimilarWithScores(
+                    request: TextSimilaritySearchRequest,
+                ): List<SimilarityResult<Proposition>> =
+                    if (request.query == "Bob works in design") listOf(SimilarityResult(stored, 0.7)) else emptyList()
+
+                override fun findSimilarWithScores(
+                    request: TextSimilaritySearchRequest,
+                    query: com.embabel.dice.proposition.PropositionQuery,
+                ): List<SimilarityResult<Proposition>> = findSimilarWithScores(request)
+            }
+            val view = InRunPropositions.over(searchable)
+            val failing = mockk<Ai>().also { every { it.withLlm(any<LlmOptions>()) } throws IllegalStateException("model down") }
+            val reviser = LlmPropositionReviser(llmOptions = LlmOptions(), ai = failing)
+            val alice = createProposition("Alice is an engineer")
+
+            assertThrows(IllegalStateException::class.java) {
+                reviser.reviseAll(listOf(alice, createProposition("Bob works in design")), view)
+            }
+
+            assertNull(view.findById(alice.id))
+            assertEquals(listOf(stored.id), view.query(com.embabel.dice.proposition.PropositionQuery(contextId = testContextId)).map { it.id })
+        }
     }
 
     @Nested

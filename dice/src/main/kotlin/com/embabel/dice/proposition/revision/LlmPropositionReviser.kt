@@ -659,7 +659,7 @@ data class LlmPropositionReviser(
                         "No classification returned for batch index {}, treating as new: {}",
                         chunkIndex, item.newProposition.text.take(60)
                     )
-                    allResults.add(RevisionResult.New(scoreAndCache(item.newProposition)))
+                    allResults.add(RevisionResult.New(scoreAndCache(item.newProposition)).also { recordInRun(repository, it) })
                     continue
                 }
 
