@@ -266,6 +266,16 @@ class SimilarIsNotFoldedTest {
         }
 
         @Test
+        fun `the same words with a negative number are not merged`() {
+            val repository = TestPropositionRepository(defaultScore = 0.0)
+            repository.save(proposition("The freezer is at 5 degrees"))
+
+            val outcome = reviser().retrieveAndFastPath(proposition("The freezer is at -5 degrees"), repository)
+
+            assertFalse(outcome is RevisionResult.Merged, "got $outcome")
+        }
+
+        @Test
         fun `the same words about different entities are not merged`() {
             val repository = TestPropositionRepository(defaultScore = 0.0)
             repository.save(proposition("Alex sent the contract", mention("Alex", "alex-1")))

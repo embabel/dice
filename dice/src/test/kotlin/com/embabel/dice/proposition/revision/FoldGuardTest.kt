@@ -47,6 +47,9 @@ class FoldGuardTest {
         assertNotEquals(FoldGuard.quantities("Due on May 9"), FoldGuard.quantities("Due on 9"))
         assertNotEquals(FoldGuard.quantities("The call is today"), FoldGuard.quantities("The call is tomorrow"))
         assertNotEquals(FoldGuard.quantities("The call is on Monday"), FoldGuard.quantities("The call is on Tuesday"))
+        assertNotEquals(FoldGuard.quantities("It is -5 degrees"), FoldGuard.quantities("It is 5 degrees"))
+        assertEquals(FoldGuard.quantities("It is -5 degrees"), FoldGuard.quantities("It is \u22125 degrees"))
+        assertEquals(FoldGuard.quantities("Pages 3-5 cover COVID-19"), listOf("19", "3", "5"))
     }
 
     @Test

@@ -85,7 +85,7 @@ internal object FoldGuard {
     /**
      * The numbers, amounts and dates in [text], normalised and sorted.
      *
-     * A number loses its thousands separators and trailing zeros after the decimal point, so
+     * A number keeps its minus sign, so "-5" and "5" differ. It loses its thousands separators and trailing zeros after the decimal point, so
      * "$1,200.00" and "$1200" agree. A currency symbol before it and a known unit after it, with or
      * without a space, are part of it, so "3TB" and "3 TB" agree. An ordinal suffix is dropped. The
      * words "two" to "twelve" count as their numbers, so "two cats" and "2 cats" agree. Month and
@@ -99,8 +99,9 @@ internal object FoldGuard {
         val lower = text.lowercase(Locale.ROOT)
         val numbers = NUMBER.findAll(lower).map { match ->
             val currency = match.groupValues[1]
-            val value = normalise(match.groupValues[2])
-            val unit = match.groupValues[3].let { UNIT_SYNONYMS[it] ?: it }.takeIf { it in UNITS }
+            val sign = if (match.groupValues[2].isEmpty()) "" else "-"
+            val value = sign + normalise(match.groupValues[3])
+            val unit = match.groupValues[4].let { UNIT_SYNONYMS[it] ?: it }.takeIf { it in UNITS }
             "$currency$value" + (unit?.let { " $it" } ?: "")
         }
         val words = WORD.findAll(lower).map { it.value }.toList()
@@ -119,11 +120,13 @@ internal object FoldGuard {
     private val WORD = Regex("\\p{L}+")
 
     /**
-     * An optional currency symbol, a number with optional thousands separators and decimals, and
-     * the word right after it, with or without a space. The word counts only when it is a known unit.
+     * An optional currency symbol, an optional minus sign, a number with optional thousands
+     * separators and decimals, and the word right after it, with or without a space. The word counts
+     * only when it is a known unit. A dash right after a letter or digit is a hyphen, not a sign, so
+     * "3-5" and "COVID-19" carry no negative number.
      */
     private val NUMBER = Regex(
-        "([\$€£¥₹])?\\s?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:st|nd|rd|th)?\\s?([a-z%]+)?",
+        "([\$€£¥₹])?\\s?((?<![\\p{L}\\d])[-\u2212])?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:st|nd|rd|th)?\\s?([a-z%]+)?",
     )
 
     /** "May" is a month only next to a number, since it is also a verb. */
