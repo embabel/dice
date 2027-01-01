@@ -68,14 +68,16 @@ class InRunEdgeCaseTest {
             grounding = listOf("g1"),
         )
 
-        val result = LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk()).classifiedToResult(
-            restated,
-            listOf(ClassifiedProposition(stored, PropositionRelation.IDENTICAL, 0.95)),
-            view,
-        )
+        for (relation in listOf(PropositionRelation.IDENTICAL, PropositionRelation.SIMILAR)) {
+            val result = LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk()).classifiedToResult(
+                restated,
+                listOf(ClassifiedProposition(stored, relation, 0.95)),
+                view,
+            )
 
-        assertTrue(result is RevisionResult.New, "result: $result")
-        assertNull((result as RevisionResult.New).proposition.metadata[DiceMetadataKeys.SIMILAR_TO])
+            assertTrue(result is RevisionResult.New, "$relation result: $result")
+            assertNull((result as RevisionResult.New).proposition.metadata[DiceMetadataKeys.SIMILAR_TO], "$relation")
+        }
     }
 
     @Test

@@ -20,6 +20,7 @@ import com.embabel.dice.common.DiceMetadataKeys
 import com.embabel.dice.proposition.EntityMention
 import com.embabel.dice.proposition.MentionRole
 import com.embabel.dice.proposition.Proposition
+import com.embabel.dice.proposition.store.JsonFilePropositionRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -28,6 +29,8 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 /**
  * A SIMILAR answer is a different claim on the same topic: the reviser keeps both and links them.
@@ -118,6 +121,19 @@ class SimilarIsNotFoldedTest {
 
             val kept = assertInstanceOf(RevisionResult.New::class.java, result).proposition
             assertEquals(listOf(monday.id, room.id), kept.metadata[DiceMetadataKeys.SIMILAR_TO])
+        }
+
+        @Test
+        fun `the link survives a save and a reload`(@TempDir dir: Path) {
+            val (newText, storedText) = rows.last()
+            val stored = proposition(storedText)
+            val kept = (classified(stored, proposition(newText), PropositionRelation.SIMILAR) as RevisionResult.New).proposition
+            val file = dir.resolve("propositions.json")
+            JsonFilePropositionRepository(file).apply { save(stored); save(kept) }
+
+            val reloaded = JsonFilePropositionRepository(file).findById(kept.id)
+
+            assertEquals(listOf(stored.id), reloaded!!.metadata[DiceMetadataKeys.SIMILAR_TO])
         }
 
         @Test
