@@ -28,7 +28,7 @@ Kotlin 2.2.21 (from the build parent), Java 21. `embabel-agent-api` and `embabel
 
 **`PropositionExtractor`** (`com.embabel.dice.proposition.PropositionExtractor`) — the extraction SPI. `LlmPropositionExtractor` (`com.embabel.dice.proposition.extraction`) is the production implementation; it calls the LLM against a configurable Mustache template.
 
-**`PropositionReviser`** (`com.embabel.dice.proposition.revision.PropositionReviser`) — the revision SPI. `LlmPropositionReviser` uses the LLM to classify new propositions as IDENTICAL / SIMILAR / CONTRADICTORY / GENERALIZES / UNRELATED against existing ones, then merges accordingly.
+**`PropositionReviser`** (`com.embabel.dice.proposition.revision.PropositionReviser`) — the revision SPI. `LlmPropositionReviser` uses the LLM to classify new propositions as IDENTICAL / SIMILAR / CONTRADICTORY / GENERALIZES / UNRELATED against existing ones, then acts accordingly. Only the same claim folds (same words, auto-merge score or IDENTICAL), and only when `FoldGuard` finds the same entities, numbers, dates and negation; a SIMILAR answer is stored as new and linked under `DiceMetadataKeys.SIMILAR_TO`.
 
 **`PropositionPipeline`** (`com.embabel.dice.pipeline.PropositionPipeline`) — the orchestrating entry point. Build one with the fluent API (`PropositionPipeline.withExtractor(...).withRevision(...).withMentionFilter(...)`), then call `process(chunks, context)` or `processOnce(text, sourceId, context, historyStore)`.
 

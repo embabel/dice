@@ -25,10 +25,18 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription
  * Used by the Revise module to determine how to handle new propositions.
  */
 enum class PropositionRelation {
-    /** Propositions express the same information - should be merged */
+    /**
+     * Propositions express the same claim, worded differently - should be merged. `LlmPropositionReviser`
+     * merges only when both also name the same entities, numbers and dates and agree on negation.
+     */
     IDENTICAL,
 
-    /** Propositions are related but not identical - may need revision */
+    /**
+     * Propositions are about the same topic but make different claims ("The meeting moved to Tuesday"
+     * and "The meeting is on Monday"). Both are kept: `LlmPropositionReviser` stores the new one as
+     * [RevisionResult.New], linked to the stored one under
+     * [com.embabel.dice.common.DiceMetadataKeys.SIMILAR_TO], and never folds one into the other.
+     */
     SIMILAR,
 
     /** Propositions are unrelated - new proposition stored separately */
@@ -73,7 +81,10 @@ sealed class RevisionResult {
         override val isReplay: Boolean get() = revised == original
     }
 
-    /** Reinforced an existing similar proposition */
+    /**
+     * Reinforced an existing proposition with new evidence. `LlmPropositionReviser` never returns
+     * this: a similar proposition is a different claim and is stored as [New]. Other revisers may.
+     */
     data class Reinforced(
         val original: Proposition,
         val revised: Proposition,
@@ -93,7 +104,11 @@ sealed class RevisionResult {
         val conflictType: ConflictType = ConflictType.Contradiction,
     ) : RevisionResult()
 
-    /** Stored as a new proposition (no similar ones found) */
+    /**
+     * Stored as a new proposition: nothing stored makes the same claim. When stored propositions make
+     * similar claims, `LlmPropositionReviser` lists their ids on it under
+     * [com.embabel.dice.common.DiceMetadataKeys.SIMILAR_TO].
+     */
     data class New(
         val proposition: Proposition,
     ) : RevisionResult()
@@ -110,7 +125,7 @@ sealed class RevisionResult {
  *
  * The revision process:
  * 1. Retrieve similar propositions using vector similarity
- * 2. Classify relationships (identical, similar, contradictory, unrelated)
+ * 2. Classify relationships (identical, similar, contradictory, generalizes, unrelated)
  * 3. Return revision result indicating how to handle the proposition
  *
  * **Important**: The reviser does NOT persist propositions. It only returns

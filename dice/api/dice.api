@@ -152,6 +152,7 @@ public final class com/embabel/dice/common/DiceMetadataKeys {
 	public static final field CONTENT_REVISED Ljava/lang/String;
 	public static final field INSTANCE Lcom/embabel/dice/common/DiceMetadataKeys;
 	public static final field QUARANTINE_REASON Ljava/lang/String;
+	public static final field SIMILAR_TO Ljava/lang/String;
 	public static final field TRUST_SCORE Ljava/lang/String;
 }
 

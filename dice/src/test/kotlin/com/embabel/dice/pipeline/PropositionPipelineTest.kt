@@ -265,6 +265,29 @@ class PropositionPipelineTest {
     inner class ProvenanceRevisionIntegrationTests {
 
         /**
+         * Resolves each name to the same entity id on every run, as a resolver over stored
+         * entities does. A replay then names the same entities as the stored proposition, which
+         * the reviser requires before it folds one into the other.
+         */
+        private fun storedPerson(name: String) = com.embabel.agent.rag.model.SimpleNamedEntityData(
+            id = "person-${name.lowercase()}",
+            name = name,
+            description = name,
+            labels = setOf("Person"),
+            properties = emptyMap(),
+        )
+
+        private val sameIdByName = object : EntityResolver {
+            override fun resolve(
+                suggestedEntities: SuggestedEntities,
+                schema: DataDictionary,
+            ): Resolutions<SuggestedEntityResolution> = Resolutions(
+                chunkIds = suggestedEntities.chunkIds,
+                resolutions = suggestedEntities.suggestedEntities.map { ExistingEntity(it, storedPerson(it.name)) },
+            )
+        }
+
+        /**
          * The whole chain together: the pipeline stamps the new proposition's provenance, then its
          * revision step folds it into an existing proposition in the store — and the merged result
          * carries provenance from BOTH. The real [LlmPropositionReviser] merges via its canonical
@@ -317,7 +340,7 @@ class PropositionPipelineTest {
                 .withRevision(reviser, repository)
             val context = SourceAnalysisContext(
                 schema = schema,
-                entityResolver = AlwaysCreateEntityResolver,
+                entityResolver = sameIdByName,
                 contextId = testContextId,
                 mintNewEntities = true,
                 sourceLocator = UriLocator("https://example.com/doc-1"),
@@ -346,7 +369,7 @@ class PropositionPipelineTest {
                 .withRevision(reviser, repository)
             val context = SourceAnalysisContext(
                 schema = schema,
-                entityResolver = AlwaysCreateEntityResolver,
+                entityResolver = sameIdByName,
                 contextId = testContextId,
                 mintNewEntities = true,
                 sourceLocator = UriLocator("https://example.com/doc-1"),
@@ -383,7 +406,7 @@ class PropositionPipelineTest {
                 .withRevision(reviser, repository)
             val context = SourceAnalysisContext(
                 schema = schema,
-                entityResolver = AlwaysCreateEntityResolver,
+                entityResolver = sameIdByName,
                 contextId = testContextId,
                 mintNewEntities = true,
                 sourceLocator = UriLocator("https://example.com/doc-1"),
@@ -419,7 +442,7 @@ class PropositionPipelineTest {
                 .withRevision(reviser, repository)
             val context = SourceAnalysisContext(
                 schema = schema,
-                entityResolver = AlwaysCreateEntityResolver,
+                entityResolver = sameIdByName,
                 contextId = testContextId,
                 mintNewEntities = true,
                 sourceLocator = UriLocator("https://example.com/doc-1"),
@@ -445,7 +468,9 @@ class PropositionPipelineTest {
             assertNotEquals(merges[0].original, merges[0].revised, "the first chunk reinforces")
             assertEquals(merges[1].original, merges[1].revised, "the second chunk replays")
 
-            batch.persist(repository, InMemoryNamedEntityDataRepository(schema))
+            val entities = InMemoryNamedEntityDataRepository(schema)
+            listOf("Alice", "Bob").forEach { entities.save(storedPerson(it)) }
+            batch.persist(repository, entities)
 
             val saved = repository.findById(stored.id)!!
             assertEquals(1, saved.reinforceCount)

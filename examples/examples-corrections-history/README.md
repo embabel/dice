@@ -38,7 +38,7 @@ to keep any package added under it free of dependency cycles.
 |---|---|---|
 | Define a schema | `CorrectionsMemory.correctionsSchema` | Two domain types passed to `DataDictionary.fromClasses`. The model tags mentions with these names. |
 | Give the fact store an embedder | `CorrectionsMemory.propositionRepository`, `StoryEmbedder` | `InMemoryPropositionRepository` scores stored facts by cosine similarity. `StoryEmbedder` gives each story sentence a fixed vector in place of a real embedding model, so the same facts are similar on every run. |
-| Revise new facts | `CorrectionsMemory.propositionReviser`, `CorrectionsMemory.propositionPipeline` | `LlmPropositionReviser` joined to the pipeline with `withRevision`. Each new fact comes back as new, merged, reinforced, contradicted or generalized. |
+| Revise new facts | `CorrectionsMemory.propositionReviser`, `CorrectionsMemory.propositionPipeline` | `LlmPropositionReviser` joined to the pipeline with `withRevision`. Each new fact comes back as new, merged, contradicted or generalized. Only the same claim merges; a similar one is stored as a separate fact, linked to the stored one under `dice.revision.similarTo`. |
 | Weigh sources | `SourceAuthority` | An `AuthorityResolver` that reads each fact's `ConnectorRef`: billing is `PRIMARY` and chat is `DERIVED`. `AuthorityWeightedTrustScorer` turns the tier into a trust score of 0.9 or 0.6 under `dice.trust.score`. |
 | Tell a change from a contradiction | `PredicateStampingReviser` | `TemporalConflictDetector` only treats a conflict as the world moving on when the fact's predicate is one that changes, such as `status`. DICE has no predicate hook in the pipeline, so the reviser is wrapped and stamps `status` on every fact that mentions a plan. |
 | Resolve entities | `CorrectionsMemory.entityResolver`, `CorrectionsDesk.tell` | `EscalatingEntityResolver.withoutVector` looks mentions up by name, so every "Acme" resolves to one entity. |
@@ -53,7 +53,7 @@ to keep any package added under it free of dependency cycles.
 | `ModularityTests.verifiesModuleStructure` | The package structure has no dependency cycle. |
 | `RevisionStoryTests.storesTheFirstClaimAsNew` | Turn 1, chat says Acme is on the Pro plan. Nothing similar is stored, so the fact is new. |
 | `RevisionStoryTests.mergesAWordForWordRepeatWithoutAskingTheModel` | Turn 2, chat repeats it word for word. The stored fact is merged, gains the second message as grounding, and the model is never asked to classify it. |
-| `RevisionStoryTests.reinforcesTheStoredClaimWhenBillingBacksItUp` | Turn 3, billing says Acme pays for the Pro plan. The stored fact is reinforced and keeps its own wording, with the invoice added to its grounding. |
+| `RevisionStoryTests.mergesIntoTheStoredClaimWhenBillingBacksItUp` | Turn 3, billing says Acme pays for the Pro plan. The model calls it the same claim (`IDENTICAL`), so it merges into the stored fact, which keeps its own wording, with the invoice added to its grounding. A `SIMILAR` answer would have stored it as a separate fact, linked to the stored one. |
 | `RevisionStoryTests.storesABroaderClaimAsAGeneralizationOfTheStoredOne` | Turn 4, billing says Acme is a paying customer. The fact is stored as a generalization of the Pro plan fact. |
 | `RevisionStoryTests.storesAClaimOnAnotherTopicAsNew` | Turn 5, chat says invoices are paid annually. It is on another topic, so it is new. |
 | `RevisionStoryTests.callsAConflictOnAFactThatDoesNotChangeAContradiction` | Turn 6 marks the annual billing claim `CONTRADICTED`. The evidence converter reports the annual and monthly claims as `Evidence.Conflicting`. |
@@ -64,7 +64,7 @@ to keep any package added under it free of dependency cycles.
 | `HistoryAndTrustTests.aHistoryQueryAlsoReturnsTheContradictedClaims` | A query with no status filter is the history view. It also returns the Pro plan and annual facts, marked `CONTRADICTED`. |
 | `HistoryAndTrustTests.aFactOnlyChatSaidIsTrustedAsChat` | The annual fact came only from chat, so its `dice.trust.score` is 0.6, the default weight for `DERIVED`. |
 | `HistoryAndTrustTests.aFactOnlyBillingSaidIsTrustedAsBilling` | The paying customer fact came only from billing, so its `dice.trust.score` is 0.9, the default weight for `PRIMARY`. |
-| `HistoryAndTrustTests.aChatFactThatBillingBackedUpIsTrustedAsBilling` | The Pro plan fact was first said in chat. Billing reinforced it, its provenance gained a billing entry, and its `dice.trust.score` is 0.9. |
+| `HistoryAndTrustTests.aChatFactThatBillingBackedUpIsTrustedAsBilling` | The Pro plan fact was first said in chat. Billing backed it up in a merge, its provenance gained a billing entry, and its `dice.trust.score` is 0.9. |
 | `HistoryAndTrustTests.trustRanksTwoFactsAndTheAppPicksOne` | Trust ranks, app code picks. A helper in the test picks the Pro plan fact over the annual fact because its score is higher. Choosing is the app's job, not DICE's. |
 
 DICE deliberately leaves a contradiction unscored. The monthly and Basic plan facts arrived as

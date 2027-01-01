@@ -177,7 +177,7 @@ class PropositionReviserTest {
         }
 
         @Test
-        fun `similar proposition is reinforced`() {
+        fun `similar proposition is stored as new and linked to the stored one`() {
             val existing = createProposition("Alice is a developer", confidence = 0.6)
             repository.save(existing)
 
@@ -188,10 +188,11 @@ class PropositionReviserTest {
                 repository,
             )
 
-            assertTrue(result is RevisionResult.Reinforced)
-            val reinforced = result as RevisionResult.Reinforced
-            assertEquals(existing.id, reinforced.original.id)
-            assertTrue(reinforced.revised.confidence > existing.confidence)
+            assertTrue(result is RevisionResult.New)
+            val kept = (result as RevisionResult.New).proposition
+            assertEquals(newProp.id, kept.id)
+            assertEquals(listOf(existing.id), kept.metadata[DiceMetadataKeys.SIMILAR_TO])
+            assertEquals(existing, repository.findById(existing.id))
         }
 
         @Test
@@ -370,7 +371,7 @@ class PropositionReviserTest {
         }
 
         @Test
-        fun `reinforced proposition gets slightly slowed decay`() {
+        fun `a similar proposition leaves the stored decay alone`() {
             val existing = createProposition("Alice likes Kotlin", confidence = 0.6, decay = 0.2)
             repository.save(existing)
 
@@ -381,11 +382,8 @@ class PropositionReviserTest {
                 repository,
             )
 
-            assertTrue(result is RevisionResult.Reinforced)
-            val reinforced = result as RevisionResult.Reinforced
-            // Decay should slow: 0.2 * 0.85 = 0.17
-            assertEquals(0.17, reinforced.revised.decay, 0.001)
-            assertTrue(reinforced.revised.decay < existing.decay)
+            assertTrue(result is RevisionResult.New)
+            assertEquals(0.2, repository.findById(existing.id)!!.decay, 0.001)
         }
     }
 
@@ -422,7 +420,7 @@ class PropositionReviserTest {
         }
 
         @Test
-        fun `reinforced proposition increments reinforceCount`() {
+        fun `a similar proposition leaves the stored reinforceCount alone`() {
             val existing = createProposition("Alice likes Kotlin", confidence = 0.6)
             repository.save(existing)
 
@@ -433,8 +431,9 @@ class PropositionReviserTest {
                 repository,
             )
 
-            assertTrue(result is RevisionResult.Reinforced)
-            assertEquals(1, (result as RevisionResult.Reinforced).revised.reinforceCount)
+            assertTrue(result is RevisionResult.New)
+            assertEquals(0, (result as RevisionResult.New).proposition.reinforceCount)
+            assertEquals(0, repository.findById(existing.id)!!.reinforceCount)
         }
 
         @Test
@@ -803,7 +802,8 @@ class PropositionReviserTest {
 
             assertEquals(2, results.size)
             assertTrue(results[0] is RevisionResult.Merged, "First should be merged (IDENTICAL)")
-            assertTrue(results[1] is RevisionResult.Reinforced, "Second should be reinforced (SIMILAR)")
+            assertTrue(results[1] is RevisionResult.New, "Second should be new (SIMILAR)")
+            assertEquals(listOf(existing2.id), (results[1] as RevisionResult.New).proposition.metadata[DiceMetadataKeys.SIMILAR_TO])
         }
 
         @Test
@@ -846,7 +846,9 @@ class PropositionReviserTest {
 
             assertEquals(2, results.size)
             assertTrue(results[0] is RevisionResult.New, "First should be new (UNRELATED)")
-            assertTrue(results[1] is RevisionResult.Reinforced, "Second should be reinforced (SIMILAR)")
+            assertNull((results[0] as RevisionResult.New).proposition.metadata[DiceMetadataKeys.SIMILAR_TO])
+            assertTrue(results[1] is RevisionResult.New, "Second should be new (SIMILAR)")
+            assertEquals(listOf(existing.id), (results[1] as RevisionResult.New).proposition.metadata[DiceMetadataKeys.SIMILAR_TO])
         }
     }
 
@@ -884,7 +886,7 @@ class PropositionReviserTest {
         }
 
         @Test
-        fun `wired scorer caches trust score on new merged reinforced and generalized but not contradicted`() {
+        fun `wired scorer caches trust score on new merged similar and generalized but not contradicted`() {
             val repository = TestPropositionRepository(defaultScore = 0.3)
             val existing = createProposition("Alice is a software engineer", confidence = 0.7)
             repository.save(existing)
@@ -910,14 +912,14 @@ class PropositionReviserTest {
             assertTrue(newResult is RevisionResult.New)
             assertEquals(0.8, (newResult as RevisionResult.New).proposition.trustScore())
 
-            // Reinforced via classified path
-            val reinforcedResult = reviser.classifiedToResult(
+            // New and linked via a SIMILAR answer on the classified path
+            val similarResult = reviser.classifiedToResult(
                 createProposition("Alice works as a software engineer", confidence = 0.8),
                 listOf(ClassifiedProposition(existing, PropositionRelation.SIMILAR, 0.8, "Related")),
                 repository,
             )
-            assertTrue(reinforcedResult is RevisionResult.Reinforced)
-            assertEquals(0.8, (reinforcedResult as RevisionResult.Reinforced).revised.trustScore())
+            assertTrue(similarResult is RevisionResult.New)
+            assertEquals(0.8, (similarResult as RevisionResult.New).proposition.trustScore())
 
             // Generalized via classified path — the new abstraction is retained, so it is scored too
             val generalizedResult = reviser.classifiedToResult(
@@ -1061,7 +1063,7 @@ class PropositionReviserTest {
         }
 
         @Test
-        fun `reinforcing unions the provenance entries from both propositions`() {
+        fun `a similar proposition keeps its provenance apart from the stored one`() {
             val repository = TestPropositionRepository()
             val locA = UriLocator("https://example.com/a")
             val existing = createProposition("Alice is a developer")
@@ -1072,20 +1074,17 @@ class PropositionReviserTest {
             val incoming = createProposition("Alice works as a software engineer")
                 .withProvenanceEntries(listOf(ProvenanceEntry(locB, chunkId = "chunk-b")))
 
-            // Drive the SIMILAR -> reinforce path directly, bypassing LLM classification, so this
-            // covers reinforceProposition's provenance union (the Merged tests cover only the merge path).
+            // A SIMILAR answer keeps each proposition's own sources: nothing is folded across.
             val result = realReviser().classifiedToResult(
                 incoming,
                 listOf(ClassifiedProposition(existing, PropositionRelation.SIMILAR, 0.9, "Related")),
                 repository,
             )
 
-            assertTrue(result is RevisionResult.Reinforced, "a strong SIMILAR match reinforces")
-            val reinforced = (result as RevisionResult.Reinforced).revised
-            val locators = reinforced.provenanceEntries.map { it.locator }
-            assertTrue(locA in locators, "keeps the existing source")
-            assertTrue(locB in locators, "adds the reinforcing source")
-            assertEquals(2, reinforced.provenanceEntries.size)
+            assertTrue(result is RevisionResult.New, "a strong SIMILAR match is a separate proposition")
+            val kept = (result as RevisionResult.New).proposition
+            assertEquals(listOf(locB), kept.provenanceEntries.map { it.locator })
+            assertEquals(listOf(locA), repository.findById(existing.id)!!.provenanceEntries.map { it.locator })
         }
     }
 

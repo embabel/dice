@@ -145,7 +145,7 @@ add, update, delete. DICE classifies every new proposition against existing ones
 | Classification    | Meaning                      | Result                              |
 |-------------------|------------------------------|-------------------------------------|
 | **IDENTICAL**     | Same fact, different wording | Merge: boost confidence, slow decay |
-| **SIMILAR**       | Same core fact, same entity  | Reinforce: modest confidence boost  |
+| **SIMILAR**       | Same topic, different claim  | Store as new, linked to the similar |
 | **CONTRADICTORY** | Directly conflicts           | Reduce old confidence, keep both    |
 | **UNRELATED**     | Different topics             | Store as new                        |
 | **GENERALIZES**   | Abstracts existing facts     | Link as higher-level insight        |
