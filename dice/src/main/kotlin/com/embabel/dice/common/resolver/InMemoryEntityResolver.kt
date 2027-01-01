@@ -192,14 +192,16 @@ class InMemoryEntityResolver private constructor(
         return distance <= maxAllowedDistance
     }
 
-    override fun rememberedState(): Any = resolvedEntities.toMap()
+    /**
+     * Copy of the entities this resolver currently remembers.
+     * The pipeline takes this before a chunk and restores it if the chunk fails.
+     */
+    internal fun snapshotRemembered(): Map<String, NamedEntityData> = resolvedEntities.toMap()
 
-    override fun restoreRememberedState(state: Any?) {
+    /** Puts back a copy returned by [snapshotRemembered]. */
+    internal fun restoreRemembered(snapshot: Map<String, NamedEntityData>) {
         resolvedEntities.clear()
-        if (state is Map<*, *>) {
-            @Suppress("UNCHECKED_CAST")
-            resolvedEntities.putAll(state as Map<String, NamedEntityData>)
-        }
+        resolvedEntities.putAll(snapshot)
     }
 
     /**

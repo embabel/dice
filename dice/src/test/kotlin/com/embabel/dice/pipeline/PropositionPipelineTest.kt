@@ -35,7 +35,9 @@ import com.embabel.dice.common.validation.LengthConstraint
 import com.embabel.dice.incremental.BookmarkKey
 import com.embabel.dice.incremental.InMemoryChunkHistoryStore
 import com.embabel.dice.proposition.*
+import com.embabel.dice.proposition.revision.ClassifiedProposition
 import com.embabel.dice.proposition.revision.LlmPropositionReviser
+import com.embabel.dice.proposition.revision.PropositionReviser
 import com.embabel.dice.proposition.revision.RevisionResult
 import com.embabel.dice.proposition.store.InMemoryPropositionRepository
 import com.embabel.dice.provenance.ContentAddressedLocator
@@ -756,6 +758,56 @@ class PropositionPipelineTest {
     }
 
     @Nested
+    inner class FailedChunkRememberedEntityTests {
+
+        private val repository = InMemoryPropositionRepository()
+
+        private fun context() = SourceAnalysisContext(
+            schema = schema,
+            entityResolver = AlwaysCreateEntityResolver,
+            contextId = testContextId,
+            mintNewEntities = true,
+        )
+
+        private fun pipelineThrowingOn(text: String, once: Boolean = false) = PropositionPipeline
+            .withExtractor(MockPropositionExtractor())
+            .withRevision(ThrowOnPropositionText(text, once), repository)
+
+        @Test
+        fun `a chunk whose revision throws does not leave its entities remembered for a later chunk`() {
+            val chunks = listOf(
+                Chunk(id = "chunk-1", text = "mentions:Alice", metadata = emptyMap(), parentId = ""),
+                Chunk(id = "chunk-2", text = "mentions:Alice", metadata = emptyMap(), parentId = ""),
+            )
+
+            val result = pipelineThrowingOn("Proposition about Alice", once = true).process(chunks, context())
+
+            assertTrue(result.chunkResults[0] is ChunkPropositionResult.Failed)
+            val later = result.chunkResults[1] as ChunkPropositionResult.Success
+            assertEquals(1, later.newEntities().size, "Alice was never saved, so the later chunk must mint her again")
+            assertEquals(0, later.updatedEntities().size)
+            assertEquals("Alice", later.newEntities().single().name)
+        }
+
+        @Test
+        fun `a later failed chunk keeps entities remembered by an earlier successful chunk`() {
+            val chunks = listOf(
+                Chunk(id = "chunk-1", text = "mentions:Alice", metadata = emptyMap(), parentId = ""),
+                Chunk(id = "chunk-2", text = "mentions:Bob", metadata = emptyMap(), parentId = ""),
+                Chunk(id = "chunk-3", text = "mentions:Alice,Bob", metadata = emptyMap(), parentId = ""),
+            )
+
+            val result = pipelineThrowingOn("Proposition about Bob").process(chunks, context())
+
+            assertTrue(result.chunkResults[0] is ChunkPropositionResult.Success)
+            assertTrue(result.chunkResults[1] is ChunkPropositionResult.Failed)
+            val later = result.chunkResults[2] as ChunkPropositionResult.Success
+            assertEquals(listOf("Alice"), later.updatedEntities().map { it.name })
+            assertEquals(listOf("Bob"), later.newEntities().map { it.name })
+        }
+    }
+
+    @Nested
     inner class MintingGateInvariantTests {
 
         /**
@@ -971,6 +1023,29 @@ class PropositionPipelineTest {
                 assertEquals(aliceId, aliceMention!!.resolvedId)
             }
         }
+    }
+
+    private class ThrowOnPropositionText(
+        private val text: String,
+        private val once: Boolean,
+    ) : PropositionReviser {
+        private var thrown = false
+
+        override fun revise(
+            newProposition: Proposition,
+            repository: PropositionRepository,
+        ): RevisionResult {
+            if (newProposition.text == text && !(once && thrown)) {
+                thrown = true
+                throw IllegalStateException("revision failed for $text")
+            }
+            return RevisionResult.New(newProposition)
+        }
+
+        override fun classify(
+            newProposition: Proposition,
+            candidates: List<Proposition>,
+        ): List<ClassifiedProposition> = emptyList()
     }
 
     /** In-memory proposition store used by tests that need a real repository. */

@@ -1221,12 +1221,12 @@ and the consumer PRs that deliver it).
 
 ### Fixed
 
-- A resolver chain whose batch fails leaves no remembered state behind. `InMemoryEntityResolver`
-  remembers an unmatched entity as soon as it resolves it. When it sits before another resolver in a
-  `ChainedEntityResolver` and that later resolver throws, the chain now puts the in-memory resolver
-  back to what it held before the batch. A retry resolves those entities as new, not as existing.
-  **Compatibility: additive.** `EntityResolver` gains `rememberedState` and `restoreRememberedState`,
-  with defaults that remember nothing.
+- A failed chunk leaves no remembered entities behind. `PropositionPipeline.process` and
+  `EntityPipeline.process` remember entities from earlier chunks in an `InMemoryEntityResolver`.
+  That resolver records an unmatched entity as soon as it resolves it. If resolution or revision
+  then fails, the pipeline puts the resolver back to what it held before the chunk, so a later
+  chunk does not treat those names as existing for an entity that was never saved.
+  **Compatibility: behavioral.**
 
 - Reinforcement never lowers confidence. A stored proposition above a rule's cap keeps its value.
   `LlmPropositionReviser` returned 0.95 for a 0.98 proposition reinforced by a similar one, and 0.99

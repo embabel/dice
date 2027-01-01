@@ -303,61 +303,6 @@ class ChainedEntityResolverTest {
         }
 
         @Test
-        fun `a later resolver throwing leaves the in-memory resolver unchanged and the retry resolves as new`() {
-            val inMemory = InMemoryEntityResolver()
-            var attempts = 0
-            val escalating = object : EntityResolver {
-                override fun resolve(
-                    suggestedEntities: SuggestedEntities,
-                    schema: DataDictionary,
-                ): Resolutions<SuggestedEntityResolution> {
-                    attempts++
-                    if (attempts == 1) throw IllegalStateException("escalating resolver failed")
-                    return AlwaysCreateEntityResolver.resolve(suggestedEntities, schema)
-                }
-            }
-            val chain = ChainedEntityResolver(listOf(inMemory, escalating))
-            inMemory.resolve(
-                createSuggestedEntities(
-                    SuggestedEntity(
-                        labels = listOf("Person"),
-                        name = "Bob",
-                        summary = "Already remembered",
-                        chunkId = "earlier-chunk",
-                    ),
-                ),
-                schema,
-            )
-            val batch = createSuggestedEntities(
-                SuggestedEntity(
-                    labels = listOf("Person"),
-                    name = "Alice",
-                    summary = "First mention",
-                    chunkId = "test-chunk",
-                ),
-            )
-
-            assertThrows<IllegalStateException> { chain.resolve(batch, schema) }
-            assertEquals(1, inMemory.size(), "a failed batch must keep what was remembered before it")
-            val bob = inMemory.resolve(
-                createSuggestedEntities(
-                    SuggestedEntity(
-                        labels = listOf("Person"),
-                        name = "Bob",
-                        summary = "Still remembered",
-                        chunkId = "later-chunk",
-                    ),
-                ),
-                schema,
-            )
-            assertTrue(bob.resolutions[0] is ExistingEntity, "Bob was remembered before the failed batch")
-
-            val retry = chain.resolve(batch, schema)
-            assertTrue(retry.resolutions[0] is NewEntity, "the retry must resolve Alice as new, not existing")
-            assertEquals(2, inMemory.size())
-        }
-
-        @Test
         fun `should work with multiple InMemoryResolvers for different contexts`() {
             // Scenario: First resolver for "session" context, second for "database" context
             val sessionResolver = InMemoryEntityResolver()
