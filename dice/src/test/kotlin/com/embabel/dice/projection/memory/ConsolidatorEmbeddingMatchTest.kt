@@ -23,6 +23,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.atMost
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -228,5 +230,95 @@ class ConsolidatorEmbeddingMatchTest {
         assertTrue(atDefault.merged.isEmpty(), "merged ${atDefault.merged}")
         assertEquals(listOf(session.text), atDefault.promoted.map { it.text })
         assertEquals(listOf(stored, session), looser.merged.single().sources)
+    }
+
+    @Test
+    fun `a batch that returns the wrong number of vectors is embedded one text at a time`() {
+        val stored = proposition("The invoice was paid")
+        val session = proposition("Payment for the invoice went through")
+        val vectors = mapOf(
+            stored.text to floatArrayOf(1f, 0f, 0f),
+            session.text to floatArrayOf(0.98f, 0.2f, 0f),
+        )
+        val service = mock<EmbeddingService>()
+        whenever(service.embed(any<String>())).thenAnswer { vectors.getValue(it.getArgument<String>(0)) }
+        // One vector short: the texts can't be paired with their vectors.
+        whenever(service.embed(any<List<String>>())).thenAnswer {
+            it.getArgument<List<String>>(0).drop(1).map { text -> vectors.getValue(text) }
+        }
+
+        val result = DefaultMemoryConsolidator(embeddingService = service).consolidate(listOf(session), listOf(stored))
+
+        assertEquals(listOf(stored.id), result.reinforced.map { it.id })
+        verify(service, times(2)).embed(any<String>())
+    }
+
+    @Test
+    fun `when the service dies mid-consolidation the rest fall back to word overlap`() {
+        // The first batch of 64 texts embeds; the service is down for everything after it.
+        val filler = (1..61).map { proposition("Filler fact number $it") }
+        val invoice = proposition("The invoice was paid")
+        val paraphrase = proposition("Payment for the invoice went through")
+        val employer = proposition("Alice works at Acme", confidence = 0.6, resolvedId = "alice")
+        val later = proposition("Alice works at Acme Corp", confidence = 0.3, resolvedId = "alice")
+        val vectors = mapOf(
+            invoice.text to floatArrayOf(1f, 0f, 0f),
+            paraphrase.text to floatArrayOf(0.98f, 0.2f, 0f),
+        )
+        val service = mock<EmbeddingService>()
+        var batches = 0
+        whenever(service.embed(any<List<String>>())).thenAnswer {
+            if (batches++ > 0) throw IllegalStateException("embedding model unavailable")
+            it.getArgument<List<String>>(0).map { text -> vectors[text] ?: floatArrayOf(0f, 0f, 1f) }
+        }
+        whenever(service.embed(any<String>())).thenThrow(IllegalStateException("embedding model unavailable"))
+
+        // Session texts come first, so the first batch is the 63 session texts and the invoice; the employer is alone in the second.
+        val result = DefaultMemoryConsolidator(embeddingService = service).consolidate(
+            listOf(paraphrase) + filler + listOf(later),
+            listOf(invoice, employer),
+        )
+
+        assertEquals(listOf(invoice.id), result.reinforced.map { it.id }.distinct())
+        assertEquals(listOf(employer, later), result.merged.single().sources)
+        // The failed batch is retried one text at a time, and the retry fails too.
+        verify(service, atMost(1)).embed(any<String>())
+    }
+
+    @Test
+    fun `a text repeated within one batch is embedded once`() {
+        val stored = proposition("The invoice was paid")
+        val session = listOf(proposition("The invoice was paid"), proposition("The invoice was paid"))
+        val service = embeddings()
+
+        DefaultMemoryConsolidator(embeddingService = service).consolidate(session, listOf(stored))
+
+        val captor = argumentCaptor<List<String>>()
+        verify(service).embed(captor.capture())
+        assertEquals(listOf("The invoice was paid"), captor.firstValue)
+    }
+
+    @Test
+    fun `a blank text is not sent to the embedding service`() {
+        // Embedding services commonly reject an empty input, which would fail the whole batch.
+        val stored = proposition("The invoice was paid")
+        val session = listOf(proposition(""), proposition("Payment for the invoice went through"))
+        val vectors = mapOf(
+            stored.text to floatArrayOf(1f, 0f, 0f),
+            session[1].text to floatArrayOf(0.98f, 0.2f, 0f),
+        )
+        val service = mock<EmbeddingService>()
+        whenever(service.embed(any<String>())).thenAnswer {
+            vectors[it.getArgument<String>(0)] ?: throw IllegalArgumentException("input must not be empty")
+        }
+        whenever(service.embed(any<List<String>>())).thenAnswer {
+            it.getArgument<List<String>>(0).map { text -> vectors[text] ?: throw IllegalArgumentException("input must not be empty") }
+        }
+
+        val result = DefaultMemoryConsolidator(embeddingService = service).consolidate(session, listOf(stored))
+
+        assertEquals(listOf(stored.id), result.reinforced.map { it.id })
+        verify(service, times(1)).embed(any<List<String>>())
+        verify(service, never()).embed(any<String>())
     }
 }

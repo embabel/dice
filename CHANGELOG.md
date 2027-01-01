@@ -17,7 +17,7 @@ and the consumer PRs that deliver it).
   text elsewhere). A paraphrase that shares few words now matches, and two claims that share most
   words but differ in meaning do not. Common embedding models score two different claims on one topic
   at 0.7 to 0.9, and a match below 0.9 merges, so a lower threshold joins different claims. A pair where a proposition has no
-  vector (no service, a failed or skipped call, an empty or all-zero vector) is compared by word and
+  vector (no service, a blank text, a failed or skipped call, an empty or all-zero vector) is compared by word and
   entity overlap against `similarityThreshold`, as before. A match above 0.9 reinforces by either
   measure. The constructor is `@JvmOverloads`. Without an embedding service nothing changes.
   **Compatibility: additive.**

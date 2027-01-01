@@ -96,8 +96,8 @@ private const val EMBEDDING_BATCH_SIZE = 64
  * one, so a paraphrase that shares few words still matches and two claims that share most words but
  * mean different things do not. The vectors come from `embeddingService`, which embeds each distinct
  * text of the session and stored propositions once per consolidation, in batches. A proposition has
- * no vector when no embedding service is given, when its call fails or is skipped after repeated
- * failures, or when its vector is empty or all zeros; a pair with such a proposition is compared by
+ * no vector when no embedding service is given, when its text is blank, when its call fails or is
+ * skipped after repeated failures, or when its vector is empty or all zeros; a pair with such a proposition is compared by
  * word and entity overlap instead, against `similarityThreshold`.
  *
  * A pair is a match when its similarity reaches the threshold for the measure used:
@@ -245,14 +245,15 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
      * When a batch call fails, its texts are embedded one call each, so one text the service rejects
      * costs only its own vector. Every call goes through one [ConsecutiveFailureBreaker], so that a
      * dead embedding service costs a few calls, not one timeout per text. A text whose call fails or
-     * is skipped, or whose vector is empty or all zeros, is left out: its propositions are compared
-     * by word overlap.
+     * is skipped, or whose vector is empty or all zeros, is left out, and a blank text is not sent:
+     * their propositions are compared by word overlap.
      *
      * @return The vector of each text that has one
      */
     private fun vectorsByText(propositions: List<Proposition>): Map<String, FloatArray> {
         val embedder = embeddingService ?: return emptyMap()
-        val texts = propositions.map { it.text }.distinct()
+        // A blank text means nothing to compare, and services commonly reject it, failing its whole batch.
+        val texts = propositions.map { it.text }.filter { it.isNotBlank() }.distinct()
         val breaker = ConsecutiveFailureBreaker()
         val batchResults = breaker.attemptEach(texts.chunked(EMBEDDING_BATCH_SIZE)) { batch ->
             embedder.embed(batch).also { check(it.size == batch.size) { "${it.size} vectors for ${batch.size} texts" } }
