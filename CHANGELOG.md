@@ -10,6 +10,16 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- `DefaultMemoryConsolidator` can match session and stored propositions by embedding. Given an
+  `EmbeddingService`, it embeds the distinct texts of both sets in one call and compares a pair by
+  the cosine of their vectors against the new `embeddingSimilarityThreshold` (default 0.7), so a
+  paraphrase that shares few words matches and two claims that share most words but differ in
+  meaning do not. A pair where a proposition has no vector (no service, a failed call, an empty or
+  all-zero vector) is compared by word and entity overlap against `similarityThreshold`, as before.
+  A match above 0.9 reinforces by either measure. The constructor is `@JvmOverloads`, so Java can
+  pass the first three arguments only. Without an embedding service nothing changes.
+  **Compatibility: additive.**
+
 - Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
   `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned
   and unpinned propositions together. A node with no `pinned` property counts as

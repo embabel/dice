@@ -1,0 +1,143 @@
+/*
+ * Copyright 2024-2026 Embabel Pty Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.embabel.dice.projection.memory
+
+import com.embabel.agent.core.ContextId
+import com.embabel.common.ai.model.EmbeddingService
+import com.embabel.dice.proposition.EntityMention
+import com.embabel.dice.proposition.Proposition
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+
+/**
+ * With an embedding service, the consolidator decides sameness by the cosine of the two texts'
+ * vectors. Word overlap decides only for a pair where a proposition has no vector.
+ */
+class ConsolidatorEmbeddingMatchTest {
+
+    private fun proposition(text: String, confidence: Double = 0.8, resolvedId: String? = null) = Proposition(
+        contextId = ContextId("test-context"),
+        text = text,
+        mentions = resolvedId?.let { listOf(EntityMention(it, "Person", resolvedId = it)) } ?: emptyList(),
+        confidence = confidence,
+    )
+
+    /** An embedding service that returns the given vector for each text, and an empty one for any other text. */
+    private fun embeddings(vararg vectors: Pair<String, FloatArray>): EmbeddingService {
+        val byText = mapOf(*vectors)
+        val service = mock<EmbeddingService>()
+        whenever(service.embed(any<String>())).thenAnswer { byText[it.getArgument<String>(0)] ?: FloatArray(0) }
+        whenever(service.embed(any<List<String>>())).thenAnswer { call ->
+            call.getArgument<List<String>>(0).map { byText[it] ?: FloatArray(0) }
+        }
+        return service
+    }
+
+    private fun failingEmbeddings(): EmbeddingService {
+        val service = mock<EmbeddingService>()
+        whenever(service.embed(any<String>())).thenThrow(IllegalStateException("embedding model unavailable"))
+        whenever(service.embed(any<List<String>>())).thenThrow(IllegalStateException("embedding model unavailable"))
+        return service
+    }
+
+    @Test
+    fun `a paraphrase with close vectors reinforces the stored proposition`() {
+        // The two texts share two words in eight, so word overlap scores them far below a match.
+        val stored = proposition("The invoice was paid")
+        val session = proposition("Payment for the invoice went through")
+        val consolidator = DefaultMemoryConsolidator(
+            embeddingService = embeddings(
+                stored.text to floatArrayOf(1f, 0f, 0f),
+                session.text to floatArrayOf(0.98f, 0.2f, 0f),
+            ),
+        )
+
+        val result = consolidator.consolidate(listOf(session), listOf(stored))
+
+        assertEquals(listOf(stored.id), result.reinforced.map { it.id })
+        assertTrue(result.promoted.isEmpty(), "promoted ${result.promoted}")
+        assertTrue(result.merged.isEmpty(), "merged ${result.merged}")
+    }
+
+    @Test
+    fun `two claims sharing most words but far apart in vectors do not match`() {
+        // Eight words in ten are shared, which word overlap scores as a merge.
+        val stored = proposition("The invoice for 300 dollars was paid on Monday")
+        val session = proposition("The invoice for 900 dollars was paid on Monday")
+        val consolidator = DefaultMemoryConsolidator(
+            embeddingService = embeddings(
+                stored.text to floatArrayOf(1f, 0f, 0f),
+                session.text to floatArrayOf(0f, 1f, 0f),
+            ),
+        )
+
+        val result = consolidator.consolidate(listOf(session), listOf(stored))
+
+        assertTrue(result.merged.isEmpty(), "merged ${result.merged}")
+        assertTrue(result.reinforced.isEmpty(), "reinforced ${result.reinforced}")
+        assertEquals(listOf(session.text), result.promoted.map { it.text })
+    }
+
+    @Test
+    fun `a proposition with no vector falls back to word overlap`() {
+        // Word overlap scores this pair 0.86, a merge. The session text gets an empty vector.
+        val stored = proposition("Alice works at Acme", confidence = 0.6, resolvedId = "alice")
+        val session = proposition("Alice works at Acme Corp", confidence = 0.3, resolvedId = "alice")
+        val consolidator = DefaultMemoryConsolidator(
+            embeddingService = embeddings(stored.text to floatArrayOf(1f, 0f, 0f)),
+        )
+
+        val result = consolidator.consolidate(listOf(session), listOf(stored))
+
+        assertEquals(listOf(stored, session), result.merged.single().sources)
+        assertTrue(result.promoted.isEmpty(), "promoted ${result.promoted}")
+        assertTrue(result.discarded.isEmpty(), "discarded ${result.discarded}")
+    }
+
+    @Test
+    fun `an embedding service that fails leaves every pair to word overlap`() {
+        val stored = proposition("Alice works at Acme", confidence = 0.6, resolvedId = "alice")
+        val session = proposition("Alice works at Acme Corp", confidence = 0.3, resolvedId = "alice")
+        val consolidator = DefaultMemoryConsolidator(embeddingService = failingEmbeddings())
+
+        val result = consolidator.consolidate(listOf(session), listOf(stored))
+
+        assertEquals(listOf(stored, session), result.merged.single().sources)
+    }
+
+    @Test
+    fun `the embedding threshold decides a match between vectors`() {
+        // The cosine of these two vectors is 0.8: a merge at the default threshold of 0.7, none at 0.85.
+        val stored = proposition("The invoice was paid")
+        val session = proposition("Payment for the invoice went through")
+        val service = embeddings(
+            stored.text to floatArrayOf(1f, 0f),
+            session.text to floatArrayOf(0.8f, 0.6f),
+        )
+
+        val atDefault = DefaultMemoryConsolidator(embeddingService = service).consolidate(listOf(session), listOf(stored))
+        val stricter = DefaultMemoryConsolidator(embeddingService = service, embeddingSimilarityThreshold = 0.85)
+            .consolidate(listOf(session), listOf(stored))
+
+        assertEquals(listOf(stored, session), atDefault.merged.single().sources)
+        assertTrue(stricter.merged.isEmpty(), "merged ${stricter.merged}")
+        assertEquals(listOf(session.text), stricter.promoted.map { it.text })
+    }
+}

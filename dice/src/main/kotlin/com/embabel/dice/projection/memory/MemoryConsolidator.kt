@@ -15,11 +15,15 @@
  */
 package com.embabel.dice.projection.memory
 
+import com.embabel.common.ai.model.EmbeddingService
 import com.embabel.dice.proposition.ContentRevisions
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.revision.ReinforcementRule
 import com.embabel.dice.proposition.revision.reinforce
+import com.embabel.dice.proposition.store.cosineSimilarity
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import java.time.Instant
 import java.util.*
 
@@ -82,9 +86,19 @@ data class PropositionMerge(
  * Default implementation of MemoryConsolidator. It decides, for each session proposition, whether to
  * reinforce a stored one, merge with it, promote the session proposition or discard it.
  *
- * A similarity above 0.9 reinforces the stored proposition. A similarity from `similarityThreshold`
- * up to 0.9 merges the two. Any other session proposition is promoted when its confidence is at or
- * above `promotionThreshold`, and discarded otherwise.
+ * Two propositions are compared by the cosine similarity of their texts' vectors when both have
+ * one, so a paraphrase that shares few words still matches and two claims that share most words but
+ * mean different things do not. The vectors come from `embeddingService`, which embeds the distinct
+ * texts of the session and stored propositions in one call for each consolidation. A proposition has
+ * no vector when no embedding service is given, when the call fails, or when its vector is empty or
+ * all zeros; a pair with such a proposition is compared by word and entity overlap instead, against
+ * `similarityThreshold`.
+ *
+ * A pair is a match when its similarity reaches the threshold for the measure used:
+ * `embeddingSimilarityThreshold` for vectors, `similarityThreshold` for word overlap. A match above
+ * 0.9, by either measure, reinforces the stored proposition; any other match merges the two. A
+ * session proposition with no match is promoted when its confidence is at or above
+ * `promotionThreshold`, and discarded otherwise.
  *
  * Reinforcement raises the stored confidence by `reinforcementBoost`, capped at 1.0, and never
  * lowers it. The session proposition's grounding, provenance entries and source ids are folded in,
@@ -93,19 +107,27 @@ data class PropositionMerge(
  * unchanged.
  *
  * @param promotionThreshold 0.0 or greater. A value above 1.0 never promotes.
- * @param similarityThreshold 0.0 or greater. A value above 1.0 never matches.
+ * @param similarityThreshold The word-overlap score at which a pair without vectors matches. 0.0 or greater. A value above 1.0 never matches.
  * @param reinforcementBoost Added to the stored confidence when a session proposition reinforces it, from 0.0 to 1.0. The result is capped at 1.0.
+ * @param embeddingService Embeds proposition texts for comparison. Null compares every pair by word overlap.
+ * @param embeddingSimilarityThreshold The cosine similarity at which a pair with vectors matches. 0.0 or greater; a value above 1.0 never matches.
+ *   The default of 0.7 is the duplicate collector's cosine floor. Cosine scores differ between embedding models, so tune it to the model in use.
  * @throws IllegalArgumentException when a threshold is negative or NaN, or the boost is outside 0.0 to 1.0
  */
-class DefaultMemoryConsolidator(
+class DefaultMemoryConsolidator @JvmOverloads constructor(
     private val promotionThreshold: Double = 0.6,
     private val similarityThreshold: Double = 0.7,
     private val reinforcementBoost: Double = 0.1,
+    private val embeddingService: EmbeddingService? = null,
+    private val embeddingSimilarityThreshold: Double = 0.7,
 ) : MemoryConsolidator {
 
     init {
         require(promotionThreshold >= 0.0) { "promotionThreshold must be 0.0 or greater, was $promotionThreshold" }
         require(similarityThreshold >= 0.0) { "similarityThreshold must be 0.0 or greater, was $similarityThreshold" }
+        require(embeddingSimilarityThreshold >= 0.0) {
+            "embeddingSimilarityThreshold must be 0.0 or greater, was $embeddingSimilarityThreshold"
+        }
         require(reinforcementBoost in 0.0..1.0) { "reinforcementBoost must be between 0.0 and 1.0, was $reinforcementBoost" }
     }
 
@@ -126,10 +148,11 @@ class DefaultMemoryConsolidator(
         val latestById = LinkedHashMap<String, Proposition>()
         val mergingById = LinkedHashMap<String, MutableList<Proposition>>()
         val discarded = mutableListOf<Proposition>()
+        val vectors = vectorsByText(sessionPropositions + existingPropositions)
 
         for (sessionProp in sessionPropositions) {
             // Find similar existing propositions
-            val similar = findSimilarPropositions(sessionProp, existingPropositions)
+            val similar = findSimilarPropositions(sessionProp, existingPropositions, vectors)
 
             when {
                 similar.isNotEmpty() -> {
@@ -138,7 +161,7 @@ class DefaultMemoryConsolidator(
                     val similarity = similar.maxOf { it.second }
                     storedById.putIfAbsent(bestMatch.id, bestMatch)
 
-                    if (similarity > 0.9) {
+                    if (similarity > REINFORCE_ABOVE) {
                         // Very similar - reinforce the existing one
                         val current = latestById[bestMatch.id] ?: bestMatch
                         latestById[bestMatch.id] = reinforceProposition(current, sessionProp)
@@ -176,23 +199,67 @@ class DefaultMemoryConsolidator(
 
     /**
      * Find existing propositions similar to the given one.
-     * Returns pairs of (proposition, similarity score).
+     * Returns pairs of (proposition, similarity score), most similar first.
      */
     private fun findSimilarPropositions(
         proposition: Proposition,
         existingPropositions: List<Proposition>,
+        vectors: Map<String, FloatArray>,
     ): List<Pair<Proposition, Double>> {
         return existingPropositions
-            .map { existing -> existing to calculateSimilarity(proposition, existing) }
-            .filter { (_, similarity) -> similarity >= similarityThreshold }
+            .mapNotNull { existing -> similarityIfMatch(proposition, existing, vectors)?.let { existing to it } }
             .sortedByDescending { (_, similarity) -> similarity }
     }
 
     /**
-     * Calculate similarity between two propositions.
-     * Uses text overlap and entity overlap.
+     * The similarity of two propositions when it reaches the threshold for its measure, otherwise null.
+     * The cosine of their vectors decides when both have one; word and entity overlap decides otherwise.
      */
-    private fun calculateSimilarity(a: Proposition, b: Proposition): Double {
+    private fun similarityIfMatch(a: Proposition, b: Proposition, vectors: Map<String, FloatArray>): Double? {
+        val aVector = vectors[a.text]
+        val bVector = vectors[b.text]
+        val (similarity, threshold) = if (aVector != null && bVector != null && aVector.size == bVector.size) {
+            cosineSimilarity(aVector, bVector) to embeddingSimilarityThreshold
+        } else {
+            overlapSimilarity(a, b) to similarityThreshold
+        }
+        return similarity.takeIf { it >= threshold }
+    }
+
+    /**
+     * Embeds the distinct texts of the given propositions in one call to the embedding service.
+     * A text whose vector is empty or all zeros is left out, and so is every text when the call fails
+     * or returns a different number of vectors: those propositions are compared by word overlap.
+     *
+     * @return The vector of each text that has one
+     */
+    private fun vectorsByText(propositions: List<Proposition>): Map<String, FloatArray> {
+        val embedder = embeddingService ?: return emptyMap()
+        val texts = propositions.map { it.text }.distinct()
+        if (texts.isEmpty()) return emptyMap()
+        val vectors = try {
+            embedder.embed(texts)
+        } catch (e: Exception) {
+            logger.warn("Embedding {} text(s) for consolidation failed; comparing them by word overlap", texts.size, e)
+            return emptyMap()
+        }
+        if (vectors.size != texts.size) {
+            logger.warn(
+                "Embedding service returned {} vector(s) for {} text(s); comparing them by word overlap",
+                vectors.size, texts.size,
+            )
+            return emptyMap()
+        }
+        return texts.zip(vectors)
+            .filter { (_, vector) -> vector.any { it != 0f } }
+            .toMap()
+    }
+
+    /**
+     * Calculate similarity between two propositions from text overlap and entity overlap.
+     * Used only when a proposition has no vector.
+     */
+    private fun overlapSimilarity(a: Proposition, b: Proposition): Double {
         // Text similarity (Jaccard)
         val aWords = a.text.lowercase().split(Regex("\\s+")).toSet()
         val bWords = b.text.lowercase().split(Regex("\\s+")).toSet()
@@ -245,5 +312,12 @@ class DefaultMemoryConsolidator(
             metadataRevised = now,
             lastAccessed = now,
         )
+    }
+
+    private companion object {
+        /** A match above this similarity, by either measure, reinforces the stored proposition instead of merging. */
+        const val REINFORCE_ABOVE = 0.9
+
+        val logger: Logger = LoggerFactory.getLogger(DefaultMemoryConsolidator::class.java)
     }
 }
