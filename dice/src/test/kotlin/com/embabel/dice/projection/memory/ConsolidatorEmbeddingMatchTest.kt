@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 /**
@@ -156,6 +158,17 @@ class ConsolidatorEmbeddingMatchTest {
         val result = consolidator.consolidate(listOf(session), listOf(stored))
 
         assertEquals(listOf(stored, session), result.merged.single().sources)
+    }
+
+    @Test
+    fun `nothing is embedded when either side is empty`() {
+        val service = embeddings()
+        val consolidator = DefaultMemoryConsolidator(embeddingService = service)
+
+        consolidator.consolidate(emptyList(), listOf(proposition("The invoice was paid")))
+        consolidator.consolidate(listOf(proposition("Payment for the invoice went through")), emptyList())
+
+        verify(service, never()).embed(any<String>())
     }
 
     @Test

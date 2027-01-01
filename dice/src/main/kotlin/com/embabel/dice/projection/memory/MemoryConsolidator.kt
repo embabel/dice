@@ -153,7 +153,9 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
         val latestById = LinkedHashMap<String, Proposition>()
         val mergingById = LinkedHashMap<String, MutableList<Proposition>>()
         val discarded = mutableListOf<Proposition>()
-        val vectors = vectorsByText(sessionPropositions + existingPropositions)
+        // With nothing on one side there is no pair to compare, so nothing is embedded.
+        val vectors = if (sessionPropositions.isEmpty() || existingPropositions.isEmpty()) emptyMap()
+        else vectorsByText(sessionPropositions + existingPropositions)
 
         for (sessionProp in sessionPropositions) {
             // Find similar existing propositions
