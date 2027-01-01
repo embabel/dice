@@ -3237,7 +3237,6 @@ public final class com/embabel/dice/projection/memory/DefaultDreamLoopOrchestrat
 }
 
 public final class com/embabel/dice/projection/memory/DefaultMemoryConsolidator : com/embabel/dice/projection/memory/MemoryConsolidator {
-	public static final field REINFORCE_ABOVE D
 	public fun <init> ()V
 	public fun <init> (D)V
 	public fun <init> (DD)V

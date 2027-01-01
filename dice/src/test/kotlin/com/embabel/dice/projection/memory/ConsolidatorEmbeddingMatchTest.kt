@@ -44,16 +44,12 @@ class ConsolidatorEmbeddingMatchTest {
         val byText = mapOf(*vectors)
         val service = mock<EmbeddingService>()
         whenever(service.embed(any<String>())).thenAnswer { byText[it.getArgument<String>(0)] ?: FloatArray(0) }
-        whenever(service.embed(any<List<String>>())).thenAnswer { call ->
-            call.getArgument<List<String>>(0).map { byText[it] ?: FloatArray(0) }
-        }
         return service
     }
 
     private fun failingEmbeddings(): EmbeddingService {
         val service = mock<EmbeddingService>()
         whenever(service.embed(any<String>())).thenThrow(IllegalStateException("embedding model unavailable"))
-        whenever(service.embed(any<List<String>>())).thenThrow(IllegalStateException("embedding model unavailable"))
         return service
     }
 
@@ -109,6 +105,46 @@ class ConsolidatorEmbeddingMatchTest {
         assertEquals(listOf(stored, session), result.merged.single().sources)
         assertTrue(result.promoted.isEmpty(), "promoted ${result.promoted}")
         assertTrue(result.discarded.isEmpty(), "discarded ${result.discarded}")
+    }
+
+    @Test
+    fun `a proposition whose vector is all zeros falls back to word overlap`() {
+        val stored = proposition("Alice works at Acme", confidence = 0.6, resolvedId = "alice")
+        val session = proposition("Alice works at Acme Corp", confidence = 0.3, resolvedId = "alice")
+        val consolidator = DefaultMemoryConsolidator(
+            embeddingService = embeddings(
+                stored.text to floatArrayOf(1f, 0f, 0f),
+                session.text to floatArrayOf(0f, 0f, 0f),
+            ),
+        )
+
+        val result = consolidator.consolidate(listOf(session), listOf(stored))
+
+        assertEquals(listOf(stored, session), result.merged.single().sources)
+    }
+
+    @Test
+    fun `a failed embedding call leaves only that proposition to word overlap`() {
+        val invoice = proposition("The invoice was paid")
+        val employer = proposition("Alice works at Acme", confidence = 0.6, resolvedId = "alice")
+        val paraphrase = proposition("Payment for the invoice went through")
+        val unembeddable = proposition("Alice works at Acme Corp", confidence = 0.3, resolvedId = "alice")
+        val vectors = mapOf(
+            invoice.text to floatArrayOf(1f, 0f, 0f),
+            employer.text to floatArrayOf(0f, 1f, 0f),
+            paraphrase.text to floatArrayOf(0.98f, 0.2f, 0f),
+        )
+        val service = mock<EmbeddingService>()
+        whenever(service.embed(any<String>())).thenAnswer {
+            vectors[it.getArgument<String>(0)] ?: throw IllegalStateException("text rejected")
+        }
+
+        val result = DefaultMemoryConsolidator(embeddingService = service)
+            .consolidate(listOf(paraphrase, unembeddable), listOf(invoice, employer))
+
+        assertEquals(listOf(invoice.id), result.reinforced.map { it.id })
+        assertEquals(listOf(employer, unembeddable), result.merged.single().sources)
+        assertTrue(result.promoted.isEmpty(), "promoted ${result.promoted}")
     }
 
     @Test

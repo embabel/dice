@@ -69,6 +69,10 @@ class MemoryConsolidatorJavaInteropTest {
         assertThrows(IllegalArgumentException.class, () -> new DefaultMemoryConsolidator(Double.NaN, 0.7, 0.1));
         assertThrows(IllegalArgumentException.class, () -> new DefaultMemoryConsolidator(0.6, -0.1, 0.1));
         assertThrows(IllegalArgumentException.class, () -> new DefaultMemoryConsolidator(0.6, Double.NaN, 0.1));
+        assertThrows(IllegalArgumentException.class, () -> new DefaultMemoryConsolidator(0.6, 0.7, 0.1, null, -0.1));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> new DefaultMemoryConsolidator(0.6, 0.7, 0.1, null, Double.NaN));
+        assertTrue(ex.getMessage().contains("embeddingSimilarityThreshold"), ex.getMessage());
     }
 
     @Test
@@ -89,6 +93,8 @@ class MemoryConsolidatorJavaInteropTest {
         assertDoesNotThrow(() -> { new DefaultMemoryConsolidator(); });
         assertDoesNotThrow(() -> { new DefaultMemoryConsolidator(0.0, 0.0, 0.0); });
         assertDoesNotThrow(() -> { new DefaultMemoryConsolidator(1.0, 1.0, 1.0); });
+        assertDoesNotThrow(() -> { new DefaultMemoryConsolidator(0.6, 0.7, 0.1, null); });
+        assertDoesNotThrow(() -> { new DefaultMemoryConsolidator(0.6, 0.7, 0.1, null, 1.1); });
     }
 
     @Test

@@ -16,13 +16,13 @@
 package com.embabel.dice.projection.memory
 
 import com.embabel.common.ai.model.EmbeddingService
+import com.embabel.dice.proposition.ConsecutiveFailureBreaker
 import com.embabel.dice.proposition.ContentRevisions
 import com.embabel.dice.proposition.Proposition
 import com.embabel.dice.proposition.PropositionStatus
 import com.embabel.dice.proposition.revision.ReinforcementRule
 import com.embabel.dice.proposition.revision.reinforce
 import com.embabel.dice.proposition.store.cosineSimilarity
-import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.time.Instant
 import java.util.*
@@ -82,17 +82,20 @@ data class PropositionMerge(
     val result: Proposition,
 )
 
+/** A match above this similarity, by either measure, reinforces the stored proposition instead of merging. */
+private const val REINFORCE_ABOVE = 0.9
+
 /**
  * Default implementation of MemoryConsolidator. It decides, for each session proposition, whether to
  * reinforce a stored one, merge with it, promote the session proposition or discard it.
  *
  * Two propositions are compared by the cosine similarity of their texts' vectors when both have
  * one, so a paraphrase that shares few words still matches and two claims that share most words but
- * mean different things do not. The vectors come from `embeddingService`, which embeds the distinct
- * texts of the session and stored propositions in one call for each consolidation. A proposition has
- * no vector when no embedding service is given, when the call fails, or when its vector is empty or
- * all zeros; a pair with such a proposition is compared by word and entity overlap instead, against
- * `similarityThreshold`.
+ * mean different things do not. The vectors come from `embeddingService`, which embeds each distinct
+ * text of the session and stored propositions once per consolidation. A proposition has
+ * no vector when no embedding service is given, when its call fails or is skipped after repeated
+ * failures, or when its vector is empty or all zeros; a pair with such a proposition is compared by
+ * word and entity overlap instead, against `similarityThreshold`.
  *
  * A pair is a match when its similarity reaches the threshold for the measure used:
  * `embeddingSimilarityThreshold` for vectors, `similarityThreshold` for word overlap. A match above
@@ -121,6 +124,8 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
     private val embeddingService: EmbeddingService? = null,
     private val embeddingSimilarityThreshold: Double = 0.7,
 ) : MemoryConsolidator {
+
+    private val logger = LoggerFactory.getLogger(DefaultMemoryConsolidator::class.java)
 
     init {
         require(promotionThreshold >= 0.0) { "promotionThreshold must be 0.0 or greater, was $promotionThreshold" }
@@ -213,7 +218,8 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
 
     /**
      * The similarity of two propositions when it reaches the threshold for its measure, otherwise null.
-     * The cosine of their vectors decides when both have one; word and entity overlap decides otherwise.
+     * The cosine of their vectors decides when both have one of the same length; word and entity
+     * overlap decides otherwise.
      */
     private fun similarityIfMatch(a: Proposition, b: Proposition, vectors: Map<String, FloatArray>): Double? {
         val aVector = vectors[a.text]
@@ -227,32 +233,31 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
     }
 
     /**
-     * Embeds the distinct texts of the given propositions in one call to the embedding service.
-     * A text whose vector is empty or all zeros is left out, and so is every text when the call fails
-     * or returns a different number of vectors: those propositions are compared by word overlap.
+     * Embeds each distinct text of the given propositions, one call per text, through a
+     * [ConsecutiveFailureBreaker] so that a dead embedding service costs a few calls, not one timeout
+     * per text. A text whose call fails or is skipped, or whose vector is empty or all zeros, is left
+     * out: its propositions are compared by word overlap.
      *
      * @return The vector of each text that has one
      */
     private fun vectorsByText(propositions: List<Proposition>): Map<String, FloatArray> {
         val embedder = embeddingService ?: return emptyMap()
         val texts = propositions.map { it.text }.distinct()
-        if (texts.isEmpty()) return emptyMap()
-        val vectors = try {
-            embedder.embed(texts)
-        } catch (e: Exception) {
-            logger.warn("Embedding {} text(s) for consolidation failed; comparing them by word overlap", texts.size, e)
-            return emptyMap()
-        }
-        if (vectors.size != texts.size) {
+        val results = ConsecutiveFailureBreaker().attemptEach(texts) { text -> embedder.embed(text) }
+        val vectors = results.mapNotNull { (text, result) ->
+            result?.getOrNull()?.takeIf { vector -> vector.any { it != 0f } }?.let { text to it }
+        }.toMap()
+        if (vectors.size < texts.size) {
+            val failed = results.count { (_, result) -> result?.isFailure == true }
+            val skipped = results.count { (_, result) -> result == null }
             logger.warn(
-                "Embedding service returned {} vector(s) for {} text(s); comparing them by word overlap",
-                vectors.size, texts.size,
+                "{} of {} text(s) have no vector for consolidation ({} failed, {} not attempted after repeated " +
+                    "failures); their propositions are compared by word overlap",
+                texts.size - vectors.size, texts.size, failed, skipped,
+                results.firstNotNullOfOrNull { (_, result) -> result?.exceptionOrNull() },
             )
-            return emptyMap()
         }
-        return texts.zip(vectors)
-            .filter { (_, vector) -> vector.any { it != 0f } }
-            .toMap()
+        return vectors
     }
 
     /**
@@ -312,12 +317,5 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
             metadataRevised = now,
             lastAccessed = now,
         )
-    }
-
-    private companion object {
-        /** A match above this similarity, by either measure, reinforces the stored proposition instead of merging. */
-        const val REINFORCE_ABOVE = 0.9
-
-        val logger: Logger = LoggerFactory.getLogger(DefaultMemoryConsolidator::class.java)
     }
 }
