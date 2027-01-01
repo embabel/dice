@@ -57,7 +57,8 @@ internal object NegationCues {
         "not", "no", "never", "none",
         "left", "quit", "resigned", "departed", "former", "formerly",
         "stopped", "ceased", "ended",
-        "isn't", "wasn't", "aren't", "doesn't", "didn't", "don't",
+        "isn't", "wasn't", "aren't", "weren't", "doesn't", "didn't", "don't",
+        "hasn't", "haven't", "hadn't", "couldn't", "wouldn't", "shouldn't",
         "won't", "can't", "cannot", "without",
     )
 }

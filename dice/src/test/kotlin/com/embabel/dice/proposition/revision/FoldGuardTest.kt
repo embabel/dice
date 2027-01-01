@@ -84,6 +84,26 @@ class FoldGuardTest {
     }
 
     @Test
+    fun `tens written as words count as numbers`() {
+        assertNotEquals(FoldGuard.quantities("Alex has twenty cats"), FoldGuard.quantities("Alex has thirty cats"))
+        assertEquals(FoldGuard.quantities("Alex has twenty cats"), FoldGuard.quantities("Alex has 20 cats"))
+    }
+
+    @Test
+    fun `a minus sign before the currency symbol counts`() {
+        assertNotEquals(FoldGuard.quantities("The balance is -$5"), FoldGuard.quantities("The balance is $5"))
+        assertEquals(FoldGuard.quantities("The balance is -$5"), FoldGuard.quantities("The balance is $-5"))
+        assertEquals(listOf("3", "5"), FoldGuard.quantities("Pages 3 - 5"))
+    }
+
+    @Test
+    fun `every contracted negation counts`() {
+        for (negated in listOf("hasn't", "haven't", "hadn't", "weren't", "couldn't", "wouldn't", "shouldn't")) {
+            assertEquals("opposite polarity", FoldGuard.reasonAgainst(p("Sam paid the invoice"), p("Sam $negated paid the invoice")), negated)
+        }
+    }
+
+    @Test
     fun `a real restatement passes`() {
         assertNull(FoldGuard.reasonAgainst(p("Alex sent the contract"), p("The contract was sent by Alex")))
     }

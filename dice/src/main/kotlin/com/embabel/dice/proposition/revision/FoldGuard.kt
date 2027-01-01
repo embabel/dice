@@ -85,12 +85,14 @@ internal object FoldGuard {
     /**
      * The numbers, amounts and dates in [text], normalised and sorted.
      *
-     * A number keeps its minus sign, so "-5" and "5" differ. It loses its thousands separators and trailing zeros after the decimal point, so
-     * "$1,200.00" and "$1200" agree. A currency symbol before it and a known unit after it, with or
-     * without a space, are part of it, so "3TB" and "3 TB" agree. An ordinal suffix is dropped. The
-     * words "two" to "twelve" count as their numbers, so "two cats" and "2 cats" agree. Month and
-     * weekday names count, and so do "today", "tonight", "tomorrow" and "yesterday". "May" and
-     * "March" count as months only next to a number, since both are also common words.
+     * A number keeps its minus sign, before or after a currency symbol, so "-5" and "5" differ and
+     * "-$5" and "$-5" agree. It loses its thousands separators and trailing zeros after the decimal
+     * point, so "$1,200.00" and "$1200" agree. A currency symbol before it and a known unit after it,
+     * with or without a space, are part of it, so "3TB" and "3 TB" agree. An ordinal suffix is
+     * dropped. The words "two" to "twelve" and the tens "twenty" to "ninety" count as their numbers,
+     * so "two cats" and "2 cats" agree. Month and weekday names count, and so do "today", "tonight",
+     * "tomorrow" and "yesterday". "May" and "March" count as months only next to a number, since both
+     * are also common words.
      *
      * @param text a proposition's text
      * @return the quantities, sorted
@@ -98,10 +100,10 @@ internal object FoldGuard {
     fun quantities(text: String): List<String> {
         val lower = text.lowercase(Locale.ROOT)
         val numbers = NUMBER.findAll(lower).map { match ->
-            val currency = match.groupValues[1]
-            val sign = if (match.groupValues[2].isEmpty()) "" else "-"
-            val value = sign + normalise(match.groupValues[3])
-            val unit = match.groupValues[4].let { UNIT_SYNONYMS[it] ?: it }.takeIf { it in UNITS }
+            val currency = match.groupValues[2]
+            val sign = if (match.groupValues[1].isEmpty() && match.groupValues[3].isEmpty()) "" else "-"
+            val value = sign + normalise(match.groupValues[4])
+            val unit = match.groupValues[5].let { UNIT_SYNONYMS[it] ?: it }.takeIf { it in UNITS }
             "$currency$value" + (unit?.let { " $it" } ?: "")
         }
         val words = WORD.findAll(lower).map { it.value }.toList()
@@ -120,13 +122,13 @@ internal object FoldGuard {
     private val WORD = Regex("\\p{L}+")
 
     /**
-     * An optional currency symbol, an optional minus sign, a number with optional thousands
-     * separators and decimals, and the word right after it, with or without a space. The word counts
-     * only when it is a known unit. A dash right after a letter or digit is a hyphen, not a sign, so
+     * An optional currency symbol, an optional minus sign before or after it ("-$5", "$-5"), a number
+     * with optional thousands separators and decimals, and the word right after it, with or without a
+     * space. The word counts only when it is a known unit. A dash right after a letter or digit is a hyphen, not a sign, so
      * "3-5" and "COVID-19" carry no negative number.
      */
     private val NUMBER = Regex(
-        "([\$€£¥₹])?\\s?((?<![\\p{L}\\d])[-\u2212])?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:st|nd|rd|th)?\\s?([a-z%]+)?",
+        "(?:((?<![\\p{L}\\d])[-\u2212])?([\$€£¥₹])\\s?)?((?<![\\p{L}\\d])[-\u2212])?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:st|nd|rd|th)?\\s?([a-z%]+)?",
     )
 
     /** "May" is a month only next to a number, since it is also a verb. */
@@ -157,7 +159,9 @@ internal object FoldGuard {
     private val NUMBER_WORDS: Map<String, String> =
         listOf("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
             .mapIndexed { i, word -> word to (i + 2).toString() }
-            .toMap()
+            .toMap() +
+            listOf("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+                .mapIndexed { i, word -> word to ((i + 2) * 10).toString() }
 
     private val DATE_WORDS: Map<String, String> = buildMap {
         listOf("january", "february", null, "april", null, "june", "july", "august", "september", "october", "november", "december")
