@@ -20,7 +20,9 @@ and the consumer PRs that deliver it).
   vector (no service, a blank text, a failed or skipped call, an empty or all-zero vector) is compared by word and
   entity overlap against `similarityThreshold`, as before. A match above 0.9 reinforces by either
   measure. The constructor is `@JvmOverloads`. Without an embedding service nothing changes.
-  **Compatibility: additive.**
+  Every existing explicit constructor stays, but Kotlin callers that relied on default arguments
+  must recompile.
+  **Compatibility: additive; source compatible, recompile Kotlin callers.**
 
 - Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
   `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned

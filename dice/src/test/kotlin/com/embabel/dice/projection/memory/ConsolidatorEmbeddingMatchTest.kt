@@ -133,6 +133,22 @@ class ConsolidatorEmbeddingMatchTest {
     }
 
     @Test
+    fun `vectors of different lengths fall back to word overlap`() {
+        val stored = proposition("Alice works at Acme", confidence = 0.6, resolvedId = "alice")
+        val session = proposition("Alice works at Acme Corp", confidence = 0.3, resolvedId = "alice")
+        val consolidator = DefaultMemoryConsolidator(
+            embeddingService = embeddings(
+                stored.text to floatArrayOf(1f, 0f, 0f),
+                session.text to floatArrayOf(1f, 0f),
+            ),
+        )
+
+        val result = consolidator.consolidate(listOf(session), listOf(stored))
+
+        assertEquals(listOf(stored, session), result.merged.single().sources)
+    }
+
+    @Test
     fun `a failed embedding call leaves only that proposition to word overlap`() {
         val invoice = proposition("The invoice was paid")
         val employer = proposition("Alice works at Acme", confidence = 0.6, resolvedId = "alice")
