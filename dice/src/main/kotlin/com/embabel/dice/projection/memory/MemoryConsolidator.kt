@@ -85,6 +85,9 @@ data class PropositionMerge(
 /** A match above this similarity, by either measure, reinforces the stored proposition instead of merging. */
 private const val REINFORCE_ABOVE = 0.9
 
+/** How many texts go to the embedding service in one call. */
+private const val EMBEDDING_BATCH_SIZE = 64
+
 /**
  * Default implementation of MemoryConsolidator. It decides, for each session proposition, whether to
  * reinforce a stored one, merge with it, promote the session proposition or discard it.
@@ -92,7 +95,7 @@ private const val REINFORCE_ABOVE = 0.9
  * Two propositions are compared by the cosine similarity of their texts' vectors when both have
  * one, so a paraphrase that shares few words still matches and two claims that share most words but
  * mean different things do not. The vectors come from `embeddingService`, which embeds each distinct
- * text of the session and stored propositions once per consolidation. A proposition has
+ * text of the session and stored propositions once per consolidation, in batches. A proposition has
  * no vector when no embedding service is given, when its call fails or is skipped after repeated
  * failures, or when its vector is empty or all zeros; a pair with such a proposition is compared by
  * word and entity overlap instead, against `similarityThreshold`.
@@ -114,7 +117,10 @@ private const val REINFORCE_ABOVE = 0.9
  * @param reinforcementBoost Added to the stored confidence when a session proposition reinforces it, from 0.0 to 1.0. The result is capped at 1.0.
  * @param embeddingService Embeds proposition texts for comparison. Null compares every pair by word overlap.
  * @param embeddingSimilarityThreshold The cosine similarity at which a pair with vectors matches. 0.0 or greater; a value above 1.0 never matches.
- *   The default of 0.7 is the duplicate collector's cosine floor. Cosine scores differ between embedding models, so tune it to the model in use.
+ *   The default of 0.95 is the cosine at which Dice treats two texts as the same elsewhere (the reviser's auto-merge, the entity
+ *   resolver's auto-accept). Common embedding models score two different claims on one topic ("Alice will send the contract",
+ *   "Alice sent the contract") at 0.7 to 0.9, and a match below 0.9 merges the two, so a lower value joins different claims.
+ *   Cosine scores differ between embedding models, so tune it to the model in use.
  * @throws IllegalArgumentException when a threshold is negative or NaN, or the boost is outside 0.0 to 1.0
  */
 class DefaultMemoryConsolidator @JvmOverloads constructor(
@@ -122,7 +128,7 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
     private val similarityThreshold: Double = 0.7,
     private val reinforcementBoost: Double = 0.1,
     private val embeddingService: EmbeddingService? = null,
-    private val embeddingSimilarityThreshold: Double = 0.7,
+    private val embeddingSimilarityThreshold: Double = 0.95,
 ) : MemoryConsolidator {
 
     private val logger = LoggerFactory.getLogger(DefaultMemoryConsolidator::class.java)
@@ -235,17 +241,30 @@ class DefaultMemoryConsolidator @JvmOverloads constructor(
     }
 
     /**
-     * Embeds each distinct text of the given propositions, one call per text, through a
-     * [ConsecutiveFailureBreaker] so that a dead embedding service costs a few calls, not one timeout
-     * per text. A text whose call fails or is skipped, or whose vector is empty or all zeros, is left
-     * out: its propositions are compared by word overlap.
+     * Embeds each distinct text of the given propositions, [EMBEDDING_BATCH_SIZE] texts per call.
+     * When a batch call fails, its texts are embedded one call each, so one text the service rejects
+     * costs only its own vector. Every call goes through one [ConsecutiveFailureBreaker], so that a
+     * dead embedding service costs a few calls, not one timeout per text. A text whose call fails or
+     * is skipped, or whose vector is empty or all zeros, is left out: its propositions are compared
+     * by word overlap.
      *
      * @return The vector of each text that has one
      */
     private fun vectorsByText(propositions: List<Proposition>): Map<String, FloatArray> {
         val embedder = embeddingService ?: return emptyMap()
         val texts = propositions.map { it.text }.distinct()
-        val results = ConsecutiveFailureBreaker().attemptEach(texts) { text -> embedder.embed(text) }
+        val breaker = ConsecutiveFailureBreaker()
+        val batchResults = breaker.attemptEach(texts.chunked(EMBEDDING_BATCH_SIZE)) { batch ->
+            embedder.embed(batch).also { check(it.size == batch.size) { "${it.size} vectors for ${batch.size} texts" } }
+        }
+        val results = batchResults.flatMap { (batch, result) ->
+            val vectors = result?.getOrNull()
+            when {
+                vectors != null -> batch.zip(vectors) { text, vector -> text to Result.success(vector) }
+                result == null -> batch.map { it to null }
+                else -> breaker.attemptEach(batch) { text -> embedder.embed(text) }
+            }
+        }
         val vectors = results.mapNotNull { (text, result) ->
             result?.getOrNull()?.takeIf { vector -> vector.any { it != 0f } }?.let { text to it }
         }.toMap()

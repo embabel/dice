@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -46,12 +47,16 @@ class ConsolidatorEmbeddingMatchTest {
         val byText = mapOf(*vectors)
         val service = mock<EmbeddingService>()
         whenever(service.embed(any<String>())).thenAnswer { byText[it.getArgument<String>(0)] ?: FloatArray(0) }
+        whenever(service.embed(any<List<String>>())).thenAnswer {
+            it.getArgument<List<String>>(0).map { text -> byText[text] ?: FloatArray(0) }
+        }
         return service
     }
 
     private fun failingEmbeddings(): EmbeddingService {
         val service = mock<EmbeddingService>()
         whenever(service.embed(any<String>())).thenThrow(IllegalStateException("embedding model unavailable"))
+        whenever(service.embed(any<List<String>>())).thenThrow(IllegalStateException("embedding model unavailable"))
         return service
     }
 
@@ -140,6 +145,9 @@ class ConsolidatorEmbeddingMatchTest {
         whenever(service.embed(any<String>())).thenAnswer {
             vectors[it.getArgument<String>(0)] ?: throw IllegalStateException("text rejected")
         }
+        whenever(service.embed(any<List<String>>())).thenAnswer {
+            it.getArgument<List<String>>(0).map { text -> vectors[text] ?: throw IllegalStateException("text rejected") }
+        }
 
         val result = DefaultMemoryConsolidator(embeddingService = service)
             .consolidate(listOf(paraphrase, unembeddable), listOf(invoice, employer))
@@ -169,11 +177,43 @@ class ConsolidatorEmbeddingMatchTest {
         consolidator.consolidate(listOf(proposition("Payment for the invoice went through")), emptyList())
 
         verify(service, never()).embed(any<String>())
+        verify(service, never()).embed(any<List<String>>())
+    }
+
+    @Test
+    fun `the texts are embedded in batches, each distinct text once`() {
+        val stored = (1..100).map { proposition("Stored fact $it") }
+        val session = listOf(proposition("Stored fact 1"), proposition("Session fact"))
+        val service = embeddings()
+
+        DefaultMemoryConsolidator(embeddingService = service).consolidate(session, stored)
+
+        verify(service, times(2)).embed(any<List<String>>())
+        verify(service, never()).embed(any<String>())
+    }
+
+    @Test
+    fun `two claims on one topic stay two propositions`() {
+        // A cosine of 0.8 is topical closeness for common embedding models, not sameness (#288).
+        val stored = proposition("Alice will send the contract", confidence = 0.9)
+        val session = proposition("Alice sent the contract")
+        val consolidator = DefaultMemoryConsolidator(
+            embeddingService = embeddings(
+                stored.text to floatArrayOf(1f, 0f),
+                session.text to floatArrayOf(0.8f, 0.6f),
+            ),
+        )
+
+        val result = consolidator.consolidate(listOf(session), listOf(stored))
+
+        assertTrue(result.merged.isEmpty(), "merged ${result.merged}")
+        assertTrue(result.reinforced.isEmpty(), "reinforced ${result.reinforced}")
+        assertEquals(listOf(session.text), result.promoted.map { it.text })
     }
 
     @Test
     fun `the embedding threshold decides a match between vectors`() {
-        // The cosine of these two vectors is 0.8: a merge at the default threshold of 0.7, none at 0.85.
+        // The cosine of these two vectors is 0.8: no match at the default threshold, a merge at 0.75.
         val stored = proposition("The invoice was paid")
         val session = proposition("Payment for the invoice went through")
         val service = embeddings(
@@ -182,11 +222,11 @@ class ConsolidatorEmbeddingMatchTest {
         )
 
         val atDefault = DefaultMemoryConsolidator(embeddingService = service).consolidate(listOf(session), listOf(stored))
-        val stricter = DefaultMemoryConsolidator(embeddingService = service, embeddingSimilarityThreshold = 0.85)
+        val looser = DefaultMemoryConsolidator(embeddingService = service, embeddingSimilarityThreshold = 0.75)
             .consolidate(listOf(session), listOf(stored))
 
-        assertEquals(listOf(stored, session), atDefault.merged.single().sources)
-        assertTrue(stricter.merged.isEmpty(), "merged ${stricter.merged}")
-        assertEquals(listOf(session.text), stricter.promoted.map { it.text })
+        assertTrue(atDefault.merged.isEmpty(), "merged ${atDefault.merged}")
+        assertEquals(listOf(session.text), atDefault.promoted.map { it.text })
+        assertEquals(listOf(stored, session), looser.merged.single().sources)
     }
 }
