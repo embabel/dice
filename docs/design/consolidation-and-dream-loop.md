@@ -125,8 +125,8 @@ of their texts' vectors when it is given an `EmbeddingService`: a paraphrase tha
 matches, and two claims that share most of their words but mean different things do not. Word and
 entity overlap decides only for a pair where a proposition has no vector (no embedding service, a
 failed embedding call, or an empty or all-zero vector). Each distinct text is embedded once per
-consolidation, the long-term set included, through a `ConsecutiveFailureBreaker`. Each measure has its own threshold
-(`embeddingSimilarityThreshold`, default 0.7, the duplicate collector's cosine floor;
+consolidation, the long-term set included, through a `ConsecutiveFailureBreaker`. Each measure has
+its own threshold (`embeddingSimilarityThreshold`, default 0.7, the duplicate collector's cosine floor;
 `similarityThreshold` for word overlap), and a match above 0.9 by either measure reinforces rather
 than merges. Cosine scores differ between embedding models, so the embedding threshold is a setting
 to tune for the model in use.
