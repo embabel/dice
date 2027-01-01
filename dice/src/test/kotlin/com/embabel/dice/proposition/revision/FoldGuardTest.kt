@@ -75,6 +75,12 @@ class FoldGuardTest {
     }
 
     @Test
+    fun `a negation written with a typographic apostrophe counts`() {
+        assertEquals("opposite polarity", FoldGuard.reasonAgainst(p("Sam approved the budget"), p("Sam didn’t approve the budget")))
+        assertNull(FoldGuard.reasonAgainst(p("Sam didn't approve the budget"), p("Sam didn’t approve the budget")))
+    }
+
+    @Test
     fun `a real restatement passes`() {
         assertNull(FoldGuard.reasonAgainst(p("Alex sent the contract"), p("The contract was sent by Alex")))
     }

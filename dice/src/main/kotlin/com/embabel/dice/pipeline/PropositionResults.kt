@@ -28,11 +28,11 @@ import com.embabel.dice.proposition.revision.RevisionResult
  * stored proposition as it was, is not counted.
  */
 data class PropositionExtractionStats(
-    /** Number of propositions that were new (not similar to existing) */
+    /** Number of propositions that were new, including ones linked to similar existing ones */
     val newCount: Int,
     /** Number of propositions that were merged with existing identical ones */
     val mergedCount: Int,
-    /** Number of propositions that reinforced existing similar ones */
+    /** Number of propositions that reinforced existing ones (never from `LlmPropositionReviser`) */
     val reinforcedCount: Int,
     /** Number of propositions that contradicted existing ones */
     val contradictedCount: Int,

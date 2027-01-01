@@ -27,13 +27,15 @@ import java.util.Locale
 internal object NegationCues {
 
     /**
-     * Whether [text] carries a negation or cessation cue, a word or a short phrase. Case is ignored.
+     * Whether [text] carries a negation or cessation cue, a word or a short phrase. Case is ignored,
+     * and a typographic apostrophe counts as a plain one.
      *
      * @param text the text to scan
      * @return true when a cue is present
      */
     fun containsNegation(text: String): Boolean {
-        val lower = text.lowercase(Locale.ROOT)
+        // A typographic apostrophe ("didn’t") reads as a plain one, or the word splits in two.
+        val lower = text.lowercase(Locale.ROOT).replace('\u2019', '\'')
         if (NEGATION_PHRASES.any { lower.contains(it) }) return true
         return lower.split(NON_WORD).any { it.isNotBlank() && it in NEGATION_WORDS }
     }

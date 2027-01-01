@@ -119,6 +119,18 @@ class SimilarIsNotFoldedTest {
             val kept = assertInstanceOf(RevisionResult.New::class.java, result).proposition
             assertEquals(listOf(monday.id, room.id), kept.metadata[DiceMetadataKeys.SIMILAR_TO])
         }
+
+        @Test
+        fun `ids the new proposition already links are kept, without repeats`() {
+            val monday = proposition("The meeting is on Monday")
+            val new = proposition("The meeting moved to Tuesday")
+                .withMetadataValue(DiceMetadataKeys.SIMILAR_TO, listOf("earlier-id", monday.id))
+
+            val result = classified(monday, new, PropositionRelation.SIMILAR)
+
+            val kept = assertInstanceOf(RevisionResult.New::class.java, result).proposition
+            assertEquals(listOf("earlier-id", monday.id), kept.metadata[DiceMetadataKeys.SIMILAR_TO])
+        }
     }
 
     @Nested
