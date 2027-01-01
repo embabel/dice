@@ -193,6 +193,18 @@ class InMemoryEntityResolver private constructor(
     }
 
     /**
+     * Copy of the entities this resolver currently remembers.
+     * The pipeline takes this before a chunk and restores it if the chunk fails.
+     */
+    internal fun snapshotRemembered(): Map<String, NamedEntityData> = resolvedEntities.toMap()
+
+    /** Puts back a copy returned by [snapshotRemembered]. */
+    internal fun restoreRemembered(snapshot: Map<String, NamedEntityData>) {
+        resolvedEntities.clear()
+        resolvedEntities.putAll(snapshot)
+    }
+
+    /**
      * Clear all resolved entities from memory.
      */
     fun clear() {

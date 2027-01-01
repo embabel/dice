@@ -731,6 +731,8 @@ class PropositionPipeline private constructor(
      * For cross-chunk entity resolution, the context's EntityResolver is wrapped with
      * an InMemoryEntityResolver via MultiEntityResolver. This ensures entities discovered
      * in earlier chunks can be recognized in later chunks without external persistence.
+     * Those remembered entities are kept only when the chunk succeeds, so a later chunk
+     * does not resolve a name to an entity from a chunk that failed and was never saved.
      *
      * An Exception in one chunk gives a Failed result for that chunk. An Error is not caught and
      * ends the run. An event listener is the exception: anything a listener throws, Error included,
@@ -757,8 +759,13 @@ class PropositionPipeline private constructor(
         // ever exist in any repository. Wrapping the resolver anyway would let a later chunk's
         // mention resolve to ExistingEntity pointing at an id that was never created and will never
         // be found - the entity equivalent of a dangling pointer.
-        val crossChunkResolver = if (context.mintNewEntities) {
-            ChainedEntityResolver(listOf(context.entityResolver, InMemoryEntityResolver().withNameNormalizer(nameNormalizer)))
+        val rememberedThisRun = if (context.mintNewEntities) {
+            InMemoryEntityResolver().withNameNormalizer(nameNormalizer)
+        } else {
+            null
+        }
+        val crossChunkResolver = if (rememberedThisRun != null) {
+            ChainedEntityResolver(listOf(context.entityResolver, rememberedThisRun))
         } else {
             context.entityResolver
         }
@@ -786,7 +793,7 @@ class PropositionPipeline private constructor(
         // had is left in place.
         val extractionInterrupted = !interruptedBefore && Thread.interrupted()
         try {
-            return resolveAndReport(chunks, extractions, failures, crossChunkContext)
+            return resolveAndReport(chunks, extractions, failures, crossChunkContext, rememberedThisRun)
         } finally {
             if (extractionInterrupted) Thread.currentThread().interrupt()
         }
@@ -798,6 +805,7 @@ class PropositionPipeline private constructor(
         extractions: List<ExtractionStageResult?>,
         failures: Map<String, Throwable>,
         crossChunkContext: SourceAnalysisContext,
+        rememberedThisRun: InMemoryEntityResolver?,
     ): PropositionResults {
         // Resolution stage — always serial, so all chunks share the same entity identity.
         // Resolve each non-null extraction through the shared crossChunkResolver; map null
@@ -811,7 +819,18 @@ class PropositionPipeline private constructor(
                 // Isolate per-chunk: an Exception in resolution or revision gives a Failed result for
                 // this chunk only. An Error there ends the run. Listener throws never get this far,
                 // because event emission goes through the safe wrapper.
-                attemptCatching { resolveStage(extraction, crossChunkContext, inRun = inRun) }
+                // Remembered entities stay only if the whole chunk succeeds. Resolution
+                // records them before revision, so a later failure would otherwise leave
+                // a later chunk resolving those names to an entity that was never saved.
+                attemptCatching {
+                    val snapshot = rememberedThisRun?.snapshotRemembered()
+                    try {
+                        resolveStage(extraction, crossChunkContext, inRun = inRun)
+                    } catch (thrown: Throwable) {
+                        if (snapshot != null) rememberedThisRun.restoreRemembered(snapshot)
+                        throw thrown
+                    }
+                }
                     .getOrElse { e ->
                         logger.warn("Resolution failed for chunk {}: {}", chunkId, e.message, e)
                         ChunkPropositionResult.failed(chunkId, e)

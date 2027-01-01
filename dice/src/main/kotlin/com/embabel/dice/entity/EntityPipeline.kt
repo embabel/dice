@@ -118,6 +118,7 @@ class EntityPipeline private constructor(
      * For cross-chunk entity resolution, the context's EntityResolver is wrapped with
      * an InMemoryEntityResolver via ChainedEntityResolver. This ensures entities discovered
      * in earlier chunks can be recognized in later chunks without external persistence.
+     * Those remembered entities are kept only when the chunk succeeds.
      *
      * @param chunks The chunks to process
      * @param context Configuration including schema
@@ -131,13 +132,22 @@ class EntityPipeline private constructor(
 
         // Wrap the resolver with InMemoryEntityResolver for cross-chunk entity resolution.
         // Order: user's resolver first (for pre-existing entities), then in-memory (for this run's entities)
+        val rememberedThisRun = InMemoryEntityResolver().withNameNormalizer(nameNormalizer)
         val crossChunkResolver = ChainedEntityResolver(
-            listOf(context.entityResolver, InMemoryEntityResolver().withNameNormalizer(nameNormalizer))
+            listOf(context.entityResolver, rememberedThisRun)
         )
         val crossChunkContext = context.copy(entityResolver = crossChunkResolver)
 
         val chunkResults = chunks.map { chunk ->
-            processChunk(chunk, crossChunkContext)
+            // Keep what this run remembered only if the chunk succeeds. A failure after
+            // resolution would otherwise leave later chunks pointing at an unsaved entity.
+            val snapshot = rememberedThisRun.snapshotRemembered()
+            try {
+                processChunk(chunk, crossChunkContext)
+            } catch (thrown: Throwable) {
+                rememberedThisRun.restoreRemembered(snapshot)
+                throw thrown
+            }
         }
 
         val result = EntityResults(chunkResults = chunkResults)
