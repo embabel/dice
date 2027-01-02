@@ -120,6 +120,20 @@ Convergence happens across successive scheduled cycles, not within a single one.
 `MemoryConsolidator` — promoting, reinforcing, or merging against the existing ACTIVE set. The session
 is supplied at construction; the snapshot it runs against is the long-term set, not the session.
 
+`DefaultMemoryConsolidator` decides that two propositions say the same thing by the cosine similarity
+of their texts' vectors when it is given an `EmbeddingService`: a paraphrase that shares few words
+matches, and two claims that share most of their words but mean different things do not. Word and
+entity overlap decides only for a pair where a proposition has no vector (no embedding service, a
+blank text, a failed embedding call, or an empty or all-zero vector). Each distinct text is embedded once per
+consolidation, the long-term set included, in batches through a `ConsecutiveFailureBreaker`. Each
+measure has its own threshold (`embeddingSimilarityThreshold`, default 0.95; `similarityThreshold` for
+word overlap), and a match above 0.9 by either measure reinforces rather than merges. The default is
+the cosine at which the reviser auto-merges and the entity resolver auto-accepts: sameness, not
+topic. Common embedding models score two different claims on one topic ("Alice will send the
+contract", "Alice sent the contract") at 0.7 to 0.9, and a merge keeps one text, so a lower threshold
+loses a claim. Cosine scores differ between embedding models, so the embedding threshold is a
+setting to tune for the model in use.
+
 **`AbstractionPass`** groups level-0 ACTIVE propositions by resolved entity, hands each group above a
 size threshold to a `PropositionAbstractor`, and marks the consumed sources `SUPERSEDED` — this is
 what drives **supersession** in the lifecycle. Two guards keep it from inflating forever: an

@@ -10,6 +10,20 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- `DefaultMemoryConsolidator` can match session and stored propositions by embedding. Given an
+  `EmbeddingService`, it embeds each distinct text of both sets once per consolidation, 64 texts to a
+  call, through a `ConsecutiveFailureBreaker`, and compares a pair by the cosine of their vectors
+  against the new `embeddingSimilarityThreshold` (default 0.95, the cosine Dice treats as the same
+  text elsewhere). A paraphrase that shares few words now matches, and two claims that share most
+  words but differ in meaning do not. Common embedding models score two different claims on one topic
+  at 0.7 to 0.9, and a match below 0.9 merges, so a lower threshold joins different claims. A pair where a proposition has no
+  vector (no service, a blank text, a failed or skipped call, an empty or all-zero vector) is compared by word and
+  entity overlap against `similarityThreshold`, as before. A match above 0.9 reinforces by either
+  measure. The constructor is `@JvmOverloads`. Without an embedding service nothing changes.
+  Every existing explicit constructor stays, but Kotlin callers that relied on default arguments
+  must recompile.
+  **Compatibility: additive; source compatible, recompile Kotlin callers.**
+
 - Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
   `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned
   and unpinned propositions together. A node with no `pinned` property counts as

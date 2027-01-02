@@ -1996,7 +1996,9 @@ consolidating, abstracting, retiring, and persisting — suitable for end-of-ses
 **Three-phase pipeline:**
 
 1. **Consolidate** — Run `MemoryConsolidator` to promote/reinforce/merge/discard session propositions
-   against existing long-term memories. Persists all changes.
+   against existing long-term memories. Persists all changes. Give `DefaultMemoryConsolidator` an
+   `EmbeddingService` so it matches propositions by the cosine of their vectors; without one, or for a
+   proposition with no vector, it falls back to word overlap.
 2. **Abstract** — Run `PropositionAbstractor` on groups of related propositions (grouped by entity)
    to synthesize higher-level insights. Source propositions are marked `SUPERSEDED`.
 3. **Retire expired** *(optional)* — Delete ACTIVE propositions whose effective confidence has
@@ -2006,7 +2008,7 @@ consolidating, abstracting, retiring, and persisting — suitable for end-of-ses
 // End-of-session: consolidate + abstract + retire
 val orchestrator = MemoryMaintenanceOrchestrator
     .withRepository(propositionRepository)
-    .withConsolidator(DefaultMemoryConsolidator())
+    .withConsolidator(DefaultMemoryConsolidator(embeddingService = embeddingService))
     .withAbstractor(LlmPropositionAbstractor.withLlm(llm).withAi(ai))
     .withRetireBelow(0.1)
 

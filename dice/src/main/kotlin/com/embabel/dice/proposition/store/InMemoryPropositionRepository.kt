@@ -187,23 +187,6 @@ class InMemoryPropositionRepository(
         }.sortedByDescending { it.similar.size }
     }
 
-    private fun cosineSimilarity(a: FloatArray, b: FloatArray): Double {
-        require(a.size == b.size) { "Vectors must have the same dimension" }
-
-        var dotProduct = 0.0
-        var normA = 0.0
-        var normB = 0.0
-
-        for (i in a.indices) {
-            dotProduct += a[i] * b[i]
-            normA += a[i] * a[i]
-            normB += b[i] * b[i]
-        }
-
-        val denominator = kotlin.math.sqrt(normA) * kotlin.math.sqrt(normB)
-        return if (denominator == 0.0) 0.0 else dotProduct / denominator
-    }
-
     override fun findByStatus(status: PropositionStatus): List<Proposition> =
         propositions.values.filter { it.status == status }
 
