@@ -221,6 +221,102 @@ flowchart TB
     style Persist fill:#d4f5d4,stroke:#3fd73c,color:#1e1e1e
 ```
 
+### Extraction Assemblies
+
+`LlmPropositionExtractor` is assembled from strategies, each of which can be swapped on its own:
+
+| Strategy | What it decides | Default |
+|---|---|---|
+| `ExtractionUnitStrategy` | How a chunk is split into calls: the whole chunk, or one turn at a time with the turns before it for sense | `WHOLE_CHUNK` |
+| `ExtractionFormat` | The prompt template, the answer's schema and how the answer becomes propositions. One strategy, because a prompt only works with the schema and reader made for it | `FULL` (`dice/extract_propositions`, `PropositionsResult`) |
+| `OutputLanguage` | The language the propositions are written in | `UNSTATED` (the template's own wording) |
+| `PropositionCheck` | Checks each proposition must pass before it leaves the extractor | none |
+| `ExtractionLlmTuning` | Adjusts the model options of each call | `AS_GIVEN` |
+
+`ExtractionAssembly` bundles them. Two are well known:
+
+- **`ExtractionAssembly.DEFAULT`**: how Dice has always extracted. One call per chunk, Dice's own
+  prompt and answer, nothing checked. Use it with a large hosted model, and wherever you rely on
+  mentions, importance and decay from the model.
+- **`ExtractionAssembly.SMALL_MODEL`**: for small local models (a few billion parameters, run on a
+  laptop through a llama.cpp-based server). One turn per call with the two turns before it for sense;
+  a prompt a few hundred tokens long that names the output language, says the grounding is the turn's
+  own words copied, keeps requests and proposals, and asks where each statement stands
+  (`PropositionStanding`: asked, proposed, agreed, declined, under review, done, fact); a compact
+  answer (grounding, text, standing, certainty) that the server holds the model to with native
+  structured output; and every grounding and number checked against the source. Its propositions
+  carry no mentions, so entity resolution gets nothing from them.
+
+```kotlin
+val extractor = LlmPropositionExtractor.withLlm(LlmOptions.withModel("local-small"))
+    .withAi(ai)
+    .withAssembly(ExtractionAssembly.SMALL_MODEL)
+
+// Turns come from the chunk's metadata, or from `--- message N (SPEAKER) ---` markers in its text.
+val chunk = ConversationChunks.of(listOf(Turn("Can we move it to 21 March?", "Ada"), Turn("21 March it is.", "Tom")), "thread-1")
+val suggested = extractor.extract(chunk, context.withPromptVariables(mapOf("language" to "English")))
+```
+
+**Turns already extracted, and where each proposition came from.** A per-turn extraction asks only
+about turns not marked `contextOnly`; the others are shown before them, for sense. An application
+that extracts a thread as each message arrives marks the messages it has seen, so only the new one is
+asked about. Each proposition from a turn carries, in its `metadata`, the turn's place among the
+chunk's turns (`ExtractionUnit.TURN_INDEX_KEY`, `dice.turn.index`) and the turn's `id` when the caller
+gave one (`ExtractionUnit.TURN_ID_KEY`, `dice.turn.id`). Dice sets these from the turn, never from the
+model's answer, and they stay on the `Proposition` it becomes. A whole-chunk extraction adds nothing.
+When the call for one turn fails (an answer that cannot be read, say), only that turn's propositions
+are lost: the failure is logged as a warning and the other turns' propositions are returned. A chunk
+whose every call fails throws the first failure, as a whole-chunk extraction does.
+
+```kotlin
+val chunk = ConversationChunks.of(
+    listOf(
+        Turn("Can we move it to 21 March?", "Ada", id = "msg-1", contextOnly = true),
+        Turn("21 March it is.", "Tom", id = "msg-2"),
+    ),
+    "thread-1",
+)
+// One call, about msg-2; each proposition's metadata holds dice.turn.index = 1, dice.turn.id = "msg-2".
+```
+
+Pick `SMALL_MODEL` when the model is small enough that the default prompt makes it slow or wrong:
+answers in English for a German source, "grounding" that holds none of the source's words, proposals
+told as settled, numbers and dates nobody wrote. Strategies mix freely: `DEFAULT.withUnits(ExtractionUnitStrategy.perTurn())`,
+or `ExtractionAssembly.smallModel(turnsBefore = 1, language = OutputLanguage.fixed("German"))`.
+
+**The checks suit any model.** `GroundingInSource` keeps a proposition only when its grounding is
+found in the text asked about, not in the earlier turns shown with it, as a whole run of words
+(compared by letters and digits, after Unicode folding; it must start and end at a word edge, so
+"turn" is not found in "return", in Latin, Cyrillic, Greek, Armenian and Georgian; other scripts,
+such as Chinese, Japanese, Thai, Korean and Arabic, are matched anywhere in the text), and `NumbersInSource` only when every number in its text is in that
+text or the earlier turns (compared by value, so "10:00" matches a source's
+"10 Uhr" and "3.50" its "3.5", while "10:30" and "350" do not). Both are off in `DEFAULT`, so it behaves as
+before; turn them on with `DEFAULT.withCheck(PropositionCheck.NUMBERS_IN_SOURCE)` or the properties
+below. Note that Dice's own prompt does not say what grounding holds, so `GroundingInSource` with
+`DEFAULT` drops many propositions until a custom template asks for the source's words. A
+`DroppedPropositionListener` (`withDroppedListener`) is told of each drop.
+
+**Assemblies declare what they need.** `SMALL_MODEL` requires native structured output.
+`assembly.requireSupportedBy(llmService)` throws `UnsupportedExtractionAssemblyException` when the
+model's service does not declare it, so a wrong pairing stops at startup instead of quietly giving
+worse propositions.
+
+With Spring Boot, `dice-storage-autoconfigure` builds the assembly from beans, each replaceable:
+
+```properties
+# default (the default) or small-model
+embabel.dice.extraction.assembly=small-model
+# optional: also build an LlmPropositionExtractor
+embabel.dice.extraction.llm=local-small
+embabel.dice.extraction.small-model.turns-before=2
+# unset: the source's
+embabel.dice.extraction.small-model.language=German
+# unset: on for small-model, off for default
+embabel.dice.extraction.checks.numbers-in-source=true
+# fail startup when the model lacks what the assembly needs
+embabel.dice.extraction.verify-requirements=true
+```
+
 ### Content Deduplication
 
 DICE provides hash-based deduplication to prevent reprocessing identical content. This operates at

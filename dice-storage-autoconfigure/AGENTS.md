@@ -24,6 +24,13 @@ Under `com.embabel.dice.storage.autoconfigure`:
   See [`docs/design/metamodel-wiring.md`](../docs/design/metamodel-wiring.md).
 - **`MetamodelProperties`** — `@ConfigurationProperties(prefix = "embabel.dice.metamodel")`: the
   `enabled` kill switch and the `drift.mode` property (`off` | `observe`, defaulting to `observe`).
+- **`PropositionExtractionAutoConfiguration`** — builds the proposition `ExtractionAssembly` that
+  `embabel.dice.extraction.assembly` picks (`default` | `small-model`), each strategy (units, format,
+  output language, model-option tuning) its own `@ConditionalOnMissingBean` bean; `PropositionCheck`
+  beans run after the built-in checks. With `embabel.dice.extraction.llm` set it also builds an
+  `LlmPropositionExtractor`, after checking the model's service meets what the assembly requires.
+- **`ExtractionProperties`** — `@ConfigurationProperties(prefix = "embabel.dice.extraction")`:
+  `assembly`, `llm`, `verify-requirements`, the `checks.*` switches and the nested `small-model` block.
 
 ## How backend selection works
 

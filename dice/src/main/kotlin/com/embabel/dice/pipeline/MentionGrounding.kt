@@ -270,7 +270,7 @@ internal object MentionGrounding {
      * @param offset the offset between two code points
      * @return true when the offset is no soft edge and the code points on both sides need a boundary
      */
-    private fun splitsWord(text: PreparedText, offset: Int): Boolean =
+    internal fun splitsWord(text: PreparedText, offset: Int): Boolean =
         offset > 0 && offset < text.folded.length && !text.softEdges.get(offset) &&
             needsBoundary(text.folded, text.folded.offsetByCodePoints(offset, -1)) && needsBoundary(text.folded, offset)
 
@@ -282,7 +282,18 @@ internal object MentionGrounding {
      * @return true when at least one occurrence sits at word edges
      */
     private fun containsWhole(text: PreparedText, span: String): Boolean =
-        generateSequence(text.folded.indexOf(span)) { text.folded.indexOf(span, it + 1) }
+        occursBetweenEdges(text.folded, span) { !splitsWord(text, it) }
+
+    /**
+     * Tells whether a part occurs in a string with both of its ends at an edge.
+     *
+     * @param whole the string to search
+     * @param part the part to find
+     * @param isEdge whether an offset in [whole] is an edge
+     * @return true when at least one occurrence starts and ends at an edge
+     */
+    internal fun occursBetweenEdges(whole: String, part: String, isEdge: (Int) -> Boolean): Boolean =
+        generateSequence(whole.indexOf(part)) { whole.indexOf(part, it + 1) }
             .takeWhile { it >= 0 }
-            .any { start -> !splitsWord(text, start) && !splitsWord(text, start + span.length) }
+            .any { isEdge(it) && isEdge(it + part.length) }
 }

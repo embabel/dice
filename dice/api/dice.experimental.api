@@ -1019,6 +1019,28 @@ public final class com/embabel/dice/proposition/PropositionPersistenceResult$Com
 	public final fun of (Ljava/util/List;Ljava/util/List;)Lcom/embabel/dice/proposition/PropositionPersistenceResult;
 }
 
+public final class com/embabel/dice/proposition/PropositionStanding : java/lang/Enum {
+	public static final field AGREED Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final field ASKED Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final field Companion Lcom/embabel/dice/proposition/PropositionStanding$Companion;
+	public static final field DECLINED Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final field DONE Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final field FACT Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final field PROPOSED Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final field UNDER_REVIEW Lcom/embabel/dice/proposition/PropositionStanding;
+	public static final fun fromJson (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getWord ()Ljava/lang/String;
+	public static final fun of (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
+	public static fun valueOf (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
+	public static fun values ()[Lcom/embabel/dice/proposition/PropositionStanding;
+}
+
+public final class com/embabel/dice/proposition/PropositionStanding$Companion {
+	public final fun fromJson (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
+	public final fun of (Ljava/lang/String;)Lcom/embabel/dice/proposition/PropositionStanding;
+}
+
 public abstract interface class com/embabel/dice/proposition/ProvenanceScanningSourceRevisionQueries : com/embabel/dice/proposition/PropositionStore, com/embabel/dice/proposition/SourceRevisionQueryCapable {
 	public fun findBySourceKey (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
 	public fun findBySourceRevision (Ljava/lang/String;Lcom/embabel/dice/provenance/SourceRevisionRef;)Ljava/util/List;
@@ -2094,6 +2116,383 @@ public abstract interface class com/embabel/dice/proposition/extraction/Proposit
 public abstract interface class com/embabel/dice/proposition/extraction/ProtectedContentRef {
 	public abstract fun getExpiresAt ()Ljava/time/Instant;
 	public abstract fun getHandle ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/Certainty : java/lang/Enum {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/Certainty$Companion;
+	public static final field FIRM Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+	public static final field HEDGED Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+	public static final fun fromJson (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+	public final fun getConfidence ()D
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+	public static fun values ()[Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/Certainty$Companion {
+	public final fun fromJson (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/CompactFormat : com/embabel/dice/proposition/extraction/assembly/ExtractionFormat {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/CompactFormat$Companion;
+	public static final field DEFAULT_MAX_PROPOSITIONS I
+	public fun <init> ()V
+	public fun <init> (I)V
+	public synthetic fun <init> (IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun copy (I)Lcom/embabel/dice/proposition/extraction/assembly/CompactFormat;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/CompactFormat;IILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/CompactFormat;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxPropositions ()I
+	public fun getResultType ()Ljava/lang/Class;
+	public fun getTemplate ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun propositions (Lcom/embabel/dice/proposition/extraction/assembly/CompactPropositionsResult;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)Ljava/util/List;
+	public synthetic fun propositions (Ljava/lang/Object;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)Ljava/util/List;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/CompactFormat$Companion {
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/CompactProposition {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;Lcom/embabel/dice/proposition/extraction/assembly/Certainty;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcom/embabel/dice/proposition/PropositionStanding;
+	public final fun component4 ()Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;Lcom/embabel/dice/proposition/extraction/assembly/Certainty;)Lcom/embabel/dice/proposition/extraction/assembly/CompactProposition;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/CompactProposition;Ljava/lang/String;Ljava/lang/String;Lcom/embabel/dice/proposition/PropositionStanding;Lcom/embabel/dice/proposition/extraction/assembly/Certainty;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/CompactProposition;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCertainty ()Lcom/embabel/dice/proposition/extraction/assembly/Certainty;
+	public final fun getGrounding ()Ljava/lang/String;
+	public final fun getStanding ()Lcom/embabel/dice/proposition/PropositionStanding;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/CompactPropositionsResult {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcom/embabel/dice/proposition/extraction/assembly/CompactPropositionsResult;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/CompactPropositionsResult;Ljava/util/List;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/CompactPropositionsResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPropositions ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ConversationChunks {
+	public static final field INSTANCE Lcom/embabel/dice/proposition/extraction/assembly/ConversationChunks;
+	public static final field TURNS_KEY Ljava/lang/String;
+	public static final fun of (Ljava/util/List;Ljava/lang/String;)Lcom/embabel/agent/rag/model/Chunk;
+	public static final fun of (Ljava/util/List;Ljava/lang/String;Ljava/util/Map;)Lcom/embabel/agent/rag/model/Chunk;
+	public static synthetic fun of$default (Ljava/util/List;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcom/embabel/agent/rag/model/Chunk;
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/DroppedPropositionListener {
+	public abstract fun dropped (Lcom/embabel/dice/proposition/SuggestedProposition;Ljava/lang/String;Lcom/embabel/agent/rag/model/Chunk;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)V
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionAssembly {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly$Companion;
+	public static final field DEFAULT Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final field SMALL_MODEL Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final field SMALL_MODEL_MAX_TOKENS I
+	public fun <init> (Ljava/lang/String;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun check (Lcom/embabel/dice/proposition/SuggestedProposition;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public final fun component3 ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public final fun component4 ()Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;
+	public final fun component7 ()Ljava/util/Set;
+	public final fun copy (Ljava/lang/String;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;Ljava/util/Set;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;Ljava/lang/String;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;Ljava/util/List;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;Ljava/util/Set;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChecks ()Ljava/util/List;
+	public final fun getFormat ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public final fun getLanguage ()Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+	public final fun getLlm ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRequires ()Ljava/util/Set;
+	public final fun getUnits ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public fun hashCode ()I
+	public final fun missingFrom (Lcom/embabel/agent/spi/LlmService;)Ljava/util/Set;
+	public final fun requireSupportedBy (Lcom/embabel/agent/spi/LlmService;)V
+	public static final fun smallModel ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final fun smallModel (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final fun smallModel (II)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final fun smallModel (III)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final fun smallModel (IIII)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final fun smallModel (IIIILcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static final fun smallModel (IIIILcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public fun toString ()Ljava/lang/String;
+	public final fun withCheck (Lcom/embabel/dice/proposition/extraction/assembly/PropositionCheck;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun withChecks (Ljava/util/List;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun withFormat (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun withLanguage (Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun withLlm (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun withName (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun withRequirements (Ljava/util/Set;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun withUnits (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionAssembly$Companion {
+	public final fun smallModel ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun smallModel (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun smallModel (II)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun smallModel (III)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun smallModel (IIII)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun smallModel (IIIILcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public final fun smallModel (IIIILcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+	public static synthetic fun smallModel$default (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly$Companion;IIIILcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionAssembly;
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/ExtractionFormat {
+	public static final field COMPACT_TEMPLATE Ljava/lang/String;
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat$Companion;
+	public static final field FULL_TEMPLATE Ljava/lang/String;
+	public static fun compact ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public static fun compact (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public static fun getFULL ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public abstract fun getResultType ()Ljava/lang/Class;
+	public abstract fun getTemplate ()Ljava/lang/String;
+	public abstract fun propositions (Ljava/lang/Object;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)Ljava/util/List;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionFormat$Companion {
+	public static final field COMPACT_TEMPLATE Ljava/lang/String;
+	public static final field FULL_TEMPLATE Ljava/lang/String;
+	public final fun compact ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public final fun compact (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public static synthetic fun compact$default (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat$Companion;IILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+	public final fun getFULL ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionFormat;
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning {
+	public static final field AS_GIVEN Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning$Companion;
+	public static fun nativeStructuredOutput (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;
+	public abstract fun tune (Lcom/embabel/common/ai/model/LlmOptions;)Lcom/embabel/common/ai/model/LlmOptions;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning$Companion {
+	public final fun nativeStructuredOutput (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionLlmTuning;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionRequirement : java/lang/Enum {
+	public static final field NATIVE_STRUCTURED_OUTPUT Lcom/embabel/dice/proposition/extraction/assembly/ExtractionRequirement;
+	public final fun getDescription ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun isMetBy (Lcom/embabel/agent/spi/LlmService;)Z
+	public static fun valueOf (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionRequirement;
+	public static fun values ()[Lcom/embabel/dice/proposition/extraction/assembly/ExtractionRequirement;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionUnit {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit$Companion;
+	public static final field TURN_ID_KEY Ljava/lang/String;
+	public static final field TURN_INDEX_KEY Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;IILjava/lang/Integer;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;IILjava/lang/Integer;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()Ljava/lang/Integer;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;IILjava/lang/Integer;Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;IILjava/lang/Integer;Ljava/lang/String;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()I
+	public final fun getEarlier ()Ljava/util/List;
+	public final fun getIndex ()I
+	public final fun getJson ()Ljava/lang/String;
+	public final fun getProvenance ()Ljava/util/Map;
+	public final fun getSpeaker ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTextWithEarlier ()Ljava/lang/String;
+	public final fun getTurnId ()Ljava/lang/String;
+	public final fun getTurnIndex ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public static final fun of (Lcom/embabel/agent/rag/model/Chunk;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionUnit$Companion {
+	public final fun of (Lcom/embabel/agent/rag/model/Chunk;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy$Companion;
+	public static final field WHOLE_CHUNK Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public static fun perTurn ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public static fun perTurn (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public static fun perTurn (II)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public static fun perTurn (IILcom/embabel/dice/proposition/extraction/assembly/TurnReader;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public abstract fun units (Lcom/embabel/agent/rag/model/Chunk;)Ljava/util/List;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy$Companion {
+	public final fun perTurn ()Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public final fun perTurn (I)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public final fun perTurn (II)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public final fun perTurn (IILcom/embabel/dice/proposition/extraction/assembly/TurnReader;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+	public static synthetic fun perTurn$default (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy$Companion;IILcom/embabel/dice/proposition/extraction/assembly/TurnReader;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/GroundingInSource : com/embabel/dice/proposition/extraction/assembly/PropositionCheck {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/GroundingInSource$Companion;
+	public static final field DEFAULT_MIN_LENGTH I
+	public static final field GROUNDING_NOT_IN_SOURCE Ljava/lang/String;
+	public static final field NO_GROUNDING Ljava/lang/String;
+	public fun <init> ()V
+	public fun <init> (I)V
+	public synthetic fun <init> (IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun check (Lcom/embabel/dice/proposition/SuggestedProposition;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict;
+	public final fun component1 ()I
+	public final fun copy (I)Lcom/embabel/dice/proposition/extraction/assembly/GroundingInSource;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/GroundingInSource;IILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/GroundingInSource;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMinLength ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/GroundingInSource$Companion {
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/NumbersInSource : com/embabel/dice/proposition/extraction/assembly/PropositionCheck {
+	public static final field INSTANCE Lcom/embabel/dice/proposition/extraction/assembly/NumbersInSource;
+	public static final field NUMBER_NOT_IN_SOURCE Ljava/lang/String;
+	public fun check (Lcom/embabel/dice/proposition/SuggestedProposition;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict;
+	public static final fun numbersIn (Ljava/lang/String;)Ljava/util/Set;
+	public static final fun sourceNumbers (Ljava/lang/String;)Ljava/util/Set;
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/OutputLanguage {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage$Companion;
+	public static final field LANGUAGE_VARIABLE Ljava/lang/String;
+	public static final field SAME_AS_TEXT Ljava/lang/String;
+	public static fun fixed (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+	public static fun getOF_SOURCE ()Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+	public static fun getUNSTATED ()Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+	public abstract fun languageFor (Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;Lcom/embabel/dice/common/SourceAnalysisContext;)Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/OutputLanguage$Companion {
+	public static final field LANGUAGE_VARIABLE Ljava/lang/String;
+	public static final field SAME_AS_TEXT Ljava/lang/String;
+	public final fun fixed (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+	public final fun getOF_SOURCE ()Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+	public final fun getUNSTATED ()Lcom/embabel/dice/proposition/extraction/assembly/OutputLanguage;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/PerTurnUnits : com/embabel/dice/proposition/extraction/assembly/ExtractionUnitStrategy {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/PerTurnUnits$Companion;
+	public static final field DEFAULT_EARLIER_CHARS I
+	public static final field DEFAULT_TURNS_BEFORE I
+	public fun <init> ()V
+	public fun <init> (IILcom/embabel/dice/proposition/extraction/assembly/TurnReader;)V
+	public synthetic fun <init> (IILcom/embabel/dice/proposition/extraction/assembly/TurnReader;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public final fun copy (IILcom/embabel/dice/proposition/extraction/assembly/TurnReader;)Lcom/embabel/dice/proposition/extraction/assembly/PerTurnUnits;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/PerTurnUnits;IILcom/embabel/dice/proposition/extraction/assembly/TurnReader;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/PerTurnUnits;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEarlierChars ()I
+	public final fun getReader ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public final fun getTurnsBefore ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+	public fun units (Lcom/embabel/agent/rag/model/Chunk;)Ljava/util/List;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/PerTurnUnits$Companion {
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/PropositionCheck {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/PropositionCheck$Companion;
+	public static final field GROUNDING_IN_SOURCE Lcom/embabel/dice/proposition/extraction/assembly/PropositionCheck;
+	public static final field NUMBERS_IN_SOURCE Lcom/embabel/dice/proposition/extraction/assembly/PropositionCheck;
+	public abstract fun check (Lcom/embabel/dice/proposition/SuggestedProposition;Lcom/embabel/dice/proposition/extraction/assembly/ExtractionUnit;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/PropositionCheck$Companion {
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/PropositionVerdict {
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Dropped : com/embabel/dice/proposition/extraction/assembly/PropositionVerdict {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Dropped;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Dropped;Ljava/lang/String;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Dropped;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Kept : com/embabel/dice/proposition/extraction/assembly/PropositionVerdict {
+	public fun <init> (Lcom/embabel/dice/proposition/SuggestedProposition;)V
+	public final fun component1 ()Lcom/embabel/dice/proposition/SuggestedProposition;
+	public final fun copy (Lcom/embabel/dice/proposition/SuggestedProposition;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Kept;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Kept;Lcom/embabel/dice/proposition/SuggestedProposition;ILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/PropositionVerdict$Kept;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getProposition ()Lcom/embabel/dice/proposition/SuggestedProposition;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/Turn {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Lcom/embabel/dice/proposition/extraction/assembly/Turn;
+	public static synthetic fun copy$default (Lcom/embabel/dice/proposition/extraction/assembly/Turn;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcom/embabel/dice/proposition/extraction/assembly/Turn;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContextOnly ()Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getSpeaker ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/embabel/dice/proposition/extraction/assembly/TurnReader {
+	public static final field Companion Lcom/embabel/dice/proposition/extraction/assembly/TurnReader$Companion;
+	public static fun getDEFAULT ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public static fun getMARKERS ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public static fun getMETADATA ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public fun orElse (Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;)Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public abstract fun turns (Lcom/embabel/agent/rag/model/Chunk;)Ljava/util/List;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/TurnReader$Companion {
+	public final fun getDEFAULT ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public final fun getMARKERS ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+	public final fun getMETADATA ()Lcom/embabel/dice/proposition/extraction/assembly/TurnReader;
+}
+
+public final class com/embabel/dice/proposition/extraction/assembly/UnsupportedExtractionAssemblyException : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;)V
+	public final fun getAssembly ()Ljava/lang/String;
+	public final fun getMissing ()Ljava/util/Set;
+	public final fun getModel ()Ljava/lang/String;
 }
 
 public final class com/embabel/dice/proposition/gate/GateApplier {

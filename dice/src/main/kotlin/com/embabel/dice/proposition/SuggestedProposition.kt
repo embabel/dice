@@ -17,6 +17,7 @@ package com.embabel.dice.proposition
 
 import com.embabel.agent.core.ContextId
 import com.embabel.common.core.types.ZeroToOne
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
 
 /**
@@ -71,6 +72,11 @@ data class SuggestedMention(
  * @property decay How quickly this information becomes stale (0.0-1.0)
  * @property importance How much this fact matters to remember (0.0-1.0)
  * @property reasoning LLM's explanation for extracting this
+ * @property metadata What the extractor, not the model, records about where this came from, such as the
+ *   turn of a conversation it was extracted from (see
+ *   [com.embabel.dice.proposition.extraction.assembly.ExtractionUnit.provenance]). It becomes the
+ *   [Proposition.metadata] of the proposition made from this. Never read from the model's answer, and not
+ *   in the schema the model is given.
  */
 data class SuggestedProposition(
     @param:JsonPropertyDescription("The factual statement in natural language (e.g., 'Jim is an expert in GOAP')")
@@ -93,7 +99,23 @@ data class SuggestedProposition(
     // sites — the sole producer of SuggestedProposition today —
     // source-tagged without code changes elsewhere.
     override val source: String = "propose_facts",
+    @field:JsonIgnore
+    @get:JsonIgnore
+    val metadata: Map<String, Any> = emptyMap(),
 ) : Suggestion {
+
+    /** The constructor as it was before [metadata], kept so code compiled against it still links. */
+    constructor(
+        text: String,
+        mentions: List<SuggestedMention>,
+        confidence: ZeroToOne,
+        decay: ZeroToOne,
+        importance: ZeroToOne,
+        reasoning: String,
+        grounding: List<String>,
+        source: String,
+    ) : this(text, mentions, confidence, decay, importance, reasoning, grounding, source, emptyMap())
+
     /**
      * Convert to a Proposition with the given chunk grounding.
      * Entity resolution happens separately.
@@ -108,6 +130,7 @@ data class SuggestedProposition(
             importance = importance.coerceIn(0.0, 1.0),
             reasoning = reasoning.ifBlank { null },
             grounding = chunkIds,
+            metadata = metadata,
         )
 }
 

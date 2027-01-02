@@ -102,6 +102,7 @@ The `dice` module is organized by responsibility:
 |---|---|
 | `com.embabel.dice.proposition` | `Proposition` (the core domain type), `PropositionStore`, `PropositionRepository`, `PropositionQuery`, `DecayManager`, `DecaySweeper`, capability fragment interfaces (`VectorSearchCapable`, `GraphTraversalCapable`, `TemporalQueryCapable`) |
 | `com.embabel.dice.proposition.extraction` | `PropositionExtractor` SPI, `LlmPropositionExtractor` |
+| `com.embabel.dice.proposition.extraction.assembly` | The strategies `LlmPropositionExtractor` is assembled from (`ExtractionAssembly`, `DEFAULT` and `SMALL_MODEL`): units and turns, format, output language, proposition checks, model-option tuning, requirements |
 | `com.embabel.dice.proposition.revision` | `PropositionReviser` SPI, `LlmPropositionReviser` |
 | `com.embabel.dice.proposition.store` | In-memory and JSON-file implementations of `PropositionRepository` and `DecayManager` |
 | `com.embabel.dice.proposition.gate` | Admission gates that route pipeline output before persistence (`ExtractionGate`, `ExtractionGatePipeline`, `StandardGates`, `EvidenceFloorGate`) |

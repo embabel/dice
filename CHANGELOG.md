@@ -265,6 +265,31 @@ and the consumer PRs that deliver it).
 
 ### Added
 
+- Extraction assemblies. `LlmPropositionExtractor` is now assembled from strategies, in
+  `com.embabel.dice.proposition.extraction.assembly`: how a chunk is split into calls
+  (`ExtractionUnitStrategy`: whole chunk, or per turn with the turns before it), the format (prompt,
+  answer schema and reader together, `ExtractionFormat`), the output language (`OutputLanguage`),
+  post-extraction checks (`PropositionCheck`: `GroundingInSource`, which needs a grounding to be a
+  whole run of the source's words, so a quote found only inside a longer word, such as "turn" in
+  "return", is dropped in scripts that space their words (Latin, Cyrillic, Greek, Armenian,
+  Georgian), while other scripts, such as Chinese, Thai, Korean or Arabic, are matched anywhere; and
+  `NumbersInSource`, which compares numbers, decimals and times by value) and model-option
+  tuning (`ExtractionLlmTuning`). `ExtractionAssembly.DEFAULT` is how Dice has always extracted;
+  `ExtractionAssembly.SMALL_MODEL` is for small local models and requires native structured output
+  (`requireSupportedBy` fails clearly when the model's service lacks it). `withAssembly` and
+  `withDroppedListener` set them on an extractor. With Spring Boot, `embabel.dice.extraction.assembly`
+  picks one and `PropositionExtractionAutoConfiguration` builds each strategy as a replaceable bean.
+  A per-turn extraction skips turns marked `Turn.contextOnly` (shown for sense only) and records
+  the turn each proposition came from in its metadata (`dice.turn.index`, and `dice.turn.id` when
+  the turn has an id), which `toProposition` carries onto the `Proposition`; for this
+  `SuggestedProposition` gains `metadata`, never read from the model's answer. When one turn's call
+  fails, only that turn's propositions are lost (logged as a warning); a chunk whose every call fails
+  throws the first failure.
+  The new types are `@ApiStatus.Experimental`. **Compatibility: additive.** The default extractor
+  sends the same call and prompt as before. `LlmPropositionExtractor` and `TemplateModel` gain
+  constructor parameters with defaults (as does `SuggestedProposition`); their previous constructors are kept, so Java and compiled
+  callers still link, but Kotlin code calling `copy` or the defaulted constructor recompiles.
+
 - `LlmCandidateBakeoff.withRetryableFailure`, `VectorCandidateSearcher.withRetryableFailure` and
   `AgenticCandidateSearcher.withRetryableFailure` let an application say which failures mean "try
   again later" rather than "no match" (#275). Before, every failed LLM call in the bakeoff or the
