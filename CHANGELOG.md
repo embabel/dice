@@ -10,6 +10,16 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- Filtered vector search on the Drivine store now selects the propositions that
+  match the query first, then returns the nearest `topK` of those. It used to ask
+  the vector index for the nearest `topK` of every proposition and then drop the
+  ones that failed the filter, so closer propositions in another context could
+  fill `topK` and hide a match. The same starvation happened on the live-decay
+  path, which used the default search-then-filter implementation. The filtered
+  scan is exact over the propositions the query keeps. Unfiltered search still
+  uses the vector index. **Compatibility: behavioral.** A filtered search whose
+  eligible hits sat outside the global nearest `topK` now returns those hits.
+
 - Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
   `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned
   and unpinned propositions together. A node with no `pinned` property counts as

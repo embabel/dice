@@ -1212,25 +1212,59 @@ class DrivinePropositionRepository(
         return results
     }
 
+    /**
+     * Filtered similarity search. Eligible propositions are selected first, then the nearest
+     * [TextSimilaritySearchRequest.topK] of those are returned. A global nearest-K cut followed
+     * by the filter would drop a match whenever closer propositions outside the filter filled K.
+     *
+     * The scan is exact over the propositions the filter keeps. `PropositionQuery.limit` is not
+     * applied: the cut is [TextSimilaritySearchRequest.topK], after ranking by similarity.
+     */
     @Transactional(readOnly = true)
     override fun findSimilarWithScores(
         textSimilaritySearchRequest: TextSimilaritySearchRequest,
         query: PropositionQuery,
-    ): List<SimilarityResult<Proposition>> {
-        // Non-default decay can't push onto the materialised column; the interface default
-        // (vector ∩ query()) routes the filter through query()'s live-decay fallback.
-        if (needsLiveDecay(query)) {
-            return readSnapshot.read {
-                super<PropositionRepository>.findSimilarWithScores(textSimilaritySearchRequest, query)
+    ): List<SimilarityResult<Proposition>> = readSnapshot.read {
+        val liveDecay = needsLiveDecay(query)
+        val views = graphObjectManager.loadAll<PropositionView> {
+            where {
+                // Same guard as findAll: a stub `:Proposition` with no contextId fails hydration of
+                // the whole load.
+                proposition.contextId.isNotNull()
+                applyFilters(query, includeEffectiveConfidence = !liveDecay)
             }
         }
-        val vector = embeddingService.embed(textSimilaritySearchRequest.query).toList()
-        val threshold = textSimilaritySearchRequest.similarityThreshold.takeIf { it > 0.0 }?.let(::toEngineScore)
-        return readScoredPropositions {
-            graphObjectManager.loadNearest<PropositionView>(vector, textSimilaritySearchRequest.topK, threshold) {
-                where { applyFilters(query, includeEffectiveConfidence = true) }
+        if (views.isEmpty()) return@read emptyList()
+
+        val asOf = query.effectiveConfidenceAsOf ?: Instant.now()
+        val propositions = persistenceManager.readPropositions(views).associateBy { it.id }
+        val queryEmbedding = embeddingService.embed(textSimilaritySearchRequest.query)
+        val threshold = textSimilaritySearchRequest.similarityThreshold
+
+        val hits = views.mapNotNull { view ->
+            val proposition = propositions[view.proposition.id] ?: return@mapNotNull null
+            if (liveDecay) {
+                query.minEffectiveConfidence?.let { min ->
+                    if (proposition.effectiveConfidenceAt(asOf, query.decayK) < min) return@mapNotNull null
+                }
+                query.belowEffectiveConfidence?.let { max ->
+                    if (proposition.effectiveConfidenceAt(asOf, query.decayK) >= max) return@mapNotNull null
+                }
             }
+            val embedding = view.proposition.embedding ?: return@mapNotNull null
+            if (embedding.size != queryEmbedding.size || embedding.all { it == 0f }) return@mapNotNull null
+            val score = cosineSimilarity(queryEmbedding, embedding)
+            if (threshold > 0.0 && score < threshold) return@mapNotNull null
+            SimilarityResult(match = proposition, score = score)
         }
+            .sortedWith(compareByDescending<SimilarityResult<Proposition>> { it.score }.thenBy { it.match.id })
+            .take(textSimilaritySearchRequest.topK)
+
+        logger.debug(
+            "findSimilarWithScores+query: {} eligible -> {} hit(s) (topK={}, threshold={})",
+            views.size, hits.size, textSimilaritySearchRequest.topK, threshold,
+        )
+        hits
     }
 
     /**
@@ -1295,9 +1329,22 @@ class DrivinePropositionRepository(
      * Converts a raw-cosine similarity threshold to the engine-normalized scale Drivine's
      * `loadNearest` gates on, so a caller-supplied threshold (always raw cosine here) means the same
      * thing whether it's applied by us (as in [findClusters]) or by the index itself (as in
-     * [findSimilarWithScores]). Inverse of [toRawCosine].
+     * unfiltered [findSimilarWithScores]). Inverse of [toRawCosine].
      */
     private fun toEngineScore(rawCosineThreshold: Double): Double = (1.0 + rawCosineThreshold) / 2.0
+
+    private fun cosineSimilarity(a: FloatArray, b: List<Float>): Double {
+        var dotProduct = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for (i in a.indices) {
+            dotProduct += a[i] * b[i]
+            normA += a[i] * a[i]
+            normB += b[i] * b[i]
+        }
+        val denominator = kotlin.math.sqrt(normA) * kotlin.math.sqrt(normB)
+        return if (denominator == 0.0) 0.0 else dotProduct / denominator
+    }
 
     /**
      * DELETE_ORPHAN (not DELETE_ALL) so shared `:Source` nodes survive unless this was their last
