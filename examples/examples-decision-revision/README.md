@@ -34,7 +34,7 @@ to verify its structure, as the other examples do.
 | Plug in a reviser | `RevisionMemory.propositionPipeline` | `PropositionPipeline.withRevision` with `DecisionReviser` and the in-memory fact store. |
 | Find candidates | `DecisionReviser.revise` | `PropositionQuery` for active facts in the same context that name one of the new fact's resolved entities. The store has no embedder, so there is no similarity search. A fact with no resolved entity has no candidates. |
 | Ask the decision | `DecisionReviser.revise` | One choice per candidate (duplicate, reinforces, contradicts, unrelated), asked once through `ai.decisions().byRole("dice-revision")`. No candidates means no call. |
-| Revise | `DecisionReviser.revise` | The first candidate that is not unrelated is merged, reinforced or contradicted with the built-in reviser's arithmetic, built with `absorbEvidence` and `toDraft()`. A pinned fact is never contradicted down. |
+| Revise | `DecisionReviser.revise` | The first candidate that is not unrelated is merged, reinforced or contradicted, built with `absorbEvidence` and `toDraft()`. Merge and contradiction use the built-in reviser's arithmetic. The built-in reviser never reinforces: it stores a similar fact as new, so the reinforce arithmetic is this example's own. A pinned fact is never contradicted down. |
 | Fail safe | `DecisionReviser.revise` | A failed decision, or any answer that is not one of the four options, stores the fact as new and logs a warning naming it. No stored fact changes. |
 | Store | `RevisionDesk.tell` | `processText` returns unsaved results, and `PersistUnitWriter.inMemory` stores them as one unit. |
 

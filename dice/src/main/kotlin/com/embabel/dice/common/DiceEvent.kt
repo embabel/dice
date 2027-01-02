@@ -84,7 +84,9 @@ data class PropositionMerged @JvmOverloads constructor(
 ) : DiceEvent
 
 /**
- * A similar proposition came in and reinforced one we already trusted, strengthening it.
+ * A new proposition reinforced one we already trusted, strengthening it. It follows a
+ * [com.embabel.dice.proposition.revision.RevisionResult.Reinforced], which `LlmPropositionReviser`
+ * never returns: it stores a similar proposition as new. A custom reviser may.
  *
  * @property original The proposition that already existed.
  * @property revised The strengthened result.

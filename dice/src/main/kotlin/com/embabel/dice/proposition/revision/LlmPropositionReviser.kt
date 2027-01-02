@@ -56,20 +56,31 @@ internal data class PendingClassification(
  *     .withClassifyLlm(cheaperLlmOptions)  // optional: cheaper model for classification
  * ```
  *
- * A new proposition reinforces a stored one only when it brings evidence the stored one does not
- * hold. When the stored proposition already holds all of its grounding, provenance entries and
- * source ids, the result is still [RevisionResult.Merged] or [RevisionResult.Reinforced]. Its
- * `revised` is the stored proposition unchanged, and no trust score is computed. A proposition
- * that names no source counts as new evidence, unless it has the stored proposition's own id.
- * Without provenance entries, the grounding ids alone identify the source.
+ * Only the same claim folds into a stored proposition: the same words, an embedding score at or
+ * above [autoMergeThreshold], or an IDENTICAL answer from the classifier. Before any fold, [FoldGuard]
+ * checks that the two name the same entities, numbers and dates and agree on negation; any
+ * difference keeps them apart. A SIMILAR answer is a different claim on the same topic ("The meeting
+ * moved to Tuesday" and "The meeting is on Monday"): the new proposition is stored as
+ * [RevisionResult.New], with the ids of the similar stored propositions under
+ * [DiceMetadataKeys.SIMILAR_TO], and the stored ones are left unchanged. An IDENTICAL answer the guard
+ * refuses is linked the same way.
+ *
+ * A merge reinforces the stored proposition only when the new one brings evidence the stored one
+ * does not hold. When the stored proposition already holds all of its grounding, provenance entries
+ * and source ids, the result is still [RevisionResult.Merged]. Its `revised` is the stored
+ * proposition unchanged, and no trust score is computed. A proposition that names no source counts
+ * as new evidence, unless it has the stored proposition's own id. Without provenance entries, the
+ * grounding ids alone identify the source.
  *
  * @param llmOptions LLM configuration
  * @param ai AI service for LLM calls
  * @param topK Number of similar propositions to retrieve for classification
  * @param similarityThreshold Minimum similarity threshold - skip LLM if no candidates above this
- * @param minSimilarityForReinforce Minimum LLM-reported similarity to accept SIMILAR classification (default 0.7)
+ * @param minSimilarityForReinforce Minimum LLM-reported similarity for a SIMILAR answer to be linked under
+ *   [DiceMetadataKeys.SIMILAR_TO] (default 0.7). A SIMILAR answer never reinforces; below this it is ignored.
  * @param decayK Decay constant for time-based confidence reduction
- * @param autoMergeThreshold Embedding similarity at or above which propositions are auto-merged without LLM. Set to 1.1 to disable.
+ * @param autoMergeThreshold Embedding similarity at or above which propositions are auto-merged without LLM, when
+ *   [FoldGuard] allows it. Set to 1.1 to disable.
  * @param classifyBatchSize Maximum number of propositions to classify in a single LLM call
  * @param entityOverlapFilter When true, candidates that share no entity mentions with the new proposition are
  *   filtered out before LLM classification. This eliminates UNRELATED candidates cheaply via set intersection
@@ -117,13 +128,6 @@ data class LlmPropositionReviser(
 
     private val logger = LoggerFactory.getLogger(LlmPropositionReviser::class.java)
 
-    /** A similar proposition gives a small confidence lift, capped at 0.95, and slower decay. */
-    private val similarRule = ReinforcementRule(
-        confidence = { existing, new -> (existing.confidence + new.confidence * 0.1).coerceAtMost(0.95) },
-        decayFactor = 0.85,
-        touchLastAccessed = true,
-    )
-
     /** An identical proposition gives a larger confidence lift, capped at 0.99, and slower decay still. */
     private val identicalRule = ReinforcementRule(
         confidence = { existing, new -> (existing.confidence + new.confidence * 0.3).coerceAtMost(0.99) },
@@ -161,9 +165,10 @@ data class LlmPropositionReviser(
         copy(similarityThreshold = threshold)
 
     /**
-     * Set the minimum similarity score for SIMILAR classifications to be accepted.
-     * If the LLM classifies as SIMILAR but with a score below this threshold,
-     * the classification is treated as UNRELATED.
+     * Set the minimum similarity score for a SIMILAR classification to be linked. A SIMILAR answer
+     * never reinforces the stored proposition: at or above this score the new proposition is stored
+     * with the stored one's id under [DiceMetadataKeys.SIMILAR_TO]; below it the answer is treated
+     * as UNRELATED.
      */
     fun withMinSimilarityForReinforce(threshold: Double): LlmPropositionReviser =
         copy(minSimilarityForReinforce = threshold)
@@ -176,7 +181,8 @@ data class LlmPropositionReviser(
 
     /**
      * Set the auto-merge threshold. Embedding similarity at or above this
-     * value causes automatic merging without an LLM call. Set to 1.1 to disable.
+     * value causes automatic merging without an LLM call, when [FoldGuard] allows it;
+     * otherwise the candidate goes to the classifier. Set to 1.1 to disable.
      */
     fun withAutoMergeThreshold(threshold: Double): LlmPropositionReviser =
         copy(autoMergeThreshold = threshold)
@@ -273,9 +279,13 @@ data class LlmPropositionReviser(
         propositions: List<Proposition>,
         repository: PropositionRepository,
     ): List<RevisionResult> {
-        // 1. Canonical text dedup within the batch
-        val seen = mutableSetOf<String>()
-        val deduped = propositions.filter { seen.add(canonicalize(it.text)) }
+        // 1. Canonical text dedup within the batch. A later proposition is dropped only when an
+        // earlier one with the same canonical text passes the fold guard against it.
+        val kept = mutableMapOf<String, MutableList<Proposition>>()
+        val deduped = propositions.filter { p ->
+            val sameWords = kept.getOrPut(canonicalize(p.text)) { mutableListOf() }
+            if (sameWords.any { FoldGuard.allowsFold(it, p) }) false else sameWords.add(p)
+        }
         val dropped = propositions.size - deduped.size
         if (dropped > 0) {
             logger.info("Batch dedup: dropped {} of {} propositions with identical canonical text", dropped, propositions.size)
@@ -330,7 +340,9 @@ data class LlmPropositionReviser(
                 statuses = setOf(PropositionStatus.ACTIVE),
             )
         )
-        val canonicalMatch = contextProps.find { canonicalize(it.text) == newCanonical }
+        val canonicalMatch = contextProps.find {
+            canonicalize(it.text) == newCanonical && guardAllowsFold(it, newProposition)
+        }
         if (canonicalMatch != null) {
             val original = repository.findById(canonicalMatch.id) ?: canonicalMatch
             val merged = mergePropositions(original, newProposition)
@@ -363,8 +375,13 @@ data class LlmPropositionReviser(
 
         // Fast path 3: auto-merge at high embedding similarity
         val topCandidate = similarWithScores.first()
-        if (topCandidate.score >= autoMergeThreshold) {
-            val original = repository.findById(topCandidate.match.id) ?: topCandidate.match
+        val autoMergeTarget = if (topCandidate.score >= autoMergeThreshold) {
+            repository.findById(topCandidate.match.id) ?: topCandidate.match
+        } else {
+            null
+        }
+        if (autoMergeTarget != null && guardAllowsFold(autoMergeTarget, newProposition)) {
+            val original = autoMergeTarget
             val merged = mergePropositions(original, newProposition)
             logger.debug(
                 "Auto-merge (embedding score {} >= {}): {}",
@@ -531,12 +548,22 @@ data class LlmPropositionReviser(
         } else {
             candidateClassifications
         }
-        val identical = classified.find { it.relation == PropositionRelation.IDENTICAL }
+        // An IDENTICAL answer folds only when the fold guard agrees. One it refuses names a
+        // different claim on the same topic, and is linked like a SIMILAR answer.
+        val (identicals, refusedIdenticals) = classified
+            .filter { it.relation == PropositionRelation.IDENTICAL }
+            .map { (repository.findById(it.proposition.id) ?: it.proposition) to it }
+            .partition { (stored, _) -> guardAllowsFold(stored, newProposition) }
+        val identical = identicals.firstOrNull()?.first
         val contradictory = classified.find { it.relation == PropositionRelation.CONTRADICTORY }
         val generalizes = classified.filter { it.relation == PropositionRelation.GENERALIZES }
-        val mostSimilar = classified
-            .filter { it.relation == PropositionRelation.SIMILAR && it.similarity >= minSimilarityForReinforce }
-            .maxByOrNull { it.similarity }
+        val similar = (
+            classified.filter { it.relation == PropositionRelation.SIMILAR && it.similarity >= minSimilarityForReinforce } +
+                refusedIdenticals.map { it.second }
+            )
+            .sortedByDescending { it.similarity }
+            .map { it.proposition.id }
+            .distinct()
 
         // Log rejected SIMILAR classifications for debugging
         val rejectedSimilar = classified.filter {
@@ -553,8 +580,7 @@ data class LlmPropositionReviser(
 
         return when {
             identical != null -> {
-                val original = repository.findById(identical.proposition.id)
-                    ?: identical.proposition
+                val original = identical
                 val merged = mergePropositions(original, newProposition)
                 logger.debug("Merged: {} + {} -> {}", original.text, newProposition.text, merged.text)
                 RevisionResult.Merged(original, scoreUnlessUnchanged(original, merged))
@@ -610,12 +636,10 @@ data class LlmPropositionReviser(
                 RevisionResult.Generalized(scoreAndCache(newProposition), generalizedProps)
             }
 
-            mostSimilar != null -> {
-                val original = repository.findById(mostSimilar.proposition.id)
-                    ?: mostSimilar.proposition
-                val revised = reinforceProposition(original, newProposition)
-                logger.debug("Reinforced: {} -> {}", original.text, revised.text)
-                RevisionResult.Reinforced(original, scoreUnlessUnchanged(original, revised))
+            similar.isNotEmpty() -> {
+                // A similar claim is a different claim: keep both and link the new one to them.
+                logger.debug("New proposition similar to {}: {}", similar.map { it.take(8) }, newProposition.text)
+                RevisionResult.New(scoreAndCache(linkedToSimilar(newProposition, similar)))
             }
 
             else -> {
@@ -688,16 +712,24 @@ data class LlmPropositionReviser(
      */
     internal fun hasEntityOverlap(a: Proposition, b: Proposition): Boolean {
         if (a.mentions.isEmpty() || b.mentions.isEmpty()) return true
-        for (mentionA in a.mentions) {
-            for (mentionB in b.mentions) {
-                if (mentionA.resolvedId != null && mentionB.resolvedId != null) {
-                    if (mentionA.resolvedId == mentionB.resolvedId) return true
-                } else if (mentionA.span.equals(mentionB.span, ignoreCase = true)) {
-                    return true
-                }
-            }
-        }
+        return a.mentions.any { mentionA -> b.mentions.any { FoldGuard.sameEntity(mentionA, it) } }
+    }
+
+    /**
+     * Whether [new] may fold into [stored], logging what tells them apart when it may not.
+     */
+    private fun guardAllowsFold(stored: Proposition, new: Proposition): Boolean {
+        val reason = FoldGuard.reasonAgainst(stored, new) ?: return true
+        logger.debug("Fold refused ({}): {} vs stored {}", reason, new.text.take(60), stored.text.take(60))
         return false
+    }
+
+    /**
+     * [new] with [similarIds] added to the ids it already lists under [DiceMetadataKeys.SIMILAR_TO].
+     */
+    private fun linkedToSimilar(new: Proposition, similarIds: List<String>): Proposition {
+        val already = (new.metadata[DiceMetadataKeys.SIMILAR_TO] as? List<*>)?.filterIsInstance<String>().orEmpty()
+        return new.withMetadataValue(DiceMetadataKeys.SIMILAR_TO, (already + similarIds).distinct())
     }
 
     private fun parseRelation(relation: String): PropositionRelation =
@@ -722,18 +754,4 @@ data class LlmPropositionReviser(
      */
     private fun mergePropositions(existing: Proposition, new: Proposition): Proposition =
         reinforce(existing, new, identicalRule)
-
-    /**
-     * Reinforces the stored proposition with a similar one. Confidence rises by one tenth of the
-     * new proposition's confidence up to 0.95 and never falls. Decay is multiplied by 0.85. The new
-     * proposition's grounding, provenance entries and source ids are folded in and the reinforce
-     * count goes up by one. The stored text is kept. When the stored proposition already holds all
-     * of the new one's evidence it is returned unchanged.
-     *
-     * @param existing the stored proposition
-     * @param new the similar proposition
-     * @return the reinforced copy of [existing], or [existing] itself when nothing new arrives
-     */
-    private fun reinforceProposition(existing: Proposition, new: Proposition): Proposition =
-        reinforce(existing, new, similarRule)
 }

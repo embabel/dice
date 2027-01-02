@@ -50,7 +50,7 @@ What triggers each transition:
 - **STALE → QUARANTINED**: `DriftSweepCapable.sweep` (default `PropositionStoreDriftSweep`), run by `DriftCheckRunner` when schema drift is detected, evaluated with `DriftQuarantinePolicy`.
 - **CONTRADICTED → QUARANTINED**: `DriftSweepCapable.sweep` (default `PropositionStoreDriftSweep`), run by `DriftCheckRunner` when schema drift is detected, evaluated with `DriftQuarantinePolicy`.
 - **SUPERSEDED → QUARANTINED**: `DriftSweepCapable.sweep` (default `PropositionStoreDriftSweep`), run by `DriftCheckRunner` when schema drift is detected, evaluated with `DriftQuarantinePolicy`.
-- **STALE → ACTIVE**: the same `DecayStatusPolicy.evaluate` call, when a proposition's decayed utility recovers back above `recoveryThreshold`. The reviser itself never flips status — `reinforceProposition` raises confidence, folds in the new evidence and resets the decay clock, which is what lets the next sweep's utility calculation cross back over the threshold.
+- **STALE → ACTIVE**: the same `DecayStatusPolicy.evaluate` call, when a proposition's decayed utility recovers back above `recoveryThreshold`. The reviser itself never flips status — a merge raises confidence, folds in the new evidence and resets the decay clock, which is what lets the next sweep's utility calculation cross back over the threshold.
 - **QUARANTINED → ACTIVE/STALE/CONTRADICTED/SUPERSEDED**: `DriftSweepCapable.releaseFromQuarantine` — operator releases the hold, restoring the status the proposition carried before quarantine (stored in `DriftQuarantineKeys.PREVIOUS_STATUS`).
 A projected proposition keeps its ACTIVE status so it stays retrievable — projection records the
 lineage on the graph side rather than moving the proposition off ACTIVE. `PROMOTED` is a reserved
@@ -127,9 +127,18 @@ DICE separates two things: working out how a new proposition relates to what's a
 naming *what kind* of clash it is when they conflict.
 
 The reviser does the first. When a proposition arrives, it classifies the relationship to the
-existing facts and acts on it — merging an identical fact, reinforcing a similar one, demoting the
-existing fact when the two contradict (its confidence is cut and its status set to contradicted),
-recording a generalization, or storing an unrelated fact as new.
+existing facts and acts on it — merging an identical fact, storing a similar one as a separate fact
+linked to it, demoting the existing fact when the two contradict (its confidence is cut and its
+status set to contradicted), recording a generalization, or storing an unrelated fact as new.
+
+Only the same claim folds into a stored one, because a fold can't be undone and the evidence for one
+claim would then support another. "Alice will send the contract on Friday" and "Alice sent the
+contract" are on the same topic, but folding one into the other loses the open matter. So a similar
+answer keeps both: the new proposition lists the similar ones' ids under
+`DiceMetadataKeys.SIMILAR_TO`, and a reader can gather them from there. A merge happens on the same
+words, a high embedding score or an identical answer, and even then only when a cheap lexical check
+finds the same entities, numbers and dates and the same negation in both. Any difference keeps them
+apart; an identical answer that fails the check is linked like a similar one.
 
 ```mermaid
 sequenceDiagram
@@ -141,10 +150,10 @@ sequenceDiagram
     Reviser->>Store: find candidate matches
     Store-->>Reviser: closest existing propositions
     Reviser->>Reviser: classify the relationship
-    alt identical
+    alt identical, same entities, numbers, dates and negation
         Reviser->>Store: merge into the existing fact
-    else similar enough
-        Reviser->>Store: reinforce the existing fact
+    else similar
+        Reviser->>Store: store as a separate fact, linked to the existing one
     else contradictory
         Reviser->>Store: demote the existing fact (cut confidence, mark CONTRADICTED)
         Note over Reviser: a conflict detector labels the kind —<br/>revision / contradiction / world progression

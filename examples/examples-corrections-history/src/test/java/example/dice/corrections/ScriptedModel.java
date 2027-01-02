@@ -48,7 +48,7 @@ class ScriptedModel {
                 .whenPromptContains("Text: \"Acme moved to the Basic plan\"", recording("classify-7-contradictory"))
                 .whenPromptContains("Text: \"Acme's invoices are paid monthly\"", recording("classify-6-contradictory"))
                 .whenPromptContains("Text: \"Acme is a paying customer\"", recording("classify-4-generalizes"))
-                .whenPromptContains("Text: \"Acme pays for the Pro plan\"", recording("classify-3-similar"))
+                .whenPromptContains("Text: \"Acme pays for the Pro plan\"", recording("classify-3-identical"))
                 .whenPromptContains("Acme is on the Pro plan", recording("extract-1-pro"))
                 .whenPromptContains("pays for the Pro plan", recording("extract-3-pays-pro"))
                 .whenPromptContains("a paying customer", recording("extract-4-paying"))

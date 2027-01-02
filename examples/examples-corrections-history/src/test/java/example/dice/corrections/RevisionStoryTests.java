@@ -99,15 +99,15 @@ class RevisionStoryTests {
 
     @Test
     @Order(3)
-    void reinforcesTheStoredClaimWhenBillingBacksItUp() {
+    void mergesIntoTheStoredClaimWhenBillingBacksItUp() {
 
         var result = tell(3, SourceAuthority.BILLING, "invoice-3", PAYS_FOR_PRO);
 
-        assertThat(result).isInstanceOfSatisfying(RevisionResult.Reinforced.class, reinforced -> {
-            assertThat(reinforced.getOriginal().getText()).isEqualTo(PRO);
-            // Reinforcement keeps the stored wording. The billing sentence is never stored.
-            assertThat(reinforced.getRevised().getText()).isEqualTo(PRO);
-            assertThat(reinforced.getRevised().getGrounding()).contains("invoice-3");
+        assertThat(result).isInstanceOfSatisfying(RevisionResult.Merged.class, merged -> {
+            assertThat(merged.getOriginal().getText()).isEqualTo(PRO);
+            // A merge keeps the stored wording. The billing sentence is never stored.
+            assertThat(merged.getRevised().getText()).isEqualTo(PRO);
+            assertThat(merged.getRevised().getGrounding()).contains("invoice-3");
         });
     }
 

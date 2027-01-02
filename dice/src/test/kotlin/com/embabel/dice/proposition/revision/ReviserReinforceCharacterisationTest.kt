@@ -26,8 +26,8 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 
 /**
- * Pins what the reviser's reinforce and merge paths return. Drives the SIMILAR and IDENTICAL
- * branches of classifiedToResult directly, so no model call is made.
+ * Pins what the reviser's merge path returns, and that a SIMILAR answer folds nothing. Drives the
+ * SIMILAR and IDENTICAL branches of classifiedToResult directly, so no model call is made.
  */
 class ReviserReinforceCharacterisationTest {
 
@@ -75,15 +75,12 @@ class ReviserReinforceCharacterisationTest {
         provenance = listOf(pA, pB),
     )
 
-    private fun reinforce(existing: Proposition, incoming: Proposition): RevisionResult =
+    private fun similar(existing: Proposition, incoming: Proposition): RevisionResult =
         LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk()).classifiedToResult(
             incoming,
             listOf(ClassifiedProposition(existing, PropositionRelation.SIMILAR, 0.9, "Related")),
             InMemoryPropositionRepository(),
         )
-
-    private fun revisedFrom(existing: Proposition, incoming: Proposition): Proposition =
-        (reinforce(existing, incoming) as RevisionResult.Reinforced).revised
 
     private fun mergedFrom(existing: Proposition, incoming: Proposition): Proposition =
         (LlmPropositionReviser(llmOptions = io.mockk.mockk(), ai = io.mockk.mockk()).classifiedToResult(
@@ -125,46 +122,22 @@ class ReviserReinforceCharacterisationTest {
         !stamp.isBefore(before) && !stamp.isAfter(after)
 
     @Test
-    fun `R-E1 confidence adds a tenth of the new confidence`() {
-        val revised = revisedFrom(existing(), incoming())
-        assertEquals(0.68, revised.confidence, 1e-9)
-    }
-
-    @Test
-    fun `R-E2 confidence is capped at 0_95`() {
-        val revised = revisedFrom(existing(confidence = 0.9), incoming(confidence = 0.9))
-        assertEquals(0.95, revised.confidence, 1e-9)
-    }
-
-    @Test
-    fun `R-E3 confidence above the cap is left where it is`() {
-        val revised = revisedFrom(existing(confidence = 0.98), incoming(confidence = 0.5))
-        assertEquals(0.98, revised.confidence, 1e-9)
-    }
-
-    @Test
-    fun `R-E4 decay is slowed to 85 percent`() {
-        val revised = revisedFrom(existing(), incoming())
-        assertEquals(0.17, revised.decay, 1e-9)
-    }
-
-    @Test
     fun `R-E5 grounding and provenance are unioned without duplicates in order`() {
-        val revised = revisedFrom(existing(), incoming())
+        val revised = mergedFrom(existing(), incoming())
         assertEquals(listOf("g1", "g2", "g3"), revised.grounding)
         assertEquals(listOf(pA, pB), revised.provenanceEntries)
     }
 
     @Test
     fun `R-E6 reinforce count goes up by one`() {
-        val revised = revisedFrom(existing(), incoming())
+        val revised = mergedFrom(existing(), incoming())
         assertEquals(3, revised.reinforceCount)
     }
 
     @Test
     fun `R-E7 content revised and last accessed are stamped now`() {
         val before = Instant.now()
-        val revised = revisedFrom(existing(), incoming())
+        val revised = mergedFrom(existing(), incoming())
         val after = Instant.now()
         assertTrue(inWindow(revised.contentRevised, before, after), "contentRevised ${revised.contentRevised}")
         assertTrue(inWindow(revised.lastAccessed, before, after), "lastAccessed ${revised.lastAccessed}")
@@ -176,7 +149,7 @@ class ReviserReinforceCharacterisationTest {
     @Test
     fun `R-I1 every other field is carried over from the existing proposition`() {
         val existing = existing()
-        val revised = revisedFrom(existing, incoming())
+        val revised = mergedFrom(existing, incoming())
         assertEquals(
             existing.copy(
                 confidence = revised.confidence,
@@ -194,24 +167,26 @@ class ReviserReinforceCharacterisationTest {
     }
 
     @Test
-    fun `the reinforced proposition records its content revision`() {
-        val revised = revisedFrom(existing(), incoming())
+    fun `the merged proposition records its content revision`() {
+        val revised = mergedFrom(existing(), incoming())
         assertEquals(revised.contentRevised.toString(), revised.metadata[DiceMetadataKeys.CONTENT_REVISED])
         assertEquals(revised.contentRevised, revised.lastContentRevision)
     }
 
     @Test
-    fun `R-I2 the result is Reinforced and its original is the existing proposition`() {
+    fun `R-I2 a similar answer is new, folds nothing in and links the existing proposition`() {
         val existing = existing()
-        val result = reinforce(existing, incoming())
-        assertTrue(result is RevisionResult.Reinforced, "got $result")
-        assertEquals(existing, (result as RevisionResult.Reinforced).original)
+        val incoming = incoming()
+        val result = similar(existing, incoming)
+        assertTrue(result is RevisionResult.New, "got $result")
+        val kept = (result as RevisionResult.New).proposition
+        assertEquals(incoming.copy(metadata = mapOf(DiceMetadataKeys.SIMILAR_TO to listOf(existing.id))), kept.copy(metadataRevised = incoming.metadataRevised))
     }
 
     @Test
     fun `source ids of the new proposition are added without duplicates`() {
         val stored = existing().copy(sourceIds = listOf("s1"))
-        val revised = revisedFrom(stored, proposition("Alice codes", 0.8, sourceIds = listOf("s1", "s2")))
+        val revised = mergedFrom(stored, proposition("Alice codes", 0.8, sourceIds = listOf("s1", "s2")))
         assertEquals(listOf("s1", "s2"), revised.sourceIds)
     }
 
@@ -219,52 +194,49 @@ class ReviserReinforceCharacterisationTest {
     fun `evidence naming only the stored proposition as its source changes nothing`() {
         val stored = proposition("Alice is a developer", 0.6, grounding = listOf("g1"))
         val evidence = proposition("Alice codes", 0.8, grounding = listOf("g1"), sourceIds = listOf(stored.id))
-        for (revised in listOf(revisedFrom(stored, evidence), mergedFrom(stored, evidence))) {
-            assertEquals(emptyList<String>(), revised.sourceIds)
-            assertSame(stored, revised)
-        }
+        val revised = mergedFrom(stored, evidence)
+        assertEquals(emptyList<String>(), revised.sourceIds)
+        assertSame(stored, revised)
     }
 
     @Test
     fun `evidence whose only source is the stored proposition changes nothing without grounding or provenance`() {
         val stored = proposition("Alice is a developer", 0.6, grounding = listOf("g1"))
         val evidence = proposition("Alice codes", 0.8, sourceIds = listOf(stored.id))
-        for (revised in listOf(revisedFrom(stored, evidence), mergedFrom(stored, evidence))) {
-            assertSame(stored, revised)
-            assertEquals(stored.reinforceCount, revised.reinforceCount)
-        }
+        val revised = mergedFrom(stored, evidence)
+        assertSame(stored, revised)
+        assertEquals(stored.reinforceCount, revised.reinforceCount)
     }
 
     @Test
     fun `the stored proposition's own id is left out of its source ids`() {
         val stored = proposition("Alice is a developer", 0.6, grounding = listOf("g1"))
         val evidence = proposition("Alice codes", 0.8, grounding = listOf("g2"), sourceIds = listOf(stored.id, "q"))
-        for (revised in listOf(revisedFrom(stored, evidence), mergedFrom(stored, evidence))) {
-            assertEquals(listOf("q"), revised.sourceIds)
-            assertEquals(listOf("g1", "g2"), revised.grounding)
-            assertEquals(stored.reinforceCount + 1, revised.reinforceCount)
-        }
+        val revised = mergedFrom(stored, evidence)
+        assertEquals(listOf("q"), revised.sourceIds)
+        assertEquals(listOf("g1", "g2"), revised.grounding)
+        assertEquals(stored.reinforceCount + 1, revised.reinforceCount)
     }
 
     @Test
     fun `a proposition whose grounding and provenance are already held changes nothing`() {
         val existing = existing()
         val incoming = proposition("Alice codes", 0.8, grounding = listOf("g1"), provenance = listOf(pA))
-        assertEquals(existing, revisedFrom(existing, incoming))
+        assertEquals(existing, mergedFrom(existing, incoming))
     }
 
     @Test
     fun `a proposition with held grounding and no provenance changes nothing`() {
         val existing = existing()
         val incoming = proposition("Alice codes", 0.8, grounding = listOf("g1"))
-        assertEquals(existing, revisedFrom(existing, incoming))
+        assertEquals(existing, mergedFrom(existing, incoming))
     }
 
     @Test
     fun `a proposition that names no source still reinforces`() {
-        val revised = revisedFrom(existing(), proposition("Alice codes", 0.8))
+        val revised = mergedFrom(existing(), proposition("Alice codes", 0.8))
         assertEquals(3, revised.reinforceCount)
-        assertEquals(0.68, revised.confidence, 1e-9)
+        assertEquals(0.84, revised.confidence, 1e-9)
     }
 
     @Test
@@ -308,11 +280,11 @@ class ReviserReinforceCharacterisationTest {
     }
 
     @Test
-    fun `a replay with a trust scorer returns the stored proposition for a similar match`() {
-        val incoming = proposition("Alice codes", 0.8, grounding = listOf("g1"), provenance = listOf(pA))
-        val result = scoredResult(existing(), incoming, PropositionRelation.SIMILAR, 0.9) as RevisionResult.Reinforced
-        assertEquals(result.original, result.revised)
-        assertSame(result.original, result.revised)
+    fun `a similar answer with a trust scorer scores only the new proposition`() {
+        val existing = existing()
+        val result = scoredResult(existing, incoming(), PropositionRelation.SIMILAR, 0.9) as RevisionResult.New
+        assertEquals(0.42, result.proposition.metadata[DiceMetadataKeys.TRUST_SCORE])
+        assertNull(existing.metadata[DiceMetadataKeys.TRUST_SCORE])
     }
 
     @Test
@@ -324,8 +296,8 @@ class ReviserReinforceCharacterisationTest {
     }
 
     @Test
-    fun `a reinforcement with new evidence is still scored`() {
-        val result = scoredResult(existing(), incoming(), PropositionRelation.SIMILAR, 0.9) as RevisionResult.Reinforced
+    fun `a merge with new evidence is still scored`() {
+        val result = scoredResult(existing(), incoming(), PropositionRelation.IDENTICAL, 0.9) as RevisionResult.Merged
         assertEquals(0.42, result.revised.metadata[DiceMetadataKeys.TRUST_SCORE])
     }
 }

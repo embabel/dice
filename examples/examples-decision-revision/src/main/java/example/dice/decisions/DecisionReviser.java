@@ -48,8 +48,10 @@ import java.util.Objects;
  *
  * <p>The candidates are the active facts in the new fact's context that name one of the same
  * entities. The decision gets one choice per candidate: duplicate, reinforces, contradicts or
- * unrelated. The first candidate that is not unrelated is merged, reinforced or contradicted
- * with the same arithmetic the built-in reviser uses. If none is related, the fact is new.
+ * unrelated. The first candidate that is not unrelated is merged, reinforced or contradicted.
+ * A merge and a contradiction use the same arithmetic the built-in reviser uses. The built-in
+ * reviser never reinforces, since it stores a similar fact as new, so the reinforce arithmetic is
+ * this example's own. If none is related, the fact is new.
  *
  * <p>A decision that fails, or answers any choice with something other than one of the four
  * options, leaves every stored fact alone. The new fact is stored as new and a warning names it.

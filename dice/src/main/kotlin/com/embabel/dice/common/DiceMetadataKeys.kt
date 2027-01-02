@@ -52,4 +52,16 @@ object DiceMetadataKeys {
      * as not revised. `Proposition.lastContentRevision` reads this entry.
      */
     const val CONTENT_REVISED = "dice.content.revised"
+
+    /**
+     * The ids of stored propositions that the reviser judged similar to this one, as a list of
+     * strings, most similar first.
+     *
+     * A similar claim is a different claim on the same topic ("The meeting moved to Tuesday" and
+     * "The meeting is on Monday"), so the reviser stores it as a proposition of its own and links it
+     * here instead of folding it into the stored one. The link is written on the new proposition
+     * only; the stored ones are left unchanged. To gather a proposition's similar claims, read this
+     * entry and look the ids up.
+     */
+    const val SIMILAR_TO = "dice.revision.similarTo"
 }

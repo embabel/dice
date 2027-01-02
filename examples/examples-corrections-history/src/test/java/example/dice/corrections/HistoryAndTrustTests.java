@@ -138,7 +138,7 @@ class HistoryAndTrustTests {
 
         var pro = stored(PRO);
 
-        // First said in chat, twice, then reinforced by an invoice.
+        // First said in chat, twice, then backed up by an invoice.
         assertThat(sourcesOf(pro)).contains(SourceAuthority.CHAT, SourceAuthority.BILLING);
         assertThat(trustOf(pro)).isEqualTo(weightOf(AuthorityTier.PRIMARY)).isEqualTo(0.9);
     }

@@ -14,9 +14,10 @@ ID: {{ prop.id }}
 
 For each existing proposition, classify its relationship to the NEW proposition:
 
-- IDENTICAL: They express the EXACT same fact, just worded differently (can be merged)
-- SIMILAR: They express the same core fact about the same specific entity/topic (not just thematically related)
-  Examples of SIMILAR: "Alice likes Bach" ↔ "Alice enjoys Bach's music" (same person, same composer)
+- IDENTICAL: They express the EXACT same fact, just worded differently, with the same entities, numbers, dates and negation (merged into one)
+  Examples of IDENTICAL: "Alice sent the contract" ↔ "The contract was sent by Alice"; "Alice likes Bach" ↔ "Alice enjoys Bach's music"
+- SIMILAR: They are about the same specific entity/topic but say something different: another detail, time, object or status (kept as separate facts and linked, never merged)
+  Examples of SIMILAR: "Alice will send the contract on Friday" ↔ "Alice sent the contract" (one is still to happen)
   Examples of NOT SIMILAR: "Alice likes Bach" ↔ "Alice likes Mozart" (different composers = UNRELATED)
 - CONTRADICTORY: They express directly conflicting information about the same fact
 - UNRELATED: They are about different specific topics, entities, or facts (even if thematically related)
@@ -47,7 +48,7 @@ Not CONTRADICTORY:
 Not GENERALIZES:
 - The new proposition must be strictly more abstract than the existing one
   ("Alice likes music" generalizes "Alice likes Bach" but NOT vice versa)
-- Paraphrasing is IDENTICAL or SIMILAR, not GENERALIZES
+- Paraphrasing is IDENTICAL, not GENERALIZES
 
 Be STRICT: When in doubt, classify as UNRELATED. Only use SIMILAR for propositions about the SAME specific entity.
 
@@ -56,7 +57,10 @@ FEW-SHOT EXAMPLES:
 Example 1:
   NEW: "Emma works at Google as a senior engineer"
   EXISTING: "Emma is employed at Google"
-  -> IDENTICAL, 0.95 — same core fact, the new just adds the level; they can be merged.
+  -> SIMILAR, 0.85 — same employer, but the new adds her level, a fact the existing one lacks; kept separate.
+
+  EXISTING: "Emma is a senior engineer at Google"
+  -> IDENTICAL, 0.95 — the same fact, worded differently; they can be merged.
 
   EXISTING: "Emma worked at Microsoft before joining Google"
   -> UNRELATED, 0.1 — different fact (previous employer vs current employer).

@@ -181,7 +181,7 @@ public void onConversationExchange(ConversationAnalysisRequestEvent event) {
 - **Extraction**: LLM extracts typed propositions from text with confidence, importance, and decay scores
 - **Entity Resolution**: Mentions resolve to canonical entity IDs
 - **Evidence Accumulation**: Multiple observations reinforce or contradict propositions
-- **Revision**: Merge identical, reinforce similar, contradict conflicting propositions
+- **Revision**: Merge identical, keep and link similar, contradict conflicting propositions
 - **Promotion**: High-confidence propositions project to typed backends
 
 ```mermaid
@@ -201,7 +201,7 @@ flowchart TB
         Similar --> Classify["LLM Classify"]
 
         Classify --> Identical["🔄 IDENTICAL<br/>merge, boost confidence"]
-        Classify --> SimilarR["🔗 SIMILAR<br/>reinforce existing"]
+        Classify --> SimilarR["🔗 SIMILAR<br/>store new, linked"]
         Classify --> Contra["⚡ CONTRADICTORY<br/>reduce old confidence"]
         Classify --> General["📊 GENERALIZES<br/>abstracts existing"]
         Classify --> Unrel["✨ UNRELATED<br/>add as new"]

@@ -95,6 +95,12 @@ Revision compares against what is already stored and classifies each new claim a
 reinforced or contradicted. It still persists nothing; `hasRevision` tells you which set
 `propositionsToPersist()` will return.
 
+Only the same claim folds into a stored one. A claim on the same topic that says something else
+("The meeting moved to Tuesday" against "The meeting is on Monday") comes back as new, with the
+stored claim's id under `DiceMetadataKeys.SIMILAR_TO`, and the stored claim is left as it was. Before
+any merge, the reviser also checks that both name the same entities, numbers and dates and agree on
+negation; any difference keeps them apart.
+
 A restatement that names a source reinforces a stored claim only when the stored claim does not
 already hold that source. A source is a grounding id, a provenance entry or a source id.
 A restatement that names no source still reinforces. Processing the same chunk again, with the

@@ -16,6 +16,7 @@
 package com.embabel.dice.projection.memory.collector
 
 import com.embabel.agent.core.ContextId
+import com.embabel.dice.common.NegationCues
 import com.embabel.dice.spi.CandidatePair
 import com.embabel.dice.spi.CollectorSignalScore
 import com.embabel.dice.spi.CollectorSignalScorer
@@ -56,11 +57,7 @@ class PolarityVetoSignalScorer : CollectorSignalScorer {
     }
 
     /** True when the text carries a negation / cessation cue (a word or a short phrase). */
-    internal fun containsNegation(text: String): Boolean {
-        if (NEGATION_PHRASES.any { text.contains(it) }) return true
-        val tokens = text.split(NON_WORD).filter { it.isNotBlank() }
-        return tokens.any { it in NEGATION_WORDS }
-    }
+    internal fun containsNegation(text: String): Boolean = NegationCues.containsNegation(text)
 
     companion object {
         private const val SIGNAL_NAME = "polarity-veto"
@@ -71,26 +68,5 @@ class PolarityVetoSignalScorer : CollectorSignalScorer {
          * toward 0, hiding what the other signals actually thought of the pair.
          */
         private const val VETO_WEIGHT = 0.0
-
-        private val NON_WORD = Regex("[^a-z']+")
-
-        /** Multi-word cues that signal negation or a state that has ended. */
-        private val NEGATION_PHRASES = listOf(
-            "no longer",
-            "used to",
-            "no more",
-        )
-
-        /**
-         * Single-word negation / cessation cues. Kept small and obvious; expanding it trades
-         * more contradiction catches for more false vetoes.
-         */
-        private val NEGATION_WORDS = setOf(
-            "not", "no", "never", "none",
-            "left", "quit", "resigned", "departed", "former", "formerly",
-            "stopped", "ceased", "ended",
-            "isn't", "wasn't", "aren't", "doesn't", "didn't", "don't",
-            "won't", "can't", "cannot", "without",
-        )
     }
 }

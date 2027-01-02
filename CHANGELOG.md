@@ -10,6 +10,22 @@ and the consumer PRs that deliver it).
 
 ### Changed
 
+- `LlmPropositionReviser` no longer folds a SIMILAR answer into the stored proposition. A similar
+  claim is a different claim on the same topic ("The meeting moved to Tuesday" and "The meeting is
+  on Monday"), so the new proposition comes back as `RevisionResult.New`, with the ids of the similar
+  stored propositions, most similar first, under the new metadata key
+  `DiceMetadataKeys.SIMILAR_TO` (`dice.revision.similarTo`). The stored ones are left unchanged.
+  `minSimilarityForReinforce` is now the floor for that link. Before any fold (the same words, an
+  auto-merge score or an IDENTICAL answer), the reviser checks that both name the same entities,
+  numbers and dates and agree on negation; any difference keeps them apart, and an IDENTICAL answer
+  that fails the check is linked like a SIMILAR one. A batch keeps two propositions whose words
+  match only once punctuation is dropped ("2.5" and "25"). The classification prompts now call a
+  paraphrase IDENTICAL and a claim that adds a detail SIMILAR. The negation cues the collector's
+  `PolarityVetoSignalScorer` uses are shared with the reviser. **Compatibility: behavioral.**
+  Upgrade: code that counted on SIMILAR answers reinforcing sees more `New` results and no
+  `Reinforced` ones from this reviser. Same-text propositions whose mentions resolve to different
+  entity ids, as a resolver that mints a fresh id on every run gives, are no longer merged.
+
 - Drivine `query`, `count`, `findPinned`, and filtered vector search now honour
   `PropositionQuery.pinned`. Those reads used to ignore the flag and return pinned
   and unpinned propositions together. A node with no `pinned` property counts as

@@ -48,7 +48,7 @@ flowchart TB
     UMF["UngroundedMentionsFound<br/>(mentions not in their proposition)"]
     PD["PropositionDiscovered<br/>(revision: new fact)"]
     PM["PropositionMerged<br/>(revision: identical)"]
-    PR["PropositionReinforced<br/>(revision: similar)"]
+    PR["PropositionReinforced<br/>(revision: reinforced)"]
     PC["PropositionContradicted<br/>(revision: conflict)"]
     PG["PropositionGeneralized<br/>(revision: generalizes)"]
     REJ["PropositionRejected<br/>(gate: discarded)"]

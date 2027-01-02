@@ -1,0 +1,5 @@
+{
+  "classifications": [
+    { "propositionId": "0", "relation": "IDENTICAL", "similarity": 0.9, "reasoning": "Same claim, Acme is on the Pro plan; billing confirms" }
+  ]
+}
